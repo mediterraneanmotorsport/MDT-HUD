@@ -60,6 +60,8 @@ const NUM_RE = new RegExp(`\\b(${NUM_WORDS.map(([w]) => w).join("|")})\\b`, "g")
 /** Lower case, no accents, numbers as digits ("sesenta y cinco por ciento" → "65 %"), decimals with a dot. */
 export function normalizePitText(raw: string): string {
   let t = raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  // Whisper joins "baja dos" / "sube dos" into one word.
+  t = t.replace(/\b(baja|sube)(dos|tres)\b/g, "$1 $2");
   t = t.replace(/(\d),(\d)/g, "$1.$2");
   t = t.replace(/por ?ciento/g, "%");
   t = t.replace(/\bun[ao]?\s+(?=(clic|click|punto|posicion|paso|vuelta)s?\b)/g, "1 ");

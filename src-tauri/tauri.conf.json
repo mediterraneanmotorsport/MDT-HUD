@@ -44,6 +44,7 @@
       "../VocesONNX/**/*",
       "../AiDepth/**/*",
       "../NeuralFX/**/*",
+      "../SttWhisper/**/*",
       "D3D12/D3D12Core.dll"
     ],
     "targets": ["nsis", "appimage", "deb"],

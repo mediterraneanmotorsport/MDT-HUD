@@ -629,6 +629,44 @@ pub fn ensure_spotter_profiles(data_dir: &Path) {
             break;
         }
     }
+
+    // Voices (Piper .onnx) and the depth model the installer ships: the app reads them from the data
+    // folder, next to what the user installs or adds there. Only missing files are copied, so the
+    // user's own files are never replaced. In the background: the depth model is ~100 MB.
+    if let Some(ed) = exe_dir {
+        let data_dir = data_dir.to_path_buf();
+        std::thread::spawn(move || {
+            for name in ["VocesONNX", "AiDepth"] {
+                for src in [ed.join("_up_").join(name), ed.join("resources").join("_up_").join(name)] {
+                    if src.is_dir() {
+                        copy_missing_files(&src, &data_dir.join(name));
+                        break;
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Copies the files of `src` that `dst` does not have yet (through a temp name, so a half-copied
+/// file is never left under the real name).
+fn copy_missing_files(src: &Path, dst: &Path) {
+    let Ok(entries) = std::fs::read_dir(src) else { return };
+    let _ = std::fs::create_dir_all(dst);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let dest = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_missing_files(&path, &dest);
+        } else if path.is_file() && !dest.exists() {
+            let tmp = dest.with_extension("mdt-copy");
+            if std::fs::copy(&path, &tmp).is_ok() {
+                let _ = std::fs::rename(&tmp, &dest);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
 }
 
 fn percent_encode(s: &str) -> String {
@@ -1409,14 +1447,31 @@ pub async fn ai_engineer_chat(
 }
 
 fn find_whisper_stt(data_dir: &std::path::Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    find_whisper_stts(data_dir).into_iter().next()
+}
+
+/// Every usable Whisper (cli, model), in order of preference: if one fails to run (a missing DLL in
+/// an old install), the next is tried.
+fn find_whisper_stts(data_dir: &std::path::Path) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut found = Vec::new();
     #[cfg(target_os = "windows")]
     let exe_name = "whisper-cli.exe";
     #[cfg(not(target_os = "windows"))]
     let exe_name = "whisper-cli";
 
+    // Installed by the user (MDT-QWEN installer) first, then the copy the installer ships.
     let mut dirs = vec![data_dir.join("SttWhisper")];
     if let Some(parent) = data_dir.parent() {
         dirs.push(parent.join("SttWhisper"));
+    }
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
+        dirs.push(exe_dir.join("_up_").join("SttWhisper"));
+        dirs.push(exe_dir.join("resources").join("_up_").join("SttWhisper"));
+        dirs.push(exe_dir.join("SttWhisper"));
+    }
+    // Development: the repo's copy.
+    if let Some(root) = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        dirs.push(root.join("SttWhisper"));
     }
     for dir in dirs {
         let cli = dir.join(exe_name);
@@ -1433,11 +1488,12 @@ fn find_whisper_stt(data_dir: &std::path::Path) -> Option<(std::path::PathBuf, s
         for m in model_candidates {
             let mp = dir.join(m);
             if mp.is_file() {
-                return Some((cli, mp));
+                found.push((cli, mp));
+                break;
             }
         }
     }
-    None
+    found
 }
 
 /// Captures a single spoken Spanish voice command from a recorded WAV (app-selected mic)
@@ -1474,9 +1530,9 @@ pub async fn listen_voice_command(
             }
 
             // Priority 1: Local offline Whisper.cpp (fast & accurate natural Spanish STT on CPU)
-            if let (Some(ref wav_path), Some((whisper_cli, whisper_model))) =
-                (&tmp_wav, find_whisper_stt(&data_dir))
-            {
+            let whispers = if tmp_wav.is_some() { find_whisper_stts(&data_dir) } else { Vec::new() };
+            for (whisper_cli, whisper_model) in whispers {
+                let Some(ref wav_path) = tmp_wav else { break };
                 let mut cmd = Command::new(&whisper_cli);
                 cmd.args([
                     "-m",
@@ -1516,6 +1572,13 @@ pub async fn listen_voice_command(
                             .to_string();
                         return Ok(cleaned);
                     }
+                    eprintln!(
+                        "[voz] Whisper {} falló ({}), pruebo el siguiente",
+                        whisper_cli.display(),
+                        out.status
+                    );
+                } else {
+                    eprintln!("[voz] no se pudo lanzar {}", whisper_cli.display());
                 }
             }
 

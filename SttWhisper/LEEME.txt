@@ -1,0 +1,4 @@
+﻿Whisper (reconocimiento de voz offline en español) empaquetado con MDT-HUD.
+- whisper-cli.exe, whisper.dll, ggml*.dll: whisper.cpp b5907 (MIT) - https://github.com/ggml-org/whisper.cpp
+- ggml-base-q5_1.bin: modelo Whisper base de OpenAI (MIT), convertido por whisper.cpp
+- msvcp140/vcruntime140/vcruntime140_1/vcomp140.dll: runtime redistribuible de Microsoft Visual C++
