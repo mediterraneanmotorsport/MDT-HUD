@@ -18,6 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
@@ -29,6 +30,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 flate2 = "1"
+# PNG frames for the training-data capture (dataset_capture.rs); already in the tree via tauri
+png = "0.18"
 # Reads car renders out of the game's UI.zip.
 zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 # Same HTTP client and TLS stack the updater already pulls in.
@@ -44,9 +47,18 @@ tokio = { version = "1", features = ["sync", "time", "macros"] }
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.61"
 windows = { version = "0.61", features = [
+    # Windows.Graphics.Capture: window capture of LMU across several monitors (wgc_capture.rs)
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    # Agility SDK 1.621 capability probe (agility.rs)
+    "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -63,8 +75,26 @@ windows = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_WindowsAndMessaging",
+    # Wheel buttons, hats and encoder pulses through Raw Input (wheel_input.rs)
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Storage_FileSystem",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 x11rb = "0.13"
+
+# Dataset capture writes 1440p PNGs in real time: keep the PNG/deflate stack optimized even in
+# dev builds (unoptimized it cannot keep up and frames get dropped). Only affects these crates.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3

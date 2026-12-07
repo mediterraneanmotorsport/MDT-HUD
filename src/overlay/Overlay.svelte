@@ -14,6 +14,7 @@
   import Logo from "../lib/Logo.svelte";
   import EditStudioDrawer from "./EditStudioDrawer.svelte";
   import FxOverlayEditor from "./FxOverlayEditor.svelte";
+  import PerfHudOverlay from "./PerfHudOverlay.svelte";
   import BroadcastAlertToast from "./BroadcastAlertToast.svelte";
   import OnboardFxLayer from "./OnboardFxLayer.svelte";
   import WidgetFrame from "./WidgetFrame.svelte";
@@ -81,17 +82,19 @@
       return;
     }
 
-    // #8 Quick Toggle FX Onboard ON/OFF on the fly (default F9)
-    const fxKey = (config.value.general.onboardFx?.toggleKey || "F9").trim().toLowerCase();
-    if (fxKey && (e.key.toLowerCase() === fxKey || e.code.toLowerCase() === fxKey)) {
-      e.preventDefault();
-      if (!config.value.general.onboardFx) {
-        config.value.general.onboardFx = { ...DEFAULT_ONBOARD_FX, enabled: true };
-      } else {
-        config.value.general.onboardFx.enabled = !config.value.general.onboardFx.enabled;
+    // #8 Quick Toggle FX Onboard ON/OFF on the fly (browser fallback only; native Tauri uses Rust global hotkey + Win32 poller)
+    if (!isNativeTauri()) {
+      const fxKey = (config.value.general.onboardFx?.toggleKey || "F9").trim().toLowerCase();
+      if (fxKey && (e.key.toLowerCase() === fxKey || e.code.toLowerCase() === fxKey)) {
+        e.preventDefault();
+        if (!config.value.general.onboardFx) {
+          config.value.general.onboardFx = { ...DEFAULT_ONBOARD_FX, enabled: true };
+        } else {
+          config.value.general.onboardFx.enabled = !config.value.general.onboardFx.enabled;
+        }
+        saveConfig();
+        return;
       }
-      saveConfig();
-      return;
     }
 
     // Close In-Game FX Editor on Escape
@@ -170,6 +173,7 @@
     testAlert.init();
     let unlistenEntry: (() => void) | null = null;
     let unlistenFxEd: (() => void) | null = null;
+    let unlistenFxTog: (() => void) | null = null;
     if (isNativeTauri()) {
       void listen("test-track-entry-anim", () => {
         triggerTrackEntryAnim();
@@ -181,10 +185,24 @@
       }).then((fn) => {
         unlistenFxEd = fn;
       });
+      void listen<boolean>("shortcut-toggle-fx", (ev) => {
+        const nextEnabled = typeof ev.payload === "boolean"
+          ? ev.payload
+          : !(config.value.general.onboardFx?.enabled ?? false);
+        if (!config.value.general.onboardFx) {
+          config.value.general.onboardFx = { ...DEFAULT_ONBOARD_FX, enabled: nextEnabled };
+        } else {
+          config.value.general.onboardFx.enabled = nextEnabled;
+        }
+        saveConfig();
+      }).then((fn) => {
+        unlistenFxTog = fn;
+      });
     }
     return () => {
       unlistenEntry?.();
       unlistenFxEd?.();
+      unlistenFxTog?.();
     };
   });
 
@@ -613,3 +631,5 @@
 {#if fxEditorOpen}
   <FxOverlayEditor onClose={() => (fxEditorOpen = false)} />
 {/if}
+
+<PerfHudOverlay />

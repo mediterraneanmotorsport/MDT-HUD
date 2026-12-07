@@ -1,11 +1,24 @@
 mod car_render;
 mod commands;
 mod damage;
+mod lmu_pit;
+mod wheel_input;
+mod lmu_keys;
+mod coach;
 pub mod db;
 pub mod demo;
 mod engine;
 pub mod audio3d_engine;
+pub mod dlssnr_amd;
+pub mod amf_frc;
+pub mod veyra_dx12;
+pub mod fg_worker;
 pub mod fx_engine;
+pub mod wgc_capture;
+pub mod stage_timing;
+pub mod agility;
+pub mod dataset_capture;
+pub mod realism_fx;
 #[cfg(target_os = "linux")]
 mod viewport;
 pub mod lmu;
@@ -16,7 +29,157 @@ pub mod recorder;
 pub mod schedule;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static LAST_FX_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_FX_EDITOR_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn debounce_hit(slot: &AtomicU64, window_ms: u64) -> bool {
+    let now = now_epoch_ms();
+    let prev = slot.load(Ordering::Acquire);
+    if now.saturating_sub(prev) < window_ms {
+        return false;
+    }
+    slot.compare_exchange(prev, now, Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
+
+pub fn trigger_fx_toggle(app: &tauri::AppHandle) {
+    if !debounce_hit(&LAST_FX_TOGGLE_MS, 250) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let next_enabled = state.fx.toggle_enabled();
+    let _ = app.emit("shortcut-toggle-fx", next_enabled);
+}
+
+pub fn trigger_fx_editor(app: &tauri::AppHandle) {
+    if !debounce_hit(&LAST_FX_EDITOR_MS, 250) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let enabled = !state.fx_editor_mode.load(Ordering::Acquire);
+    commands::apply_fx_editor_mode(app, enabled);
+}
+
+#[cfg(target_os = "windows")]
+fn parse_vk_combo(spec: &str) -> Option<(bool, bool, bool, i32)> {
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    let mut vk: Option<i32> = None;
+    for raw in spec.split('+') {
+        let tok = raw.trim().to_ascii_uppercase();
+        if tok.is_empty() {
+            continue;
+        }
+        match tok.as_str() {
+            "CTRL" | "CONTROL" | "COMMANDORCONTROL" => ctrl = true,
+            "SHIFT" => shift = true,
+            "ALT" => alt = true,
+            "INSERT" | "INS" => vk = Some(0x2D),
+            "DELETE" | "DEL" => vk = Some(0x2E),
+            "HOME" => vk = Some(0x24),
+            "END" => vk = Some(0x23),
+            "PAGEUP" | "PGUP" => vk = Some(0x21),
+            "PAGEDOWN" | "PGDN" => vk = Some(0x22),
+            "PAUSE" => vk = Some(0x13),
+            "SCROLLLOCK" | "SCROLL" => vk = Some(0x91),
+            "SPACE" => vk = Some(0x20),
+            "TAB" => vk = Some(0x09),
+            "BACKSPACE" => vk = Some(0x08),
+            s if s.starts_with('F') && s.len() >= 2 => {
+                if let Ok(n) = s[1..].parse::<i32>() {
+                    if (1..=24).contains(&n) {
+                        vk = Some(0x6F + n);
+                    }
+                }
+            }
+            s if (s.starts_with("NUMPAD") || s.starts_with("NUM")) => {
+                let tail = s.trim_start_matches("NUMPAD").trim_start_matches("NUM");
+                if let Ok(n) = tail.parse::<i32>() {
+                    if (0..=9).contains(&n) {
+                        vk = Some(0x60 + n);
+                    }
+                }
+            }
+            s if s.len() == 1 => {
+                let b = s.as_bytes()[0];
+                if b.is_ascii_uppercase() || b.is_ascii_digit() {
+                    vk = Some(b as i32);
+                }
+            }
+            _ => {}
+        }
+    }
+    vk.map(|k| (ctrl, shift, alt, k))
+}
+
+/// Read-only Win32 `GetAsyncKeyState` fallback poller (every 30 ms, ~0.00% CPU, zero hooks, 0% EAC risk).
+/// Guarantees `fx_toggle` (e.g. F9) and `fx_editor` (e.g. Ctrl+Shift+F4) ALWAYS work in-game even if
+/// another app (Steam/OBS/AMD/LMU) hijacks RegisterHotKey or swallows keys in DirectInput fullscreen!
+#[cfg(target_os = "windows")]
+fn spawn_fx_hotkey_poller(app: tauri::AppHandle) {
+    extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+    const VK_CONTROL: i32 = 0x11;
+    const VK_SHIFT: i32 = 0x10;
+    const VK_MENU: i32 = 0x12;
+
+    std::thread::Builder::new()
+        .name("mdt-fx-hotkey-poller".into())
+        .spawn(move || {
+            let mut prev_tog_down = false;
+            let mut prev_ed_down = false;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let sc_map = {
+                    let state = app.state::<AppState>();
+                    let locked = state.configured_shortcuts.lock().ok().map(|g| g.clone());
+                    match locked {
+                        Some(v) => v,
+                        None => continue,
+                    }
+                };
+                unsafe {
+                    let ctrl_down = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
+                    let shift_down = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
+                    let alt_down = (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0;
+
+                    if let Some((c, s, a, vk)) = parse_vk_combo(&sc_map.fx_toggle) {
+                        let key_down = (GetAsyncKeyState(vk) as u16 & 0x8000) != 0;
+                        let matched = key_down && ctrl_down == c && shift_down == s && alt_down == a;
+                        if matched && !prev_tog_down {
+                            trigger_fx_toggle(&app);
+                        }
+                        prev_tog_down = matched;
+                    } else {
+                        prev_tog_down = false;
+                    }
+
+                    if let Some((c, s, a, vk)) = parse_vk_combo(&sc_map.fx_editor) {
+                        let key_down = (GetAsyncKeyState(vk) as u16 & 0x8000) != 0;
+                        let matched = key_down && ctrl_down == c && shift_down == s && alt_down == a;
+                        if matched && !prev_ed_down {
+                            trigger_fx_editor(&app);
+                        }
+                        prev_ed_down = matched;
+                    } else {
+                        prev_ed_down = false;
+                    }
+                }
+            }
+        })
+        .ok();
+}
 use std::sync::{Arc, Mutex};
 
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -38,6 +201,8 @@ pub struct AppShortcuts {
     pub reset_focus: String,
     #[serde(default = "default_fx_editor_sc", alias = "fxEditor")]
     pub fx_editor: String,
+    #[serde(default = "default_fx_toggle_sc", alias = "fxToggle")]
+    pub fx_toggle: String,
 }
 
 fn default_edit_mode_sc() -> String { "Ctrl+Shift+F9".into() }
@@ -47,6 +212,7 @@ fn default_next_profile_sc() -> String { "Ctrl+Shift+F7".into() }
 fn default_toggle_broadcast_sc() -> String { "Ctrl+Shift+F6".into() }
 fn default_reset_focus_sc() -> String { "Ctrl+Shift+F5".into() }
 fn default_fx_editor_sc() -> String { "Ctrl+Shift+F4".into() }
+fn default_fx_toggle_sc() -> String { "F9".into() }
 
 impl Default for AppShortcuts {
     fn default() -> Self {
@@ -58,6 +224,7 @@ impl Default for AppShortcuts {
             toggle_broadcast: default_toggle_broadcast_sc(),
             reset_focus: default_reset_focus_sc(),
             fx_editor: default_fx_editor_sc(),
+            fx_toggle: default_fx_toggle_sc(),
         }
     }
 }
@@ -73,6 +240,7 @@ pub fn update_global_shortcuts(app: &tauri::AppHandle, shortcuts: &AppShortcuts)
         &shortcuts.toggle_broadcast,
         &shortcuts.reset_focus,
         &shortcuts.fx_editor,
+        &shortcuts.fx_toggle,
     ];
     for s in sc_list {
         let trimmed = s.trim();
@@ -301,8 +469,13 @@ pub fn run() {
                     }
                     if let Ok(fx_sc) = sc_map.fx_editor.parse::<Shortcut>() {
                         if shortcut == &fx_sc {
-                            let enabled = !state.fx_editor_mode.load(Ordering::Acquire);
-                            commands::apply_fx_editor_mode(app, enabled);
+                            trigger_fx_editor(app);
+                            return;
+                        }
+                    }
+                    if let Ok(fx_tog_sc) = sc_map.fx_toggle.parse::<Shortcut>() {
+                        if shortcut == &fx_tog_sc {
+                            trigger_fx_toggle(app);
                             return;
                         }
                     }
@@ -361,11 +534,20 @@ pub fn run() {
                 }
             }
 
-            let initial_shortcuts: AppShortcuts = stored
+            let mut initial_shortcuts: AppShortcuts = stored
                 .as_ref()
                 .and_then(|c| c.pointer("/general/shortcuts"))
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
+            if let Some(tk) = stored
+                .as_ref()
+                .and_then(|c| c.pointer("/general/onboardFx/toggleKey"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                initial_shortcuts.fx_toggle = tk.to_string();
+            }
 
             let fx_handle = fx_engine::FxEngineHandle::new(shared.clone());
             let audio3d_handle = audio3d_engine::Audio3DEngineHandle::new(shared.clone());
@@ -404,10 +586,14 @@ pub fn run() {
             }
 
             update_global_shortcuts(app.handle(), &initial_shortcuts);
+            #[cfg(target_os = "windows")]
+            spawn_fx_hotkey_poller(app.handle().clone());
 
             engine::spawn(app.handle().clone(), shared, db);
             online::spawn_uploader(app.handle().clone(), uploads);
             mobile_server::spawn(app.handle().clone(), mobile);
+            #[cfg(windows)]
+            wheel_input::spawn(app.handle().clone());
 
             // #20 Native System Tray icon with quick actions (Open, Toggle Overlay, Edit Overlay, Quit)
             {
@@ -545,7 +731,21 @@ pub fn run() {
             commands::install_mdt_qwen,
             commands::read_qwen3_voice_bundle,
             commands::write_qwen3_voice_bundle,
+            commands::export_qwen3_cache,
+            lmu_pit::lmu_pit_menu,
+            lmu_pit::lmu_pit_menu_set,
+            lmu_pit::lmu_pit_menu_apply,
+            lmu_pit::lmu_pitstop_estimate,
+            lmu_pit::lmu_hud_set,
+            lmu_pit::lmu_controls,
+            lmu_keys::lmu_press_key,
+            coach::lap_coach,
+            mobile_server::set_remote_control,
+            mobile_server::remote_control_token,
+            lmu_keys::lmu_add_electronics_keys,
+            wheel_input::wheel_input_devices,
             commands::synthesize_qwen3_tts,
+            commands::stream_qwen3_tts,
             commands::update_native_fx,
             commands::get_native_fx_status,
             commands::load_native_fx_lut,
@@ -558,6 +758,10 @@ pub fn run() {
             commands::read_fx_preset_file,
             commands::update_audio3d,
             commands::get_audio3d_status,
+            commands::get_dlssnr_status,
+            commands::install_dlssnr_amd,
+            commands::update_dlssnr_config,
+            commands::open_dlssnr_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { remoteControl } from "../../lib/remoteControl.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onDestroy, onMount } from "svelte";
@@ -30,6 +31,8 @@
   const units = $derived(config.value.general.units);
   const isLive = $derived(Boolean(snap && snap.source !== "none" && p));
   const meVehicle = $derived(snap?.vehicles?.find((v) => v.isPlayer));
+  const heroTT = $derived(snap?.session?.weather?.trackTemp ?? null);
+  const heroRain = $derived(snap?.session?.weather?.raining ?? 0);
 
   // Mobile DDU / PitWall / Streamer QR & Wheel Bindings state
   let copiedMobileUrl = $state(false);
@@ -38,7 +41,7 @@
   let themeSweepKey = $state(0);
   const activeQrUrl = $derived(
     qrMode === "pitwall"
-      ? wheelControl.mobileUrl.replace("#mobile", "#pitwall")
+      ? remoteControl.pitwallLink(wheelControl.mobileUrl.replace("#mobile", "#pitwall"))
       : qrMode === "streamer"
         ? wheelControl.mobileUrl.replace("#mobile", "#streamer")
         : wheelControl.mobileUrl,
@@ -52,11 +55,12 @@
   }
 
   function openMobilePreview(hashTarget: "#mobile" | "#pitwall" | "#streamer") {
-    const url = `http://localhost:1420/${hashTarget}`;
+    const hash = hashTarget === "#pitwall" ? remoteControl.pitwallLink(hashTarget) : hashTarget;
+    const url = `http://localhost:1420/${hash}`;
     if ("__TAURI_INTERNALS__" in window) {
       openUrl(url).catch(() => window.open(url, "_blank"));
     } else {
-      window.open(`/${hashTarget}`, "_blank");
+      window.open(`/${hash}`, "_blank");
     }
   }
 
@@ -133,37 +137,48 @@
 </script>
 
 <div class="mx-auto max-w-[1480px] px-5 py-4 space-y-4">
-  <!-- HERO SHOWROOM STAGE: REAL CAR RENDER + MANUFACTURER LOGO + CIRCUIT OUTLINE -->
-  <header class="wec-stage relative overflow-hidden">
+  <!-- HERO SHOWROOM STAGE (redesign 2026-12-05): studio backdrop, car on a reflective floor, circuit in light -->
+  <header
+    class="mdt-hero relative overflow-hidden"
+    class:is-live={isLive}
+    style:--cls={classAccent(p?.vehicleClass || "")}
+  >
     {#if themeSweepKey > 0}
       {#key themeSweepKey}
         <div class="wec-sweep-flash z-20" aria-hidden="true"></div>
       {/key}
     {/if}
-    <!-- Class-tinted diagonal studio spotlight -->
-    <div
-      class="pointer-events-none absolute inset-y-0 right-0 w-[66%] [clip-path:polygon(14%_0,100%_0,100%_100%,0_100%)]"
-      style:background="linear-gradient(105deg, color-mix(in srgb, var(--color-accent) 22%, transparent) 0%, color-mix(in srgb, var(--color-accent) 6%, transparent) 55%, transparent 100%)"
-    ></div>
 
-    <!-- Subtle giant manufacturer watermark behind the car -->
+    <!-- Studio backdrop: class-tinted spotlight, slow light rays, perspective floor, broadcast sweep -->
+    <div class="mdt-hero-bg" aria-hidden="true"></div>
+    <div class="mdt-hero-rays" aria-hidden="true"></div>
+    <div class="mdt-hero-floor" aria-hidden="true"></div>
+    <div class="mdt-hero-sweep" aria-hidden="true"></div>
+
+    <!-- Giant circuit drawn in light behind everything, with a lap beam running it -->
+    {#if snap?.session?.track || session?.track}
+      {#key snap?.session?.track || session?.track || ""}
+        <div class="mdt-hero-bigtrack" aria-hidden="true">
+          <TrackOutline track={snap?.session?.track || session?.track || ""} hideMissing class="mdt-hero-bigtrack-base h-full w-full" />
+          <TrackOutline track={snap?.session?.track || session?.track || ""} hideMissing class="mdt-hero-comet h-full w-full" />
+        </div>
+      {/key}
+    {/if}
+
+    <!-- Manufacturer watermark -->
     {#if p?.vehicleModel || p?.vehicleName || session?.car}
-      <div class="pointer-events-none absolute top-1/2 left-[47%] -translate-x-1/2 -translate-y-1/2 text-white opacity-[0.045]">
-        <CarLogo model={p?.vehicleModel || session?.car || ""} entry={p?.vehicleName || ""} size={195} />
+      <div class="mdt-hero-watermark pointer-events-none absolute top-1/2 left-[49%] -translate-x-1/2 -translate-y-1/2 text-white">
+        <CarLogo model={p?.vehicleModel || session?.car || ""} entry={p?.vehicleName || ""} size={230} />
       </div>
     {/if}
 
-    <div class="relative z-10 grid min-h-[215px] items-center gap-4 px-6 py-5 lg:grid-cols-12">
-      <!-- Left (5 cols): Brand Emblem + Car Identity + Track + Broadcast Actions -->
+    <div class="relative z-10 grid min-h-[236px] items-center gap-4 px-7 py-6 lg:grid-cols-12">
+      <!-- Left: identity + live chips + action deck -->
       <div class="flex flex-col justify-between gap-4 lg:col-span-5">
         <div class="flex items-start gap-4">
-          <!-- Manufacturer Emblem Frame -->
-          <div
-            class="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-white/15 bg-[#090b10] p-2.5 text-white"
-            style:border-left={`3px solid ${classAccent(p?.vehicleClass || "")}`}
-          >
+          <div class="mdt-hero-emblem flex h-[68px] w-[68px] shrink-0 items-center justify-center p-2.5 text-white">
             {#if p?.vehicleModel || p?.vehicleName || session?.car}
-              <CarLogo model={p?.vehicleModel || session?.car || ""} entry={p?.vehicleName || ""} size={42} />
+              <CarLogo model={p?.vehicleModel || session?.car || ""} entry={p?.vehicleName || ""} size={44} />
             {:else}
               <img src="/mdt-logo.png" alt="MDT" class="h-full w-full object-contain" />
             {/if}
@@ -172,133 +187,109 @@
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
               <span
-                class="rounded-[2px] px-2 py-0.5 font-display text-[10px] font-bold tracking-[0.16em] text-white uppercase"
-                style:background={snap?.source === "lmu" ? "#16a34a" : snap?.source === "demo" ? "#d97706" : "var(--color-accent)"}
+                class="mdt-hero-status"
+                style:--st={snap?.source === "lmu" ? "#22c55e" : snap?.source === "demo" ? "#f59e0b" : "var(--color-accent)"}
               >
-                {snap?.source === "lmu" ? "ON TRACK" : snap?.source === "demo" ? "DEMO LIVE" : "STANDBY"}
+                <i></i>{snap?.source === "lmu" ? "En pista" : snap?.source === "demo" ? "Demo en vivo" : "Standby"}
               </span>
               {#if p?.vehicleClass}
-                <span
-                  class="rounded-[2px] border px-1.5 py-0.5 font-display text-[10px] font-bold tracking-[0.14em] uppercase"
-                  style:border-color={classAccent(p.vehicleClass)}
-                  style:color={classAccent(p.vehicleClass)}
-                >
-                  {p.vehicleClass}
-                </span>
+                <span class="mdt-hero-chip" style:--c={classAccent(p.vehicleClass)}>{p.vehicleClass}</span>
               {/if}
               {#if snap?.session?.kind && isLive}
-                <span class="font-mono text-[10px] uppercase tracking-wider text-muted">{sessionLabel(snap.session.kind)}</span>
+                <span class="font-mono text-[10px] tracking-[0.18em] text-muted uppercase">{sessionLabel(snap.session.kind)}</span>
               {/if}
             </div>
 
-            <div class="mt-1.5 flex items-baseline gap-2.5">
+            <div class="mt-2 flex items-end gap-3">
               {#if meVehicle?.number}
-                <span class="font-display text-3xl leading-none font-bold italic text-accent-hi">#{meVehicle.number}</span>
+                <span class="mdt-hero-number">{meVehicle.number}</span>
               {/if}
-              <h1 class="truncate font-display text-3xl leading-none font-bold tracking-[0.03em] text-white uppercase">
-                {p ? (p.vehicleModel || p.vehicleName) : (session?.car || "MEDITERRANEAN MOTORSPORT")}
+              <h1 class="mdt-hero-title truncate">
+                {p ? (p.vehicleModel || p.vehicleName) : (session?.car || "Mediterranean Motorsport")}
               </h1>
             </div>
 
-            <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-              <span class="font-semibold text-fg uppercase tracking-wide">
-                {isLive ? (snap?.session?.track || "CIRCUITO ACTIVO") : (session?.track || "Esperando a Le Mans Ultimate")}
+            <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span class="mdt-hero-track">
+                <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 11V1.5h7.5L8 4l1.5 2.5H3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+                {isLive ? (snap?.session?.track || "Circuito activo") : (session?.track || "Esperando a Le Mans Ultimate")}
               </span>
               {#if meVehicle?.team}
-                <span class="text-white/20">·</span>
+                <span class="text-white/20">/</span>
                 <span class="truncate">{meVehicle.team}</span>
               {/if}
             </div>
+
+            {#if isLive && meVehicle}
+              <div class="mt-3 flex flex-wrap gap-1.5">
+                <div class="mdt-hero-stat"><span>Pos</span><b>P{meVehicle.place}</b></div>
+                <div class="mdt-hero-stat"><span>Clase</span><b>P{meVehicle.classPlace}</b></div>
+                <div class="mdt-hero-stat"><span>Última</span><b>{meVehicle.lastLap > 0 ? lapTime(meVehicle.lastLap) : "--:--.---"}</b></div>
+                <div class="mdt-hero-stat is-best"><span>Mejor</span><b>{meVehicle.bestLap > 0 ? lapTime(meVehicle.bestLap) : "--:--.---"}</b></div>
+              </div>
+            {/if}
           </div>
         </div>
 
-        <!-- Primary Broadcast Action Deck -->
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- Action deck -->
+        <div class="mdt-hero-deck">
           <button
             type="button"
-            class={[
-              "btn px-3.5 py-1.5 font-display text-xs font-bold tracking-wider uppercase cursor-pointer",
-              live.status.editMode ? "border-warn bg-warn text-black" : "btn-primary",
-            ]}
+            class={["mdt-hero-btn is-primary", live.status.editMode && "is-warn"]}
             onclick={() => api.setEditMode(!live.status.editMode)}
           >
-            {live.status.editMode ? "Salir Edición HUD" : "Editar Overlay"}
+            {live.status.editMode ? "Salir edición HUD" : "Editar overlay"}
           </button>
-          <button
-            type="button"
-            class={[
-              "btn px-3 py-1.5 font-display text-xs font-bold tracking-wider uppercase cursor-pointer",
-              live.status.demo ? "border-amber-400/70 bg-amber-500/20 text-amber-200" : "",
-            ]}
-            onclick={toggleDemo}
-          >
-            {live.status.demo ? "Detener Demo" : "Simular Demo"}
+          <button type="button" class={["mdt-hero-btn", live.status.demo && "is-on"]} onclick={toggleDemo}>
+            {live.status.demo ? "Detener demo" : "Simular demo"}
           </button>
-          <button
-            type="button"
-            class="btn px-3 py-1.5 font-display text-xs font-bold tracking-wider uppercase cursor-pointer"
-            onclick={() => openMobilePreview("#mobile")}
-          >
-            DDU Móvil
-          </button>
-          <button
-            type="button"
-            class="btn px-3 py-1.5 font-display text-xs font-bold tracking-wider uppercase cursor-pointer"
-            onclick={() => openMobilePreview("#pitwall")}
-          >
-            Pit Wall
-          </button>
-          <button
-            type="button"
-            class="btn px-3 py-1.5 font-display text-xs font-bold tracking-wider uppercase cursor-pointer"
-            onclick={() => openMobilePreview("#streamer")}
-          >
-            Streamer
-          </button>
+          <button type="button" class="mdt-hero-btn" onclick={() => openMobilePreview("#mobile")}>DDU móvil</button>
+          <button type="button" class="mdt-hero-btn" onclick={() => openMobilePreview("#pitwall")}>Pit Wall</button>
+          <button type="button" class="mdt-hero-btn" onclick={() => openMobilePreview("#streamer")}>Streamer</button>
         </div>
       </div>
 
-      <!-- Center (5 cols): REAL STUDIO CAR RENDER (FRONT 3/4) -->
-      <div class="relative flex min-h-[168px] items-center justify-center lg:col-span-5">
+      <!-- Center: the car on the studio floor (backlight, reflection), or the standby signal -->
+      <div class="relative flex min-h-[190px] items-center justify-center lg:col-span-5">
         {#if p?.vehFile}
-          <div class="pointer-events-none absolute bottom-2 h-5 w-[72%] rounded-full bg-black/70 blur-lg"></div>
+          <div class="mdt-hero-backlight" aria-hidden="true"></div>
           {#key p.vehFile}
             <CarRender
               file={p.vehFile}
               view="front"
               alt={p.vehicleModel || p.vehicleName}
-              class="wec-car-rollin relative z-10 max-h-[205px] w-full max-w-[470px] object-contain drop-shadow-[0_16px_20px_rgba(0,0,0,0.8)]"
+              class="mdt-hero-car wec-car-rollin relative z-10 max-h-[200px] w-full max-w-[480px] object-contain"
             />
           {/key}
         {:else}
-          <div class="flex flex-col items-center justify-center text-center">
-            <div class="font-mono text-[10px] font-bold tracking-[0.22em] text-accent-hi uppercase">PIT WALL // STANDBY</div>
-            <p class="mt-1.5 max-w-xs text-xs text-muted">
-              Inicia <b class="text-fg">Le Mans Ultimate</b> en modo Sin bordes o pulsa <b class="text-fg">Simular Demo</b> para ver el coche y la parrilla en directo.
+          <div class="mdt-hero-standby">
+            <div class="mdt-hero-radar" aria-hidden="true">
+              <span></span><span></span><span></span>
+              <img src="/mdt-logo.png" alt="" />
+            </div>
+            <div class="mt-3 font-mono text-[10px] font-bold tracking-[0.32em] text-accent-hi uppercase">Esperando señal</div>
+            <p class="mt-1.5 max-w-[300px] text-center text-xs leading-relaxed text-muted">
+              Inicia <b class="text-fg">Le Mans Ultimate</b> en modo sin bordes o pulsa <b class="text-fg">Simular demo</b> para ver el coche y la parrilla en directo.
             </p>
           </div>
         {/if}
       </div>
 
-      <!-- Right (2 cols): REAL CIRCUIT OUTLINE + TRACK CONDITIONS -->
-      <div class="hidden lg:flex flex-col items-center justify-between gap-2 border-l border-white/[0.08] pl-4 lg:col-span-2">
-        <div class="flex h-[132px] w-full items-center justify-center">
+      <!-- Right: circuit card with lap beam + conditions -->
+      <div class="mdt-hero-trackcard hidden lg:col-span-2 lg:flex">
+        <div class="relative flex h-[118px] w-full items-center justify-center">
           {#key snap?.session?.track || session?.track || ""}
-            <TrackOutline
-              track={snap?.session?.track || session?.track || ""}
-              hideMissing
-              class="wec-track-reveal h-full w-full text-white/80"
-            />
+            <TrackOutline track={snap?.session?.track || session?.track || ""} hideMissing class="mdt-hero-minitrack wec-track-reveal absolute inset-0 h-full w-full" />
+            <TrackOutline track={snap?.session?.track || session?.track || ""} hideMissing class="mdt-hero-comet is-fast absolute inset-0 h-full w-full" />
           {/key}
         </div>
-        <div class="w-full space-y-0.5 text-center font-mono text-[10px] uppercase tracking-wider">
-          <div class="font-bold text-fg">
-            {snap?.session?.weather ? `PISTA ${Math.round(snap.session.weather.trackTemp)}°C` : "PISTA --°C"}
+        <div class="mt-2 w-full">
+          <div class="flex items-baseline justify-between font-mono text-[10px] tracking-[0.16em] text-muted uppercase">
+            <span>Pista</span><b class="text-[13px] text-fg">{heroTT != null ? `${Math.round(heroTT)}°C` : "--°C"}</b>
           </div>
-          <div class={snap?.session?.weather?.raining && snap.session.weather.raining > 0.05 ? "text-sky-400 font-bold" : "text-muted"}>
-            {snap?.session?.weather?.raining && snap.session.weather.raining > 0.05
-              ? `LLUVIA ${Math.round(snap.session.weather.raining * 100)}%`
-              : "SECO · DRY"}
+          <div class="mdt-hero-gauge"><div style:width="{heroTT != null ? Math.max(4, Math.min(100, ((heroTT - 5) / 50) * 100)) : 0}%"></div></div>
+          <div class="mt-1.5 text-center font-mono text-[10px] font-bold tracking-[0.2em] uppercase" class:text-sky-400={heroRain > 0.05} class:text-muted={heroRain <= 0.05}>
+            {heroRain > 0.05 ? `Lluvia ${Math.round(heroRain * 100)}%` : "Seco · Dry"}
           </div>
         </div>
       </div>
@@ -541,6 +532,16 @@
             <div class="font-display text-[11px] font-bold tracking-[0.12em] text-muted uppercase">
               ENLACE WI-FI ({qrMode === "mobile" ? "DDU MÓVIL" : qrMode === "pitwall" ? "MURO PIT WALL" : "STREAMER DECK"})
             </div>
+            {#if qrMode === "pitwall"}
+              <label class="mt-1.5 flex items-start gap-2 text-[11px] text-muted">
+                <input type="checkbox" class="mt-0.5" checked={remoteControl.enabled} onchange={(e) => remoteControl.setEnabled((e.target as HTMLInputElement).checked)} />
+                <span>
+                  <span class="font-semibold text-fg">Permitir cambiar la parada y la electrónica desde el pit wall.</span>
+                  El enlace y el QR llevan un código secreto: compártelo solo con quien te haga de ingeniero. Te dirá por
+                  radio cada cambio que haga.
+                </span>
+              </label>
+            {/if}
             <div class="mt-1.5 flex items-center gap-2">
               <input type="text" readonly class="field flex-1 font-mono text-xs select-all" value={activeQrUrl} />
               <button type="button" class="btn btn-primary text-xs cursor-pointer" onclick={copyMobileUrl}>

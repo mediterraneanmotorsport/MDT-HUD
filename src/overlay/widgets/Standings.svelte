@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../../lib/api";
-  import { config, type Units } from "../../lib/config.svelte";
+  import { config, themeVariant, type Units } from "../../lib/config.svelte";
   import { classColor, clock, gap, isTeammate, lapTime, penaltyBadge, penaltyTitle, sessionLabel, shortName, timeOfDay } from "../../lib/format";
   import { useLive } from "../../lib/live.svelte";
   import type { Vehicle } from "../../lib/types";
@@ -263,6 +263,26 @@
       .join(" "),
   );
 
+  const tv = $derived(themeVariant(config.value.general.theme));
+  function focusCar(v: Vehicle) {
+    const s = v.slotId ?? v.id;
+    api.focusVehicle(s);
+    api.setFocusedSlot(s);
+  }
+  function isFocused(v: Vehicle) {
+    return snap?.focusedSlot != null ? v.slotId === snap.focusedSlot || v.id === snap.focusedSlot : v.isPlayer;
+  }
+  /** Overtake / fastest-lap / pit-exit animation classes, shared by the themed layouts. */
+  function rowAnim(v: Vehicle): string {
+    const anim = positionAnims[v.id];
+    if (anim?.dir === "up") return "mdt-anim-pos-up ring-2 ring-emerald-500";
+    if (anim?.dir === "down") return "mdt-anim-pos-down ring-2 ring-rose-500";
+    const lf = lapFlash[v.id];
+    if (lf === "purple") return "mdt-anim-sector-purple mdt-shimmer-overlay";
+    if (lf === "green") return "mdt-anim-sector-green mdt-shimmer-overlay";
+    if (pitExitFlash[v.id]) return "mdt-anim-pit-exit";
+    return "";
+  }
   /** Lap time highlight: purple = class best, green = the driver's personal best (only for last laps). */
   function tone(t: number, v: Vehicle, classBest: number, personal: boolean): string | undefined {
     if (!opts.colorTimes || t <= 0) return undefined;
@@ -308,6 +328,179 @@
   </span>
 {/snippet}
 
+{#snippet sessionHeader()}
+  {#if opts.showBranding ?? true}
+    <div class="mx-1.5 mb-1 flex items-center justify-between border-b border-white/10 px-1.5 pb-1">
+      <div class="flex items-center gap-2">
+        <img src="/mdt-logo.png" alt="MDT" class="h-4 w-auto object-contain" draggable="false" />
+        <span class="font-display text-[13px] font-extrabold tracking-wider text-fg uppercase italic">MDT-HUD</span>
+      </div>
+      <div class="flex items-center gap-2">
+        {#if live.snap?.focusedSlot != null}
+          <button
+            type="button"
+            class="rounded bg-accent px-2 py-0.5 text-[10px] font-bold text-white shadow hover:bg-accent-hi transition-colors cursor-pointer"
+            title="Restablecer enfoque a tu coche"
+            onclick={() => api.setFocusedSlot(null)}
+          >
+            ✕ Mi coche
+          </button>
+        {/if}
+        <span class="font-display text-[10px] font-semibold tracking-[0.2em] text-accent-hi uppercase">Mediterranean Motorsport</span>
+      </div>
+    </div>
+  {/if}
+  {#if opts.showSession && snap}
+    <div class="mx-1.5 mb-1 flex items-baseline gap-3.5 border-b border-white/10 px-1.5 pb-1">
+      {@render stat(sessionLabel(snap.session.kind), remaining)}
+      {#if me}
+        <span class="flex items-baseline gap-1.5">
+          <span class="h-2 w-2 self-center rounded-full" style:background={classColor(me.class)}></span>
+          <span class="hud-value text-[14px]">P{me.classPlace}<span class="text-[11px] text-muted">/{classSize}</span></span>
+        </span>
+        {@render stat("Gen", `P${me.place}`)}
+      {/if}
+      {@render stat("Vueltas", String(me?.totalLaps ?? 0))}
+      {@render stat("Rest.", lapsLeft)}
+      <span class="ml-auto hud-value text-[14px]">{timeOfDay(snap.session.timeOfDay)}</span>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet statusBadges(v: Vehicle)}
+  {#if v.finishStatus === 1}
+    <span class="checkered h-3.5 w-5 shrink-0 rounded-[3px] ring-1 ring-white/40" style="--check: 3.5px" title="Finalizado"></span>
+  {:else if v.finishStatus === 2}
+    <span class="rounded-[4px] bg-white/15 px-1 text-[10px] leading-4 font-bold text-muted">DNF</span>
+  {:else if v.finishStatus === 3}
+    <span class="rounded-[4px] bg-bad px-1 text-[10px] leading-4 font-bold text-white">DQ</span>
+  {:else if v.inGarage}
+    <span class="rounded-[4px] bg-white/15 px-1 text-[10px] leading-4 font-bold text-fg">GAR</span>
+  {:else if v.inPits}
+    <span class={["rounded-[4px] bg-white px-1 text-[10px] leading-4 font-bold text-black", (opts.animatePitAlerts ?? true) && "mdt-anim-pit-badge"]}>PIT</span>
+  {/if}
+  {#if v.numPenalties > 0 && v.finishStatus < 2}
+    <span class="shrink-0 rounded-[4px] bg-warn px-1 text-[10px] leading-4 font-bold text-black" title={penaltyTitle(v)}>{penaltyBadge(v)}</span>
+  {/if}
+{/snippet}
+
+{#snippet extraCells(r: Row, g: { classBest: number })}
+  {#if opts.showTyres}<TyreBadge compounds={r.v.tyreCompounds} wear={r.v.tyreWear} laps={r.v.tyreLaps} />{/if}
+  {#if opts.showEnergy}<EnergyBadge value={r.v.virtualEnergy} />{/if}
+  {#if opts.showLast}{@render time(r.v.lastLap, tone(r.v.lastLap, r.v, g.classBest, true), "text-[12px] opacity-75")}{/if}
+  {#if opts.showBest}{@render time(r.v.bestLap, tone(r.v.bestLap, r.v, g.classBest, false), "text-[12px] opacity-75")}{/if}
+{/snippet}
+
+{#if tv}
+  {@const cols = [opts.showTyres ? "18px" : "", opts.showEnergy ? "40px" : "", opts.showLast ? "66px" : "", opts.showBest ? "66px" : ""].filter(Boolean).join(" ")}
+  {#if tv === "apex"}
+    <div class="hud w-max min-w-[400px] py-2 text-[14px]">
+      {@render sessionHeader()}
+      {#each groups as g (g.cls)}
+        <div class="mx-2 mt-1.5 mb-1 flex items-center gap-2 px-3 py-[3px]" style:clip-path="polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%)" style:background="linear-gradient(90deg, {classColor(g.cls)}, transparent 85%)">
+          <span class="font-display text-[12px] font-black tracking-[0.18em] text-white uppercase italic">{g.cls || "Categoría"}</span>
+          <span class="font-display text-[11px] font-bold text-white/60 italic">{g.count}</span>
+        </div>
+        {#each g.rows as r, i (r.v.id)}
+          {@const me = isFocused(r.v)}
+          <div
+            class={["hud-row relative mx-2 mb-[2px] grid h-[26px] cursor-pointer items-center gap-x-2 pr-2", me ? "hud-row-me" : isTeammate(r.v, teammates) ? "bg-[#c8ff00]/12" : i % 2 ? "bg-white/[0.05]" : "bg-white/[0.02]", rowAnim(r.v), (r.v.finishStatus === 2 || r.v.finishStatus === 3) && "opacity-50"]}
+            style:grid-template-columns="30px 34px minmax(130px,1fr) auto {cols} 66px"
+            onclick={() => focusCar(r.v)}
+            role="button"
+            tabindex="0"
+            onkeydown={(e) => (e.key === "Enter" || e.key === " ") && focusCar(r.v)}
+          >
+            <span class="grid h-full place-items-center font-display text-[15px] font-black italic" style:background={i === 0 ? classColor(g.cls) : "rgb(255 255 255 / 0.06)"} style:clip-path="polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%)">{r.v.classPlace}</span>
+            <span class="hud-badge text-center text-[12px] leading-[18px] font-bold text-white" style:background={classColor(r.v.class)} style:--badge={classColor(r.v.class)}>{r.v.number || "–"}</span>
+            <span class="flex min-w-0 items-center gap-1.5">
+              {#if opts.showLogo}<CarLogo model={r.v.model} entry={r.v.vehicle} />{/if}
+              <span class="truncate font-display font-bold italic">{shortName(r.v.driver)}</span>
+            </span>
+            <span class="flex items-center gap-1">{@render statusBadges(r.v)}</span>
+            {@render extraCells(r, g)}
+            <span class="text-right font-display text-[15px] font-black italic tabular-nums">{!isRace && i === 0 ? lapTime(r.v.bestLap) : r.gap}</span>
+          </div>
+        {/each}
+      {:else}
+        <div class="px-3 py-2 text-muted">Sin sesión</div>
+      {/each}
+    </div>
+  {:else if tv === "quantum"}
+    <div class="hud w-max min-w-[400px] py-2 font-mono text-[13px]">
+      {@render sessionHeader()}
+      <div class="mx-2 grid gap-x-2 px-1.5 text-[9px] tracking-[0.2em] text-cyan-300/70" style:grid-template-columns="24px 34px minmax(130px,1fr) auto {cols} 66px">
+        <span>POS</span><span>NUM</span><span>DRIVER</span><span></span>
+        {#if opts.showTyres}<span></span>{/if}{#if opts.showEnergy}<span>VE</span>{/if}{#if opts.showLast}<span class="text-right">LAST</span>{/if}{#if opts.showBest}<span class="text-right">BEST</span>{/if}
+        <span class="text-right">{isRace ? "GAP" : "Δ"}</span>
+      </div>
+      {#each groups as g (g.cls)}
+        <div class="hud-group mt-1 flex items-center gap-2 px-3 py-0.5 text-[11px]" style:--badge={classColor(g.cls)}>
+          <span class="text-violet-300/60">//</span>
+          <span class="font-bold tracking-[0.18em] uppercase" style:color={classColor(g.cls)}>{g.cls || "CLASS"}</span>
+          <span class="text-white/40">[{g.count}]</span>
+        </div>
+        {#each g.rows as r, i (r.v.id)}
+          {@const me = isFocused(r.v)}
+          <div
+            class={["hud-row mx-2 grid h-[24px] cursor-pointer items-center gap-x-2 px-1.5", me && "hud-row-me", rowAnim(r.v), (r.v.finishStatus === 2 || r.v.finishStatus === 3) && "opacity-50"]}
+            style:grid-template-columns="24px 34px minmax(130px,1fr) auto {cols} 66px"
+            onclick={() => focusCar(r.v)}
+            role="button"
+            tabindex="0"
+            onkeydown={(e) => (e.key === "Enter" || e.key === " ") && focusCar(r.v)}
+          >
+            <span class="text-right" style:color={i === 0 ? "#22d3ee" : undefined}>{i === 0 ? "▲" : ""}{r.v.classPlace}</span>
+            <span class="hud-badge text-center text-[11px] leading-[17px] font-bold" style:background={classColor(r.v.class)} style:--badge={classColor(r.v.class)}>{r.v.number || "–"}</span>
+            <span class="flex min-w-0 items-center gap-1.5">
+              {#if opts.showLogo}<CarLogo model={r.v.model} entry={r.v.vehicle} />{/if}
+              <span class="truncate">{shortName(r.v.driver).toUpperCase()}</span>
+            </span>
+            <span class="flex items-center gap-1">{@render statusBadges(r.v)}</span>
+            {@render extraCells(r, g)}
+            <span class="text-right font-bold tabular-nums" style:color={me ? "#ffffff" : "#c4b5fd"}>{!isRace && i === 0 ? lapTime(r.v.bestLap) : r.gap}</span>
+          </div>
+        {/each}
+      {:else}
+        <div class="px-3 py-2 text-muted">NO_SESSION</div>
+      {/each}
+    </div>
+  {:else}
+    <div class="hud w-max min-w-[400px] px-1 py-2.5 text-[14px]">
+      {@render sessionHeader()}
+      {#each groups as g (g.cls)}
+        <div class="mt-1.5 mb-1 flex items-center justify-center gap-2">
+          <span class="h-2 w-2 rounded-full" style:background={classColor(g.cls)} style:box-shadow="0 0 8px {classColor(g.cls)}"></span>
+          <span class="text-[10px] font-semibold tracking-[0.3em] text-white/75 uppercase">{g.cls || "Categoría"}</span>
+          <span class="text-[10px] text-white/35">{g.count}</span>
+        </div>
+        {#each g.rows as r, i (r.v.id)}
+          {@const me = isFocused(r.v)}
+          <div
+            class={["hud-row mx-2 mb-1 grid h-[28px] cursor-pointer items-center gap-x-2 px-1.5", me ? "hud-row-me" : "bg-white/[0.035]", rowAnim(r.v), (r.v.finishStatus === 2 || r.v.finishStatus === 3) && "opacity-50"]}
+            style:grid-template-columns="22px minmax(140px,1fr) auto {cols} auto"
+            onclick={() => focusCar(r.v)}
+            role="button"
+            tabindex="0"
+            onkeydown={(e) => (e.key === "Enter" || e.key === " ") && focusCar(r.v)}
+          >
+            <span class="grid h-[22px] w-[22px] place-items-center rounded-full text-[11px] font-semibold" style:background={i === 0 ? classColor(g.cls) : "rgb(255 255 255 / 0.08)"} style:box-shadow={i === 0 ? `0 0 10px ${classColor(g.cls)}` : "none"}>{r.v.classPlace}</span>
+            <span class="flex min-w-0 items-center gap-1.5">
+              {#if opts.showLogo}<CarLogo model={r.v.model} entry={r.v.vehicle} />{/if}
+              <span class="truncate">{shortName(r.v.driver)}</span>
+              <span class="text-[11px] text-white/40">#{r.v.number}</span>
+            </span>
+            <span class="flex items-center gap-1">{@render statusBadges(r.v)}</span>
+            {@render extraCells(r, g)}
+            <span class="rounded-full px-2 text-right text-[13px] font-light tabular-nums" style:background="rgb(255 255 255 / 0.06)">{!isRace && i === 0 ? lapTime(r.v.bestLap) : r.gap}</span>
+          </div>
+        {/each}
+      {:else}
+        <div class="px-3 py-2 text-muted">Sin sesión</div>
+      {/each}
+    </div>
+  {/if}
+{:else}
 <div class="hud w-max min-w-[380px] py-1.5 text-[14px]">
   {#if opts.showBranding ?? true}
     <div class="mx-1.5 mb-1 flex items-center justify-between border-b border-white/10 px-1.5 pb-1">
@@ -346,7 +539,7 @@
     </div>
   {/if}
   {#each groups as g (g.cls)}
-    <div class="flex items-center gap-2 px-3 pt-1.5 pb-1">
+    <div class="hud-group flex items-center gap-2 px-3 pt-1.5 pb-1" style:--badge={classColor(g.cls)}>
       <span class="h-2.5 w-2.5 rounded-full" style:background={classColor(g.cls)}></span>
       <span class="hud-title text-fg!">{g.cls || "Categoría"}</span>
       <span class="text-[12px] text-faint">{g.count}</span>
@@ -359,7 +552,8 @@
       {@const pExit = pitExitFlash[r.v.id]}
       <div
         class={[
-          "mx-1.5 grid h-[26px] items-center gap-x-2 rounded-md px-1.5 cursor-pointer transition-all duration-300 relative",
+          "hud-row mx-1.5 grid h-[26px] items-center gap-x-2 rounded-md px-1.5 cursor-pointer transition-all duration-300 relative",
+          !anim && isTargetFocused && "hud-row-me",
           anim?.dir === "up" && "mdt-anim-pos-up bg-emerald-950/75 ring-2 ring-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)] border-l-4 border-emerald-400 font-bold",
           anim?.dir === "down" && "mdt-anim-pos-down bg-rose-950/75 ring-2 ring-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.5)] border-l-4 border-rose-500 font-bold",
           !anim && lFlash === "purple" && "mdt-anim-sector-purple mdt-shimmer-overlay",
@@ -399,8 +593,9 @@
         </span>
         {#if opts.showPosGained}{@render posGainedBadge(r.v)}{/if}
         <span
-          class="rounded-[4px] text-center text-[12px] leading-[18px] font-bold text-white"
+          class="hud-badge rounded-[4px] text-center text-[12px] leading-[18px] font-bold text-white"
           style:background={classColor(r.v.class)}
+          style:--badge={classColor(r.v.class)}
           style:box-shadow={r.v.isPlayer ? "0 0 0 1px rgb(255 255 255 / 0.6)" : undefined}>{r.v.number || "–"}</span
         >
         {#if opts.showLogo}<CarLogo model={r.v.model} entry={r.v.vehicle} />{/if}
@@ -486,3 +681,4 @@
     <div class="px-3 py-2 text-muted">Sin sesión</div>
   {/each}
 </div>
+{/if}

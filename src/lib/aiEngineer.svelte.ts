@@ -10,6 +10,15 @@ import {
   toggleBroadcastMode,
 } from "./config.svelte";
 import { lapTime } from "./format";
+import { ELEC_LABELS, parseElecCommand, type ElecId } from "./elecVoice";
+import { ELEC, electronics } from "./electronics.svelte";
+import { fuelPage } from "./fuelPage.svelte";
+import { adviseStop } from "./pitAdvisor";
+import { pitMenu } from "./pitMenu.svelte";
+import { describePitMenu, isPitReadback, looksLikePitCommand, parsePitCommand } from "./pitVoice";
+import { PcmStreamPlayer, QwenAudioStream } from "./qwenStream";
+import { radio, type RadioTopic } from "./radioPolicy.svelte";
+import { energyCoach, PitLossTracker, rejoinAfterStop } from "./raceStrategy";
 import { getStaticPhrasesForPersonality } from "./spotterPhrases";
 import type { Snapshot, Vehicle } from "./types";
 
@@ -23,6 +32,19 @@ export const VOICE_COMMANDS_GUIDE = {
     { say: "«Activa modo broadcast» / «Quita modo broadcast»", does: "Cambia entre conducción normal y Modo Broadcast" },
     { say: "«Pon modo showman» / «profesional» / «motivador» / «estratega»", does: "Cambia la personalidad del Ingeniero IA en directo" },
     { say: "«Marca esta vuelta» / «Guarda clip»", does: "Guarda una marca con hora/vuelta en la telemetría" },
+    { say: "«Prepara la parada: 60 de energía, cuatro ruedas de medio y no cambies frenos»", does: "Configura el menú de boxes de LMU (energía, ruedas, frenos, presiones, alerón, rejilla, conductos, reparación) y te dice cuánto durará la parada" },
+    { say: "«Ruedas delanteras de blando» / «Sube las presiones traseras 2» / «Alerón en P12»", does: "Cambios sueltos de la parada, por eje o por rueda" },
+    { say: "«¿Qué tengo en la parada?»", does: "Te lee cómo está configurada la parada y cuánto va a durar" },
+    { say: "«¿Dónde salgo si paro?»", does: "Posición en tu clase al salir de boxes y a cuánto quedas de los coches de delante y detrás" },
+    { say: "«¿Llego sin parar?» / «¿Cuánto tengo que ahorrar?»", does: "Energía por vuelta para llegar al final sin otra parada" },
+    { say: "«Silencio» / «Ya puedes hablar» / «Habla menos» / «Habla más»", does: "Cambia cuánto habla la radio (ingeniero y spotter)" },
+    { say: "«¿Dónde pierdo tiempo?»", does: "Compara tu última vuelta con tu mejor: la frenada donde más pierdes y por qué (frenas antes, vértice lento, aceleras tarde)" },
+    { say: "«Repite»", does: "Vuelve a decir el último mensaje del ingeniero" },
+    { say: "«Pon la energía para acabar»", does: "Pone en la parada la energía justa para terminar la carrera, más el margen elegido" },
+    { say: "«¿Qué pongo en la parada?» / «Recomiéndame la parada»", does: "El ingeniero propone energía y ruedas según consumo, desgaste y lluvia; respóndele «sí» para aplicarlo" },
+    { say: "«Guarda la electrónica como lluvia» / «Carga la electrónica de lluvia»", does: "Guarda o carga un perfil de electrónica (TC, ABS, mapa, reparto, barras…)" },
+    { say: "«Pon el TC en 5» / «Sube el mapa de motor» / «Baja dos la regeneración»", does: "Cambia la electrónica del coche en directo (TC, corte, slip, ABS, mapa motor, regeneración, barras, freno motor)" },
+    { say: "«Reparto de frenos a 54» / «Migración en 2»", does: "Ajusta el reparto y la migración de frenada al valor pedido" },
   ],
   questions: [
     { say: "«¿Quién va en 5ª posición / líder / último?»", does: "Piloto, coche, categoría, neumáticos y diferencia en cualquier posición" },
@@ -169,6 +191,51 @@ function normalizeQueryText(raw: string): string {
     .replace(/[^a-z0-9#ªº°\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Lap coach result from src-tauri/src/coach.rs. */
+interface CoachReport {
+  lapId: number;
+  lapTime: number;
+  bestTime: number;
+  worst: {
+    index: number;
+    zones: number;
+    loss: number;
+    brakeEarlierM: number | null;
+    minSpeedSlowerKmh: number | null;
+    throttleLaterM: number | null;
+    atM: number;
+  } | null;
+}
+
+/** Seconds as said on the radio: 0.34 → "3 décimas", 1.25 → "1 coma 3 segundos". */
+function gapText(s: number): string {
+  const a = Math.abs(s);
+  if (a < 0.95) return `${Math.max(1, Math.round(a * 10))} ${Math.round(a * 10) === 1 ? "décima" : "décimas"}`;
+  return `${(Math.round(a * 10) / 10).toString().replace(".", " coma ")} segundos`;
+}
+
+/** The coach's radio message: where the lap lost most against the best one, and why. */
+function coachText(r: CoachReport, asked: boolean): string {
+  const diff = r.lapTime - r.bestTime;
+  if (diff <= 0) return "Es tu mejor vuelta aquí, no tengo nada que corregirte.";
+  const head = asked ? `En tu última vuelta pierdes ${gapText(diff)} con tu mejor.` : `${gapText(diff)} más lento que tu mejor.`;
+  const w = r.worst;
+  if (!w) return `${head} La pérdida está repartida, sin una curva clara.`;
+  const why: string[] = [];
+  const m = (x: number) => Math.round(x / 5) * 5;
+  if (w.brakeEarlierM != null && w.brakeEarlierM >= 8) why.push(`frenas ${m(w.brakeEarlierM)} metros antes`);
+  if (w.brakeEarlierM != null && w.brakeEarlierM <= -8) why.push(`frenas ${m(-w.brakeEarlierM)} metros más tarde y te pasas`);
+  if (w.minSpeedSlowerKmh != null && w.minSpeedSlowerKmh >= 3) why.push(`pasas ${Math.round(w.minSpeedSlowerKmh)} kilómetros por hora más lento por el vértice`);
+  if (w.throttleLaterM != null && w.throttleLaterM >= 10) why.push(`aceleras a fondo ${m(w.throttleLaterM)} metros más tarde`);
+  const where = `en la frenada ${w.index} de ${w.zones}, a unos ${Math.round(w.atM / 50) * 50} metros de la línea`;
+  return `${head} Lo más claro: ${gapText(w.loss)} ${where}${why.length ? `: ${why.join(", ")}` : ""}.`;
+}
+
+/** Energy fraction as said on the radio: 0.0312 → "3 coma 1 por ciento". */
+function pctText(fraction: number): string {
+  return `${(Math.round(fraction * 1000) / 10).toString().replace(".", " coma ")} por ciento`;
 }
 
 function translateTyreCompound(raw: string): string {
@@ -366,6 +433,10 @@ class AiEngineerEngine {
 
   private audioCtx: AudioContext | null = null;
   private currentAudio: HTMLAudioElement | null = null;
+  private currentStreamPlayer: PcmStreamPlayer | null = null;
+  private streamCtx: AudioContext | null = null;
+  /** Qwen3-TTS phrases still streaming in, by cache key (prepareAudio starts, speakWithRadio plays). */
+  private pendingStreams = new Map<string, QwenAudioStream>();
   private wavCache = new Map<string, string>();
   private inflightAudio = new Map<string, Promise<string | null>>();
   private activePttSession: HoldMicSession | null = null;
@@ -456,7 +527,14 @@ class AiEngineerEngine {
     try {
       const endpoint = config.value.aiEngineer?.qwen3Endpoint?.trim() || "http://127.0.0.1:18421";
       const st = await invoke<Qwen3VoicesStatus>("list_qwen3_voices", { endpoint });
+      const wasReady = this.qwen3Status?.serverReady ?? false;
       this.qwen3Status = st;
+      // Server just became ready: pre-generate the active personality's fixed phrases in the
+      // background, so spotter calls play from cache instead of waiting for the GPU mid-race.
+      // Already cached phrases come back in milliseconds, so after the first time this is quick.
+      if (st.serverReady && !wasReady && config.value.aiEngineer?.voiceEngine === "qwen3") {
+        void this.prewarmPersonalityCache();
+      }
       if (config.value.aiEngineer && st.profiles.length > 0) {
         const cur = config.value.aiEngineer.qwen3Profile;
         if (!cur || !st.profiles.some((p) => p.name === cur)) {
@@ -590,7 +668,10 @@ class AiEngineerEngine {
    * Exports a custom personality as JSON, optionally bundling the linked MDT-QWEN reference audio (`ref.wav` + `ref.txt`)
    * in base64 so teammates can import the full voice + personality in 1 click!
    */
-  async exportPersonalityPack(personalityId: string, includeVoiceWav: boolean): Promise<{ filename: string; json: string }> {
+  async exportPersonalityPack(
+    personalityId: string,
+    includeVoiceWav: boolean,
+  ): Promise<{ filename: string; json: string; cacheNote: string }> {
     const cfg = config.value.aiEngineer;
     const custom = cfg?.customPersonalities?.[personalityId];
     if (!custom) {
@@ -604,11 +685,15 @@ class AiEngineerEngine {
         { profileName: voiceProfile },
       );
     }
+    const { voiceCache, cacheNote } = voiceBundle
+      ? await this.collectVoiceCache(voiceBundle.profileName, personalityId)
+      : { voiceCache: null, cacheNote: "" };
     const pack = {
       format: "mdt-voice-personality-v1",
       exportedAt: new Date().toISOString(),
       personality: $state.snapshot(custom),
       voiceBundle,
+      voiceCache,
     };
     const slug = custom.name
       .toLowerCase()
@@ -616,19 +701,82 @@ class AiEngineerEngine {
       .replace(/^_|_$/g, "") || "personalidad";
     return {
       filename: includeVoiceWav && voiceBundle ? `${slug}.mdtvoice.json` : `${slug}.personality.json`,
-      json: JSON.stringify(pack, null, 2),
+      // Compact when it carries audio: indentation would only add size.
+      json: voiceCache ? JSON.stringify(pack) : JSON.stringify(pack, null, 2),
+      cacheNote,
     };
   }
 
+  /**
+   * The phrases of a personality already generated with a voice (Ogg/Opus, ~12 KB each), so whoever
+   * imports the pack plays them at once. Needs the Qwen server running; without it the pack goes
+   * out without them.
+   */
+  private async collectVoiceCache(
+    profileName: string,
+    personalityId: string,
+  ): Promise<{ voiceCache: { items: unknown[]; missing: number } | null; cacheNote: string }> {
+    const cfg = config.value.aiEngineer;
+    if (!cfg || !isNativeTauri()) return { voiceCache: null, cacheNote: "" };
+    if (!this.qwen3Status?.serverReady) {
+      return { voiceCache: null, cacheNote: "sin audios generados: inicia MDT-QWEN para incluirlos" };
+    }
+    const texts = getStaticPhrasesForPersonality(personalityId, cfg.customPersonalities).map((p) =>
+      toSpanishRadioPhonetics(p),
+    );
+    try {
+      const voiceCache = await invoke<{ items: unknown[]; missing: number }>("export_qwen3_cache", {
+        profileName,
+        texts,
+        endpoint: cfg.qwen3Endpoint?.trim() || "http://127.0.0.1:18421",
+      });
+      const cacheNote = `${voiceCache.items.length}/${texts.length} frases ya generadas`;
+      return { voiceCache: voiceCache.items.length > 0 ? voiceCache : null, cacheNote };
+    } catch (e) {
+      return { voiceCache: null, cacheNote: `sin audios generados (${String(e)})` };
+    }
+  }
+
+  /**
+   * Exports the active MDT-QWEN voice (ref.wav + ref.txt) with the phrases of the active personality
+   * already generated with it. Works with built-in personalities too; a custom one travels inside.
+   */
+  async exportVoicePack(): Promise<{ filename: string; json: string; cacheNote: string }> {
+    const cfg = config.value.aiEngineer;
+    if (!cfg || !isNativeTauri()) throw new Error("Solo disponible en la app de escritorio.");
+    const personalityId = cfg.personality ?? "wec_pro";
+    if (cfg.customPersonalities?.[personalityId]) {
+      return this.exportPersonalityPack(personalityId, true);
+    }
+    const profile = cfg.qwen3Profile?.trim();
+    if (!profile) throw new Error("Elige primero un perfil de voz MDT-QWEN.");
+    const voiceBundle = await invoke<{ profileName: string; audioFile: string; audioBase64: string; refText: string }>(
+      "read_qwen3_voice_bundle",
+      { profileName: profile },
+    );
+    const { voiceCache, cacheNote } = await this.collectVoiceCache(voiceBundle.profileName, personalityId);
+    const pack = {
+      format: "mdt-voice-pack-v1",
+      exportedAt: new Date().toISOString(),
+      // The cached phrases belong to this built-in personality: the importer switches to it.
+      personalityId,
+      voiceBundle,
+      voiceCache,
+    };
+    const slug = voiceBundle.profileName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "voz";
+    return { filename: `${slug}.mdtvoice.json`, json: JSON.stringify(pack), cacheNote };
+  }
+
   /** Imports a `.personality.json` or `.mdtvoice.json` pack (restoring phrases + optional `ref.wav` into `VocesQwen3/`). */
-  async importPersonalityPack(rawJson: string): Promise<{ name: string; voiceImported: string | null }> {
+  async importPersonalityPack(rawJson: string): Promise<{ name: string; voiceImported: string | null; cachedPhrases: number }> {
     const parsed = JSON.parse(rawJson);
+    if (!config.value.aiEngineer) {
+      throw new Error("Ingeniero IA no inicializado.");
+    }
+    if (!parsed?.personality && parsed?.voiceBundle) return this.importVoiceOnlyPack(parsed);
     const pers = parsed?.personality ?? parsed;
     if (!pers || typeof pers !== "object" || typeof pers.name !== "string" || !pers.phrases) {
       throw new Error("El archivo no es un paquete válido de personalidad MDT-HUD.");
-    }
-    if (!config.value.aiEngineer) {
-      throw new Error("Ingeniero IA no inicializado.");
     }
     const id =
       typeof pers.id === "string" && pers.id.startsWith("custom_")
@@ -643,6 +791,7 @@ class AiEngineerEngine {
         audioFile: String(vb.audioFile || "ref.wav"),
         audioBase64: String(vb.audioBase64),
         refText: typeof vb.refText === "string" ? vb.refText : null,
+        cachePack: parsed?.voiceCache && Array.isArray(parsed.voiceCache.items) ? parsed.voiceCache : null,
       });
     }
 
@@ -662,9 +811,37 @@ class AiEngineerEngine {
     }
     saveConfig();
     if (voiceImported) {
-      void this.refreshQwen3Voices();
+      // A running server reloads the profiles now (preloading the new voice and filing the pack's
+      // audio into its cache); otherwise that happens the next time it starts.
+      if (this.qwen3Status?.serverRunning) void this.startQwen3Server();
+      else void this.refreshQwen3Voices();
     }
-    return { name: nextMap[id].name, voiceImported };
+    const cachedPhrases = voiceImported && Array.isArray(parsed?.voiceCache?.items) ? parsed.voiceCache.items.length : 0;
+    return { name: nextMap[id].name, voiceImported, cachedPhrases };
+  }
+
+  /** A pack from exportVoicePack: voice + generated phrases of a built-in personality. */
+  private async importVoiceOnlyPack(parsed: any): Promise<{ name: string; voiceImported: string | null; cachedPhrases: number }> {
+    const ai = config.value.aiEngineer!;
+    const vb = parsed.voiceBundle;
+    if (!vb?.profileName || !vb?.audioBase64) throw new Error("El paquete de voz no contiene audio de referencia.");
+    if (!isNativeTauri()) throw new Error("Solo disponible en la app de escritorio.");
+    const voiceImported = await invoke<string>("write_qwen3_voice_bundle", {
+      profileName: String(vb.profileName),
+      audioFile: String(vb.audioFile || "ref.wav"),
+      audioBase64: String(vb.audioBase64),
+      refText: typeof vb.refText === "string" ? vb.refText : null,
+      cachePack: parsed.voiceCache && Array.isArray(parsed.voiceCache.items) ? parsed.voiceCache : null,
+    });
+    ai.qwen3Profile = voiceImported;
+    if (typeof parsed.personalityId === "string" && !parsed.personalityId.startsWith("custom_")) {
+      ai.personality = parsed.personalityId;
+    }
+    saveConfig();
+    if (this.qwen3Status?.serverRunning) void this.startQwen3Server();
+    else void this.refreshQwen3Voices();
+    const cachedPhrases = Array.isArray(parsed.voiceCache?.items) ? parsed.voiceCache.items.length : 0;
+    return { name: voiceImported, voiceImported, cachedPhrases };
   }
 
   /** Pre-generates all static phrases of the active personality into disk cache with live countdown ETA. */
@@ -687,11 +864,16 @@ class AiEngineerEngine {
     this.prewarmDone = 0;
     this.prewarmTotal = phrases.length;
     this.prewarmCurrentPhrase = "";
-    this.prewarmEtaSecs = phrases.length * 5;
+    this.prewarmEtaSecs = 0; // "calculando" until the first phrases have been timed
     this.lastError = "";
 
-    let avgGenMs = 5500;
+    // Phrases already in the server cache come back in milliseconds, the rest take ~0.5-2 s (more
+    // with the game running): estimate the remaining time from both rates, weighted by the share
+    // of cached phrases seen so far.
+    let avgGenMs = 1500;
     let genCount = 0;
+    let cachedMs = 0;
+    let cachedCount = 0;
 
     if (this.prewarmTickTimer) clearInterval(this.prewarmTickTimer);
     this.prewarmTickTimer = setInterval(() => {
@@ -706,25 +888,31 @@ class AiEngineerEngine {
         const spokenText = toSpanishRadioPhonetics(phrase);
         const t0 = performance.now();
         try {
-          const wav = await invoke<string>("synthesize_qwen3_tts", {
+          // Lands in the server's disk cache (a later request answers in a few ms). Not kept here as
+          // well: ~150 data URLs of ~200 KB each would be dead weight in the webview.
+          await invoke<string>("synthesize_qwen3_tts", {
             text: spokenText,
             profile,
             endpoint,
             language: "Spanish",
+            background: true,
           });
-          this.wavCache.set(`qwen3|${profile}|${spokenText}`, wav);
         } catch (e) {
           this.lastError = String(e);
         }
         const elapsed = performance.now() - t0;
-        // Only update synthesis average for uncached generations (>350ms)
-        if (elapsed > 350) {
+        if (elapsed > 250) {
           genCount += 1;
           avgGenMs = genCount === 1 ? elapsed : avgGenMs * 0.65 + elapsed * 0.35;
+        } else {
+          cachedCount += 1;
+          cachedMs += elapsed;
         }
         this.prewarmDone = i + 1;
         const remaining = phrases.length - this.prewarmDone;
-        this.prewarmEtaSecs = Math.max(0, Math.round((remaining * avgGenMs) / 1000));
+        const cachedShare = cachedCount / this.prewarmDone;
+        const perPhraseMs = (1 - cachedShare) * avgGenMs + cachedShare * (cachedMs / Math.max(1, cachedCount));
+        this.prewarmEtaSecs = Math.max(remaining > 0 ? 1 : 0, Math.round((remaining * perPhraseMs) / 1000));
         if (this.prewarmDone % 3 === 0 || this.prewarmDone === phrases.length) {
           void this.refreshQwen3Voices();
         }
@@ -1181,13 +1369,63 @@ class AiEngineerEngine {
 
   /** Immediately stops any ongoing radio playback (e.g., when interrupted by a P1 traffic call). */
   stopSpeaking() {
+    this.stopCurrentPlayback();
+    this.speaking = false;
+  }
+
+  private stopCurrentPlayback() {
     if (this.currentAudio) {
       this.currentAudio.pause();
       this.currentAudio.onended = null;
       this.currentAudio.onerror = null;
       this.currentAudio = null;
     }
-    this.speaking = false;
+    if (this.currentStreamPlayer) {
+      this.currentStreamPlayer.stop();
+      this.currentStreamPlayer = null;
+    }
+  }
+
+  /** Starts streaming a phrase from the Qwen3-TTS server; once complete it joins the replay cache. */
+  private startQwenStream(text: string, profile: string, endpoint: string, cacheKey: string): QwenAudioStream {
+    const stream = new QwenAudioStream({ text, profile, endpoint, language: "Spanish" });
+    this.pendingStreams.set(cacheKey, stream);
+    stream.done
+      .then(() => {
+        if (stream.pieces.length > 0) this.rememberWav(cacheKey, stream.toWavDataUrl());
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.pendingStreams.get(cacheKey) === stream) this.pendingStreams.delete(cacheKey);
+      });
+    return stream;
+  }
+
+  private rememberWav(cacheKey: string, wavDataUrl: string) {
+    if (this.wavCache.size > 64) {
+      const firstKey = this.wavCache.keys().next().value;
+      if (firstKey) this.wavCache.delete(firstKey);
+    }
+    this.wavCache.set(cacheKey, wavDataUrl);
+  }
+
+  /** AudioContext at the stream's own rate, so the pieces join without per-piece resampling seams. */
+  private getStreamCtx(sampleRate: number): AudioContext | null {
+    if (typeof window === "undefined") return null;
+    if (!this.streamCtx || this.streamCtx.sampleRate !== sampleRate) {
+      void this.streamCtx?.close().catch(() => {});
+      const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!Ctor) return null;
+      try {
+        this.streamCtx = new Ctor({ sampleRate });
+      } catch {
+        this.streamCtx = new Ctor();
+      }
+    }
+    const ctx = this.streamCtx!;
+    if (ctx.state === "suspended") void ctx.resume();
+    applyOutputSink(ctx);
+    return ctx;
   }
 
   /** Pre-synthesizes a WAV data URL without opening the Team Radio UI yet (deduplicates concurrent calls). */
@@ -1204,6 +1442,16 @@ class AiEngineerEngine {
       if (cached) return cached;
       const existing = this.inflightAudio.get(cacheKey);
       if (existing) return existing;
+      if (cfg.qwen3Streaming ?? true) {
+        // Ready as soon as the first piece of audio exists; speakWithRadio picks up the same stream.
+        const stream = this.pendingStreams.get(cacheKey) ?? this.startQwenStream(spokenText, profile, endpoint, cacheKey);
+        try {
+          await stream.firstAudio;
+          return "stream";
+        } catch {
+          // No streaming endpoint (older server) or it failed: whole-phrase request below.
+        }
+      }
       const promise = invoke<string>("synthesize_qwen3_tts", {
         text: spokenText,
         profile,
@@ -1251,6 +1499,7 @@ class AiEngineerEngine {
     if (!cfg || !text.trim()) return;
 
     const cleanText = text.replace(/[*_`#]/g, "").trim();
+    this.lastSpoken = cleanText;
     this.speaking = true;
 
     const vol = Math.max(0, Math.min(1, cfg.volume ?? 0.9));
@@ -1331,6 +1580,95 @@ class AiEngineerEngine {
 
     // Helper to play a WAV/MP3 data URL through the selected radio DSP preset (studio / wec / f1_vintage / walkie)
     const radioPreset = cfg.radioPreset ?? (useRadio ? "wec" : "studio");
+    // Connects `src` through the selected radio DSP preset to the speakers. Returns the function
+    // that stops the walkie-talkie static bed (no-op for the other presets).
+    const connectRadioChain = (ctx: AudioContext, src: AudioNode): (() => void) => {
+      let noiseSrc: AudioBufferSourceNode | null = null;
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      const mid = ctx.createBiquadFilter();
+      mid.type = "peaking";
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      const gain = ctx.createGain();
+
+      if (radioPreset === "f1_vintage") {
+        hp.frequency.value = 480;
+        mid.frequency.value = 1900;
+        mid.Q.value = 1.6;
+        mid.gain.value = 8.5;
+        lp.frequency.value = 2650;
+        gain.gain.value = vol * 1.15;
+        // Subtle warm radio saturation via WaveShaper
+        const shaper = ctx.createWaveShaper();
+        const curve = new Float32Array(256);
+        for (let i = 0; i < 256; i++) {
+          const x = (i * 2) / 256 - 1;
+          curve[i] = Math.tanh(x * 2.1);
+        }
+        shaper.curve = curve;
+        src.connect(hp);
+        hp.connect(mid);
+        mid.connect(shaper);
+        shaper.connect(lp);
+        lp.connect(gain);
+        gain.connect(ctx.destination);
+      } else if (radioPreset === "walkie") {
+        hp.frequency.value = 540;
+        mid.frequency.value = 1850;
+        mid.Q.value = 1.8;
+        mid.gain.value = 7.5;
+        lp.frequency.value = 2400;
+        gain.gain.value = vol * 1.18;
+        src.connect(hp);
+        hp.connect(mid);
+        mid.connect(lp);
+        lp.connect(gain);
+        gain.connect(ctx.destination);
+
+        // Subtle filtered white-noise static bed while radio channel is active
+        const bufSize = ctx.sampleRate * 2;
+        const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * 0.5;
+        noiseSrc = ctx.createBufferSource();
+        noiseSrc.buffer = noiseBuf;
+        noiseSrc.loop = true;
+        const nFilter = ctx.createBiquadFilter();
+        nFilter.type = "bandpass";
+        nFilter.frequency.value = 1600;
+        nFilter.Q.value = 0.9;
+        const nGain = ctx.createGain();
+        nGain.gain.value = vol * 0.022;
+        noiseSrc.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(ctx.destination);
+        noiseSrc.start();
+      } else {
+        // Default WEC Pro Radio
+        hp.frequency.value = 380;
+        mid.frequency.value = 1650;
+        mid.Q.value = 1.3;
+        mid.gain.value = 6.0;
+        lp.frequency.value = 3300;
+        gain.gain.value = vol * 1.15;
+        src.connect(hp);
+        hp.connect(mid);
+        mid.connect(lp);
+        lp.connect(gain);
+        gain.connect(ctx.destination);
+      }
+      return () => {
+        if (noiseSrc) {
+          try {
+            noiseSrc.stop();
+            noiseSrc.disconnect();
+          } catch {}
+          noiseSrc = null;
+        }
+      };
+    };
+
     const playDataUrlWithRadio = async (audioDataUrl: string) => {
       await playStartBeep();
       await new Promise<void>((resolve) => {
@@ -1343,94 +1681,10 @@ class AiEngineerEngine {
         this.currentAudio = audio;
 
         const ctx = this.getAudioCtx();
-        let noiseSrc: AudioBufferSourceNode | null = null;
-        const stopNoise = () => {
-          if (noiseSrc) {
-            try {
-              noiseSrc.stop();
-              noiseSrc.disconnect();
-            } catch {}
-            noiseSrc = null;
-          }
-        };
-
+        let stopNoise = () => {};
         if (radioPreset !== "studio" && ctx) {
           try {
-            const src = ctx.createMediaElementSource(audio);
-            const hp = ctx.createBiquadFilter();
-            hp.type = "highpass";
-            const mid = ctx.createBiquadFilter();
-            mid.type = "peaking";
-            const lp = ctx.createBiquadFilter();
-            lp.type = "lowpass";
-            const gain = ctx.createGain();
-
-            if (radioPreset === "f1_vintage") {
-              hp.frequency.value = 480;
-              mid.frequency.value = 1900;
-              mid.Q.value = 1.6;
-              mid.gain.value = 8.5;
-              lp.frequency.value = 2650;
-              gain.gain.value = vol * 1.15;
-              // Subtle warm radio saturation via WaveShaper
-              const shaper = ctx.createWaveShaper();
-              const curve = new Float32Array(256);
-              for (let i = 0; i < 256; i++) {
-                const x = (i * 2) / 256 - 1;
-                curve[i] = Math.tanh(x * 2.1);
-              }
-              shaper.curve = curve;
-              src.connect(hp);
-              hp.connect(mid);
-              mid.connect(shaper);
-              shaper.connect(lp);
-              lp.connect(gain);
-              gain.connect(ctx.destination);
-            } else if (radioPreset === "walkie") {
-              hp.frequency.value = 540;
-              mid.frequency.value = 1850;
-              mid.Q.value = 1.8;
-              mid.gain.value = 7.5;
-              lp.frequency.value = 2400;
-              gain.gain.value = vol * 1.18;
-              src.connect(hp);
-              hp.connect(mid);
-              mid.connect(lp);
-              lp.connect(gain);
-              gain.connect(ctx.destination);
-
-              // Subtle filtered white-noise static bed while radio channel is active
-              const bufSize = ctx.sampleRate * 2;
-              const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
-              const data = noiseBuf.getChannelData(0);
-              for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * 0.5;
-              noiseSrc = ctx.createBufferSource();
-              noiseSrc.buffer = noiseBuf;
-              noiseSrc.loop = true;
-              const nFilter = ctx.createBiquadFilter();
-              nFilter.type = "bandpass";
-              nFilter.frequency.value = 1600;
-              nFilter.Q.value = 0.9;
-              const nGain = ctx.createGain();
-              nGain.gain.value = vol * 0.022;
-              noiseSrc.connect(nFilter);
-              nFilter.connect(nGain);
-              nGain.connect(ctx.destination);
-              noiseSrc.start();
-            } else {
-              // Default WEC Pro Radio
-              hp.frequency.value = 380;
-              mid.frequency.value = 1650;
-              mid.Q.value = 1.3;
-              mid.gain.value = 6.0;
-              lp.frequency.value = 3300;
-              gain.gain.value = vol * 1.15;
-              src.connect(hp);
-              hp.connect(mid);
-              mid.connect(lp);
-              lp.connect(gain);
-              gain.connect(ctx.destination);
-            }
+            stopNoise = connectRadioChain(ctx, ctx.createMediaElementSource(audio));
           } catch {
             audio.volume = vol;
           }
@@ -1455,6 +1709,29 @@ class AiEngineerEngine {
       });
     };
 
+    // Same radio chain, fed piece by piece while Qwen3-TTS is still generating. The start beep
+    // plays first; pieces that arrive meanwhile are buffered and scheduled right after it.
+    const playStreamWithRadio = async (stream: QwenAudioStream) => {
+      await playStartBeep();
+      this.stopCurrentPlayback();
+      const ctx = this.getStreamCtx(stream.sampleRate);
+      if (!ctx) return;
+      const input = ctx.createGain();
+      let stopNoise = () => {};
+      if (radioPreset !== "studio") {
+        stopNoise = connectRadioChain(ctx, input);
+      } else {
+        input.gain.value = vol;
+        input.connect(ctx.destination);
+      }
+      const player = new PcmStreamPlayer(ctx, input);
+      this.currentStreamPlayer = player;
+      await player.play(stream);
+      stopNoise();
+      input.disconnect();
+      if (this.currentStreamPlayer === player) this.currentStreamPlayer = null;
+    };
+
     // 1A. Local Qwen3-TTS 0.6B GPU Server (CUDA / ROCm · FP16/BF16 · Preloaded Reference Prompts)
     if (cfg.voiceEngine === "qwen3" && isNativeTauri()) {
       const profile = cfg.qwen3Profile?.trim() || "Antonio";
@@ -1463,6 +1740,24 @@ class AiEngineerEngine {
       const cacheKey = `qwen3|${profile}|${spokenText}`;
       try {
         let wavDataUrl = this.wavCache.get(cacheKey);
+        if (!wavDataUrl && (cfg.qwen3Streaming ?? true)) {
+          const stream = this.pendingStreams.get(cacheKey) ?? this.startQwenStream(spokenText, profile, endpoint, cacheKey);
+          let streamed = true;
+          try {
+            await stream.firstAudio;
+          } catch {
+            streamed = false; // server without the streaming endpoint, or it failed: whole-phrase request below
+          }
+          if (streamed) {
+            // Open the Team Radio card only once audio exists (never dead silence on the radio).
+            if (!opts?.skipBroadcast) {
+              this.broadcastTeamRadio(cleanText, true);
+            }
+            await playStreamWithRadio(stream);
+            finish();
+            return;
+          }
+        }
         if (!wavDataUrl) {
           wavDataUrl = await invoke<string>("synthesize_qwen3_tts", {
             text: spokenText,
@@ -1782,6 +2077,180 @@ class AiEngineerEngine {
     return null;
   }
 
+  /**
+   * Orders for LMU's pit menu ("prepara la parada: 60 de energía y cuatro ruedas de medio"), and
+   * "¿qué tengo en la parada?". Returns the radio reply, or null if the phrase is not about the stop.
+   */
+  private async executePitVoiceCommand(question: string, snap: Snapshot | null): Promise<string | null> {
+    const q = normalizeQueryText(question);
+    if (isNativeTauri() && /\b(acabar|terminar|final|llegar)\b/.test(q) && /\b(energia|combustible|gasolina|bateria|carga\w*|echa\w*|pon\w*|mete\w*)\b/.test(q)) {
+      return fuelPage.applyEnergy(await api.getSnapshot().catch(() => snap));
+    }
+    if (
+      isNativeTauri() &&
+      (/\b(que|como)\b.*\b(pongo|meto|hago|recomiendas|aconsejas|propones|harias)\b.*\b(parada|boxes)\b/.test(q) ||
+        /\b(recomienda\w*|aconseja\w*|propon\w*)\b.*\b(parada|boxes)\b/.test(q) ||
+        /\b(prepara\w*|organiza\w*)\b.*\btu\b/.test(q))
+    ) {
+      return this.offerStop(await api.getSnapshot().catch(() => snap));
+    }
+    const readback = isPitReadback(question);
+    if ((!readback && !looksLikePitCommand(question)) || !isNativeTauri()) return null;
+    let menu;
+    try {
+      menu = await pitMenu.read();
+    } catch {
+      return "No puedo acceder al menú de boxes de Le Mans Ultimate ahora mismo.";
+    }
+    const time = async () => {
+      const secs = await pitMenu.estimate();
+      return secs != null && secs > 0.5 ? ` Parada estimada de ${Math.round(secs)} segundos.` : "";
+    };
+    if (readback) {
+      const parts = describePitMenu(menu);
+      return parts.length ? `En la parada tienes ${parts.join(", ")}.${await time()}` : "El menú de boxes está vacío.";
+    }
+    const plan = parsePitCommand(question, menu, snap?.player?.frontCompound ?? "");
+    if (!plan) return null;
+    const problems = [...new Set(plan.problems)].join(" y ");
+    if (plan.changes.length === 0) return `No he cambiado nada: ${problems}.`;
+    try {
+      await pitMenu.applyChanges(plan.changes);
+    } catch (e) {
+      return `No he podido cambiar la parada: ${String(e)}`;
+    }
+    return `Hecho: ${plan.said.join(", ")}.${problems ? ` Pero ${problems}.` : ""}${await time()}`;
+  }
+
+  /** Last thing the engineer said, for "repite". */
+  private lastSpoken = "";
+
+  /** "silencio", "habla menos"… and "repite". */
+  private radioAndRepeat(question: string): string | null {
+    const q = normalizeQueryText(question);
+    if (/^(repite\w*|que has dicho|no te he oido|no te oigo|como dices)\b/.test(q) || q === "otra vez") {
+      return this.lastSpoken || "Todavía no te he dicho nada.";
+    }
+    return radio.voice(q);
+  }
+
+  /** "¿Dónde salgo si paro?", "¿llego sin parar?". */
+  private async strategyQuestion(question: string): Promise<string | null> {
+    const q = normalizeQueryText(question);
+    if (/(donde|en que curva|en que frenada|que).*(pierdo|perdido|pierdes)/.test(q)) {
+      if (!isNativeTauri()) return null;
+      const report = await invoke<CoachReport | null>("lap_coach", { freshOnly: false }).catch(() => null);
+      return report ? coachText(report, true) : "Aún no tengo dos vueltas limpias aquí con este coche para comparar.";
+    }
+    const rejoinQ = /\b(donde|en que posicion|como)\b.*\b(salgo|saldria|quedo|quedaria)\b|\bsi (paro|entro)\b/.test(q);
+    const saveQ = /\b(llego|llegamos|llegaria)\b.*\b(sin parar|al final|sin entrar)\b|\b(cuanto|que)\b.*\b(ahorrar|ahorro)\b/.test(q);
+    if (!rejoinQ && !saveQ) return null;
+    const snap = await api.getSnapshot().catch(() => null);
+    if (rejoinQ) return this.rejoinText(snap);
+    const c = energyCoach(snap);
+    if (c) {
+      return `Para llegar sin parar gasta ${pctText(c.target)} por vuelta, un ${Math.round(c.saving * 100)} por ciento menos que ahora. Levanta antes en las frenadas largas.`;
+    }
+    const st = snap?.strategy;
+    const p = snap?.player;
+    if (st && p && p.virtualEnergy > 0 && st.vePerLap > 0 && st.lapsRemaining > 0) {
+      return st.lapsOfVe >= st.lapsRemaining
+        ? "Sí, llegas con la energía que llevas. Puedes atacar."
+        : `No llegas ahorrando: te faltan unas ${Math.ceil(st.lapsRemaining - st.lapsOfVe)} vueltas de energía, toca parar.`;
+    }
+    return "Aún no tengo consumo suficiente: dame una vuelta lanzada en carrera.";
+  }
+
+  private async rejoinText(snap: Snapshot | null): Promise<string> {
+    const standing = (await pitMenu.estimate()) ?? 0;
+    const { loss, measured } = this.pitLoss.loss(snap?.session.track ?? "", standing);
+    const r = rejoinAfterStop(snap, loss, measured);
+    if (!r) return "Aún no tengo datos para calcularlo: dame una vuelta lanzada.";
+    const one = (s: number) => String(Math.round(s * 10) / 10).replace(".", " coma ");
+    const parts = [`Si paras esta vuelta saldrías P${r.classPlace} de tu clase`];
+    if (r.ahead) parts.push(`${one(r.ahead.gap)} segundos detrás de ${r.ahead.driver}`);
+    if (r.behind) parts.push(`${one(r.behind.gap)} por delante de ${r.behind.driver}`);
+    return `${parts.join(", ")}. La parada te cuesta unos ${Math.round(loss)} segundos${measured ? "" : ", estimado hasta que midamos una parada aquí"}.`;
+  }
+
+  /** Something offered on the radio that waits for the driver's "sí" ("¿te subo el TC?"). */
+  private offer: { run: () => Promise<string>; until: number } | null = null;
+
+  /** Says `text` and keeps `run` for a "sí" in the next minute. */
+  private async makeOffer(text: string, run: () => Promise<string>) {
+    this.offer = { run, until: Date.now() + 60_000 };
+    this.lastAnswer = text;
+    await this.speakWithRadio(text);
+  }
+
+  /** The driver's answer to the pending offer, or null if the phrase is something else. */
+  private async answerOffer(question: string): Promise<string | null> {
+    if (!this.offer || Date.now() > this.offer.until) {
+      this.offer = null;
+      return null;
+    }
+    const q = normalizeQueryText(question);
+    if (/^(si|sip|vale|ok|okay|dale|venga|hazlo|aplica\w*|adelante|perfecto|de acuerdo|claro|por favor)\b/.test(q)) {
+      const run = this.offer.run;
+      this.offer = null;
+      return run();
+    }
+    if (/^(no|nop|deja\w*|cancela\w*|olvida\w*|mejor no|espera)\b/.test(q)) {
+      this.offer = null;
+      return "Vale, no toco nada.";
+    }
+    return null;
+  }
+
+  /** Orders for the car's electronics ("pon el TC en 5", "reparto de frenos a 54"), and profiles. */
+  private async executeElecVoiceCommand(question: string): Promise<string | null> {
+    if (!isNativeTauri()) return null;
+    const q = normalizeQueryText(question);
+    const save = q.match(/\b(guarda\w*|graba\w*|memoriza\w*|salva\w*)\b.*\b(electronica|ajustes)\b.*\b(?:como|de|con el nombre)\s+(.+)$/);
+    if (save) {
+      const name = save[3].replace(/^(la|el|perfil)\s+/, "").trim();
+      const snap = await api.getSnapshot().catch(() => null);
+      const values = electronics.saveProfile(name.charAt(0).toUpperCase() + name.slice(1), snap?.player);
+      return values ? `Guardada la electrónica «${name}».` : "No veo el coche para guardar su electrónica.";
+    }
+    if (/\b(electronica|ajustes)\b/.test(q)) {
+      const name = electronics.findProfile(question);
+      if (name) return electronics.loadProfile(name);
+    }
+    const order = parseElecCommand(question);
+    if (!order || !isNativeTauri()) return null;
+    return electronics.apply(order);
+  }
+
+  /** Works out the stop (energy to finish, tyres) and offers to apply it. */
+  private async offerStop(snap: Snapshot | null): Promise<string> {
+    const advice = adviseStop(snap, fuelPage.margin);
+    if (!advice) return "Aún no tengo datos para recomendarte la parada: dame una vuelta lanzada.";
+    let menu;
+    try {
+      menu = await pitMenu.read();
+    } catch {
+      return "No puedo acceder al menú de boxes de Le Mans Ultimate ahora mismo.";
+    }
+    const plan = parsePitCommand(advice.order, menu, snap?.player?.frontCompound ?? "");
+    if (!plan?.changes.length) return "No he podido preparar una recomendación con este menú de boxes.";
+    const changes = plan.changes;
+    const text = `Te recomiendo ${plan.said.join(", ")}, porque ${advice.reasons.join(" y ")}. ¿Lo aplico?`;
+    this.offer = {
+      until: Date.now() + 60_000,
+      run: async () => {
+        try {
+          await pitMenu.applyChanges(changes);
+        } catch (e) {
+          return `No he podido cambiar la parada: ${String(e)}`;
+        }
+        const secs = await pitMenu.estimate();
+        return `Hecho.${secs != null && secs > 0.5 ? ` Parada estimada de ${Math.round(secs)} segundos.` : ""}`;
+      },
+    };
+    return text;
+  }
+
   /** Asks the local AI Race Engineer a question (or executes a hands-free voice command) and speaks the reply. */
   async ask(question = "", snap: Snapshot | null = null): Promise<string> {
     const cfg = config.value.aiEngineer;
@@ -1794,8 +2263,16 @@ class AiEngineerEngine {
 
     let answer = "";
     try {
-      // Check hands-free actionable voice commands first (#3)
-      const cmdReply = question.trim() ? this.executeVoiceCommand(question, snap) : null;
+      // A yes/no to something the engineer offered ("¿lo aplico?"), then the voice commands:
+      // the pit menu, the electronics, then app actions.
+      const cmdReply = question.trim()
+        ? (await this.answerOffer(question)) ??
+          this.radioAndRepeat(question) ??
+          (await this.strategyQuestion(question)) ??
+          (await this.executePitVoiceCommand(question, snap)) ??
+          (await this.executeElecVoiceCommand(question)) ??
+          this.executeVoiceCommand(question, snap)
+        : null;
       if (cmdReply) {
         answer = cmdReply;
       } else if (cfg.brainMode !== "local_rules" && isNativeTauri()) {
@@ -1995,8 +2472,231 @@ class AiEngineerEngine {
   }
 
   /** Optional proactive engineer check called from the live telemetry loop. */
+  // ---------------------------------------------------------------- live watchers
+
+  private wasInPitLane: boolean | null = null;
+  private lastPitReadAt = 0;
+  private wet: boolean | null = null;
+  private lastRainOfferAt = 0;
+  private elecSaid: Partial<Record<ElecId, number>> | null = null;
+  private elecPending = { key: "", since: 0 };
+
+  /** Entering the pit lane: reads the programmed stop and how long it will take. */
+  private watchPitEntry(snap: Snapshot) {
+    const p = snap.player!;
+    const me = snap.vehicles.find((v) => v.isPlayer);
+    const inLane = p.inPits && !me?.inGarage;
+    const entered = this.wasInPitLane === false && inLane && p.speed > 5;
+    this.wasInPitLane = inLane;
+    if (!entered || Date.now() - this.lastPitReadAt < 60_000) return;
+    this.lastPitReadAt = Date.now();
+    void (async () => {
+      const secs = await pitMenu.estimate();
+      this.standing = secs;
+      if (!radio.allows("pitEntry", true)) return;
+      const menu = await pitMenu.read().catch(() => null);
+      if (!menu) return;
+      const parts = describePitMenu(menu);
+      radio.spoke();
+      const time = secs != null && secs > 0.5 ? ` Unos ${Math.round(secs)} segundos.` : "";
+      await this.speakWithRadio(`Entrando a boxes. Parada programada: ${parts.join(", ")}.${time}`);
+    })();
+  }
+
+  /** Rain starting or stopping: offers to move the TC two steps. */
+  private watchRain(snap: Snapshot) {
+    const p = snap.player!;
+    const r = snap.session.weather?.raining ?? 0;
+    if (this.wet == null) {
+      this.wet = r > 0.3;
+      return;
+    }
+    const startsRaining = !this.wet && r > 0.3;
+    const dries = this.wet && r < 0.05;
+    if (!startsRaining && !dries) return;
+    this.wet = startsRaining;
+    if (!radio.allows("offers", true) || p.tcMax <= 0 || Date.now() - this.lastRainOfferAt < 300_000) return;
+    this.lastRainOfferAt = Date.now();
+    radio.spoke();
+    const delta = startsRaining ? 2 : -2;
+    void this.makeOffer(
+      startsRaining ? `Empieza a llover. Llevas TC ${p.tc}, ¿te lo subo a ${Math.min(p.tcMax, p.tc + 2)}?` : `Ya no llueve. Llevas TC ${p.tc}, ¿te lo bajo a ${Math.max(0, p.tc - 2)}?`,
+      () => electronics.apply({ id: "tc", delta }),
+    );
+  }
+
+  /** TC, map, bias… changed (from the wheel or LMU): says the new value once it has settled. */
+  private watchElectronics(snap: Snapshot) {
+    const p = snap.player!;
+    const values: Partial<Record<ElecId, number>> = {};
+    for (const d of ELEC) {
+      const v = d.has(p) ? d.read(p) : null;
+      if (v != null) values[d.id] = v;
+    }
+    const key = JSON.stringify(values);
+    if (!this.elecSaid) {
+      this.elecSaid = values;
+      return;
+    }
+    const now = performance.now();
+    // Brake migration moves the bias while braking: only settled values count.
+    if (key !== this.elecPending.key || p.brake > 0.05) {
+      this.elecPending = { key, since: now };
+      return;
+    }
+    if (now - this.elecPending.since < 900 || key === JSON.stringify(this.elecSaid) || this.speaking) return;
+    const changed = (Object.keys(values) as ElecId[]).filter((id) => values[id] !== this.elecSaid![id]);
+    this.elecSaid = values;
+    if (!radio.topicOn("electronics") || now < electronics.quietUntil || changed.length === 0 || changed.length > 3) return;
+    const say = (id: ElecId) => {
+      const v = values[id]!;
+      const n = id === "bias" ? String(Math.round(v * 10) / 10).replace(".", " coma ") : String(v);
+      const label = ELEC_LABELS[id];
+      return `${label.charAt(0).toUpperCase()}${label.slice(1)} ${n}`;
+    };
+    void this.speakWithRadio(`${changed.map(say).join(", ")}.`);
+  }
+
+  private pitLoss = new PitLossTracker();
+  private standing: number | null = null;
+  private rivalInLane = new Map<number, boolean>();
+  private coach = { lap: -1, active: false, said: 0 };
+  private damageSeen = 0;
+  private penalties = { count: -1, lap: -1 };
+  private coachLap = { laps: -1, lastSaid: -10, lapId: -1 };
+
+  /** After each lap: where it lost most against the best lap, if it is worth saying. */
+  private watchCoach(snap: Snapshot) {
+    const me = snap.vehicles.find((v) => v.isPlayer);
+    if (!me || me.totalLaps === this.coachLap.laps) return;
+    const first = this.coachLap.laps < 0;
+    this.coachLap.laps = me.totalLaps;
+    if (first || !radio.topicOn("coach") || me.totalLaps - this.coachLap.lastSaid < 2) return;
+    // The lap reaches the database a moment after the line.
+    setTimeout(async () => {
+      const r = await invoke<CoachReport | null>("lap_coach", { freshOnly: true }).catch(() => null);
+      if (!r || r.lapId === this.coachLap.lapId) return;
+      this.coachLap.lapId = r.lapId;
+      // Only clean laps close to the best, with a clear loss: a messy lap teaches nothing.
+      if (!r.worst || r.worst.loss < 0.15 || r.lapTime - r.bestTime > 2.5) return;
+      if (!radio.allows("coach")) return;
+      this.coachLap.lastSaid = me.totalLaps;
+      radio.spoke();
+      void this.speakWithRadio(coachText(r, false));
+    }, 1500);
+  }
+
+  /** Says `text` if `topic` may talk now (urgent ones skip the gap between messages). */
+  private say(topic: RadioTopic, text: string, urgent = false) {
+    if (!radio.allows(topic, urgent) || this.busy) return;
+    radio.spoke();
+    void this.speakWithRadio(text);
+  }
+
+  /** The cars just ahead and behind in class going into the pits: undercut / overcut calls. */
+  private watchRivals(snap: Snapshot) {
+    const me = snap.vehicles.find((v) => v.isPlayer);
+    if (!me || snap.session.kind !== "race") return;
+    for (const v of snap.vehicles) {
+      if (v.isPlayer || v.class !== me.class) continue;
+      const inLane = v.inPits && !v.inGarage;
+      const was = this.rivalInLane.get(v.id);
+      this.rivalInLane.set(v.id, inLane);
+      if (was !== false || !inLane) continue;
+      if (v.classPlace === me.classPlace - 1) {
+        this.say("rivals", `${v.driver}, el de delante, entra a boxes. Aprieta estas vueltas para el overcut.`);
+      } else if (v.classPlace === me.classPlace + 1) {
+        this.say("rivals", `${v.driver}, el de detrás, entra a boxes. Ojo con el undercut: si quieres cubrirlo, para en la próxima.`);
+      }
+    }
+  }
+
+  /** Close to reaching the end without one more stop: the energy per lap to make it, and how it goes. */
+  private watchEnergyCoach(snap: Snapshot) {
+    const me = snap.vehicles.find((v) => v.isPlayer);
+    if (!me || me.totalLaps === this.coach.lap) return;
+    const first = this.coach.lap < 0;
+    this.coach.lap = me.totalLaps;
+    if (first) return;
+    const c = energyCoach(snap);
+    const st = snap.strategy;
+    if (!c) {
+      if (this.coach.active && st.lapsOfVe >= st.lapsRemaining) this.say("energyCoach", "Ya llegas con la energía. Puedes atacar.");
+      this.coach.active = false;
+      return;
+    }
+    if (!this.coach.active) {
+      this.coach = { lap: me.totalLaps, active: true, said: me.totalLaps };
+      this.say("energyCoach", `Para llegar sin parar, gasta ${pctText(c.target)} por vuelta, un ${Math.round(c.saving * 100)} por ciento menos. Levanta antes en las frenadas largas.`);
+      return;
+    }
+    const last = st.veLastLap;
+    if (last > c.target * 1.03) {
+      this.say("energyCoach", `Vuelta en ${pctText(last)}, el objetivo es ${pctText(c.target)}. Ahorra un poco más.`);
+    } else if (me.totalLaps - this.coach.said >= 3) {
+      this.coach.said = me.totalLaps;
+      this.say("energyCoach", `Vas bien de energía: ${pctText(last)} por vuelta.`);
+    }
+  }
+
+  /** New damage: offers to add the repair to the stop. */
+  private watchDamage(snap: Snapshot) {
+    const d = snap.player!.damage;
+    const level = d ? Math.max(d.aero, ...d.suspension) : 0;
+    if (level < this.damageSeen) this.damageSeen = level; // repaired
+    if (level < this.damageSeen + 0.08) return;
+    this.damageSeen = level;
+    if (!radio.allows("damage", true)) return;
+    radio.spoke();
+    const where = d && d.aero >= Math.max(...d.suspension) ? "en la aerodinámica" : "en la suspensión";
+    void this.makeOffer(`Tienes daños ${where}. ¿Añado la reparación a la parada?`, async () => {
+      const menu = await pitMenu.read().catch(() => null);
+      if (!menu) return "No puedo acceder al menú de boxes ahora mismo.";
+      const plan = parsePitCommand("repara los daños", menu);
+      if (!plan?.changes.length) return plan?.problems.length ? `No puedo: ${plan.problems.join(" y ")}.` : "El menú de boxes no ofrece reparar ahora mismo.";
+      await pitMenu.applyChanges(plan.changes);
+      return "Hecho, reparación añadida a la parada.";
+    });
+  }
+
+  /** A new penalty, a reminder every lap until it is served, and when it is. */
+  private watchPenalties(snap: Snapshot) {
+    const me = snap.vehicles.find((v) => v.isPlayer);
+    if (!me) return;
+    const count = me.numPenalties;
+    if (this.penalties.count < 0) {
+      this.penalties = { count, lap: me.totalLaps };
+      return;
+    }
+    if (count > this.penalties.count) {
+      const pen = me.penalties[me.penalties.length - 1];
+      const what = !pen ? "una sanción"
+        : pen.kind === "driveThrough" ? "un drive-through"
+        : pen.kind === "stopGo" ? `un stop and go${pen.seconds > 0 ? ` de ${Math.round(pen.seconds)} segundos` : ""}`
+        : "una sanción";
+      const why = pen?.reason ? ` por ${pen.reason.toLowerCase()}` : "";
+      this.say("penalty", `Tienes ${what}${why}. Cúmplelo en las próximas vueltas.`, true);
+    } else if (count < this.penalties.count && count === 0) {
+      this.say("penalty", "Sanción cumplida.", true);
+    } else if (count > 0 && me.totalLaps !== this.penalties.lap) {
+      this.say("penalty", `Recuerda: tienes ${count === 1 ? "una sanción pendiente" : `${count} sanciones pendientes`}.`, true);
+    }
+    this.penalties = { count, lap: me.totalLaps };
+  }
+
   onTelemetry(snap: Snapshot | null) {
     const cfg = config.value.aiEngineer;
+    if (cfg?.enabled && snap?.player && snap.inRealtime && snap.source === "lmu") {
+      this.pitLoss.update(snap, this.standing);
+      this.watchPitEntry(snap);
+      this.watchRain(snap);
+      this.watchElectronics(snap);
+      this.watchRivals(snap);
+      this.watchEnergyCoach(snap);
+      this.watchDamage(snap);
+      this.watchPenalties(snap);
+      this.watchCoach(snap);
+    }
     if (!cfg?.enabled || !cfg.proactiveEnabled || !snap?.player || !snap.inRealtime) return;
     const p = snap.player;
     if (p.inPits || p.speed < 20 || this.busy || this.speaking) return;
@@ -2005,7 +2705,8 @@ class AiEngineerEngine {
     const every = Math.max(1, cfg.proactiveEveryLaps || 3);
     if (p.lapNumber > 0 && p.lapNumber !== this.lastProactiveLap && p.lapNumber % every === 0) {
       const now = Date.now();
-      if (now - this.lastProactiveAt > 45000) {
+      if (now - this.lastProactiveAt > 45000 && radio.allows("brief")) {
+        radio.spoke();
         this.lastProactiveLap = p.lapNumber;
         this.lastProactiveAt = now;
         void this.ask("", snap);

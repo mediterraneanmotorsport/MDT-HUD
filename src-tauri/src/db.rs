@@ -423,6 +423,21 @@ impl Db {
         rows.collect::<Result<_, _>>().map_err(err)
     }
 
+    /// Latest clean laps (valid, not out/in laps) on a track and car, newest first.
+    pub fn recent_clean_laps(&self, track: &str, car: &str, limit: i64) -> DbResult<Vec<LapRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {} FROM laps l JOIN sessions s ON s.id = l.session_id
+                 WHERE l.track = ?1 AND l.car = ?2 AND l.valid = 1 AND l.out_lap = 0 AND l.in_lap = 0
+                 ORDER BY l.id DESC LIMIT ?3",
+                Self::LAP_COLUMNS
+            ))
+            .map_err(err)?;
+        let rows = stmt.query_map(params![track, car, limit], Self::map_lap).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
     pub fn lap_trace(&self, lap_id: i64) -> DbResult<LapTrace> {
         let blob: Vec<u8> = self
             .conn()

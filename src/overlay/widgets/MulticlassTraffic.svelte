@@ -106,9 +106,10 @@
   <div
     transition:scale={{ start: 0.9, duration: 200 }}
     class={[
-      "hud relative flex w-[310px] items-center justify-between gap-3 overflow-hidden px-3 py-2.5 shadow-2xl select-none",
+      "mdt-traffic hud relative flex w-[310px] items-center justify-between gap-3 overflow-hidden px-3 py-2.5 shadow-2xl select-none",
       isBehind ? "border-l-4 border-l-[#1d6cf2] mdt-shimmer-loop" : "border-l-4 border-l-[#f5a524]",
     ]}
+    style:--tc={isBehind ? "#1d6cf2" : "#f5a524"}
   >
     <div class="flex min-w-0 flex-col gap-0.5">
       <div class="flex items-center gap-1.5">

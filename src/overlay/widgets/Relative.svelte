@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../../lib/api";
-  import { config, type Units } from "../../lib/config.svelte";
+  import { config, themeVariant, type Units } from "../../lib/config.svelte";
   import { relativeGap } from "../../lib/estimates";
   import { classColor, isTeammate, lapTime, penaltyBadge, penaltyTitle, shortName } from "../../lib/format";
   import { useLive } from "../../lib/live.svelte";
@@ -61,6 +61,13 @@
     return undefined;
   }
 
+  const tv = $derived(themeVariant(config.value.general.theme));
+  function focusCar(v: Vehicle) {
+    const s = v.slotId ?? v.id;
+    api.focusVehicle(s);
+    api.setFocusedSlot(s);
+  }
+  const gapText = (r: Row) => (r.v.isPlayer ? "" : (r.gap > 0 ? "−" : "+") + Math.abs(r.gap).toFixed(1));
   const meCar = $derived(live.snap?.vehicles.find((v) => v.isPlayer) ?? null);
   const showEnergy = $derived(opts.showEnergy ?? true);
   const showPaceDiff = $derived(opts.showPaceDiff ?? true);
@@ -112,14 +119,104 @@
   </span>
 {/snippet}
 
+{#snippet badges(r: Row)}
+  {#if r.v.inPits}<span class="rounded-[4px] bg-white px-1 text-[10px] leading-4 font-bold text-black">PIT</span>{/if}
+  {#if r.v.numPenalties > 0}<span class="rounded-[4px] bg-warn px-1 text-[10px] leading-4 font-bold text-black" title={penaltyTitle(r.v)}>{penaltyBadge(r.v)}</span>{/if}
+{/snippet}
+
+{#if tv === "apex"}
+  <div class="hud relative py-2 pr-2 pl-5 text-[14px]" style:width="{Math.max(320, width - 40)}px">
+    <!-- track ribbon -->
+    <div class="absolute top-2 bottom-2 left-2 w-[3px]" style:background="linear-gradient(180deg, rgb(200 255 0 / 0.15), #c8ff00, rgb(200 255 0 / 0.15))"></div>
+    {#each rows as r (r.v.id)}
+      {@const mate = isTeammate(r.v, teammates)}
+      <div
+        class={["hud-row relative mb-[3px] grid h-[28px] cursor-pointer items-center gap-x-2 px-2", r.v.isPlayer ? "hud-row-me" : mate ? "bg-[#c8ff00]/15" : "bg-white/[0.04]"]}
+        style:grid-template-columns="22px 34px minmax(110px,1fr) auto {showEnergy ? '40px ' : ''}62px"
+        onclick={() => focusCar(r.v)}
+        role="button"
+        tabindex="0"
+        onkeydown={(e) => (e.key === "Enter" || e.key === " ") && focusCar(r.v)}
+      >
+        <span class="absolute top-1/2 -left-[13px] h-[7px] w-[7px] -translate-y-1/2 rotate-45" style:background={r.v.isPlayer ? "#c8ff00" : classColor(r.v.class)}></span>
+        <span class="text-right font-display font-black italic">{r.v.classPlace}</span>
+        <span class="hud-badge text-center text-[12px] leading-[18px] font-bold text-white" style:background={classColor(r.v.class)} style:--badge={classColor(r.v.class)}>{r.v.number || "–"}</span>
+        <span class="truncate font-display font-bold italic" style:color={nameColor(r)}>{shortName(r.v.driver)}</span>
+        <span class="flex gap-1">{@render badges(r)}</span>
+        {#if showEnergy}<EnergyBadge value={r.v.virtualEnergy} />{/if}
+        <span class="text-right font-display text-[17px] font-black italic tabular-nums">{gapText(r)}</span>
+      </div>
+    {:else}
+      <div class="px-3 py-2 text-muted">Sin coches</div>
+    {/each}
+  </div>
+{:else if tv === "quantum"}
+  <div class="hud px-2 py-2 font-mono text-[13px]" style:width="{Math.max(330, width - 20)}px">
+    <div class="mb-1 flex justify-between px-1 text-[9px] tracking-[0.2em] text-cyan-300/70"><span>REL_TRACK</span><span>Δt</span></div>
+    {#each rows as r (r.v.id)}
+      {@const frac = Math.max(-1, Math.min(1, r.gap / 5))}
+      <div
+        class={["hud-row mb-[2px] cursor-pointer px-1.5 py-[3px]", r.v.isPlayer && "hud-row-me"]}
+        onclick={() => focusCar(r.v)}
+        role="button"
+        tabindex="0"
+        onkeydown={(e) => (e.key === "Enter" || e.key === " ") && focusCar(r.v)}
+      >
+        <div class="grid items-center gap-x-2" style:grid-template-columns="20px 34px minmax(100px,1fr) auto {showEnergy ? '40px ' : ''}52px">
+          <span class="text-right text-white/80">{r.v.classPlace}</span>
+          <span class="hud-badge text-center text-[11px] leading-[17px] font-bold" style:background={classColor(r.v.class)} style:--badge={classColor(r.v.class)}>{r.v.number || "–"}</span>
+          <span class="truncate" style:color={nameColor(r)}>{shortName(r.v.driver)}</span>
+          <span class="flex gap-1">{@render badges(r)}</span>
+          {#if showEnergy}<EnergyBadge value={r.v.virtualEnergy} />{/if}
+          <span class="text-right font-bold tabular-nums" style:color={r.v.isPlayer ? "#22d3ee" : r.gap > 0 ? "#e879f9" : "#67e8f9"}>{r.v.isPlayer ? "YOU" : gapText(r)}</span>
+        </div>
+        <!-- distance meter: centre = you, right = ahead -->
+        <div class="relative mt-[3px] h-[3px]" style:background="radial-gradient(circle, rgb(167 139 250 / 0.35) 0.7px, transparent 1px) 0 0 / 4px 3px">
+          <div class="absolute inset-y-0 left-1/2 w-px bg-cyan-300/50"></div>
+          {#if !r.v.isPlayer}
+            <div class="absolute top-1/2 h-[6px] w-[6px] -translate-x-1/2 -translate-y-1/2 rounded-full" style:left="{50 + frac * 50}%" style:background={r.gap > 0 ? "#e879f9" : "#22d3ee"} style:box-shadow="0 0 6px {r.gap > 0 ? '#e879f9' : '#22d3ee'}"></div>
+          {/if}
+        </div>
+      </div>
+    {:else}
+      <div class="px-3 py-2 text-muted">NO_CARS</div>
+    {/each}
+  </div>
+{:else if tv === "aura"}
+  <div class="hud relative py-2.5 pr-3 pl-8 text-[14px]" style:width="{Math.max(320, width - 40)}px">
+    <div class="absolute top-4 bottom-4 left-[18px] w-px" style:background="linear-gradient(180deg, transparent, rgb(167 243 208 / 0.5), transparent)"></div>
+    {#each rows as r (r.v.id)}
+      {@const mate = isTeammate(r.v, teammates)}
+      <div
+        class={["hud-row relative mb-1 grid h-[28px] cursor-pointer items-center gap-x-2 px-2.5", r.v.isPlayer ? "hud-row-me" : mate && "bg-emerald-400/10"]}
+        style:grid-template-columns="20px minmax(110px,1fr) auto {showEnergy ? '40px ' : ''}auto"
+        onclick={() => focusCar(r.v)}
+        role="button"
+        tabindex="0"
+        onkeydown={(e) => (e.key === "Enter" || e.key === " ") && focusCar(r.v)}
+      >
+        <span class="absolute top-1/2 -translate-y-1/2 rounded-full" style:left={r.v.isPlayer ? "-20px" : "-17px"} style:width={r.v.isPlayer ? "12px" : "6px"} style:height={r.v.isPlayer ? "12px" : "6px"} style:background={classColor(r.v.class)} style:box-shadow="0 0 10px {classColor(r.v.class)}"></span>
+        <span class="text-right text-[12px] font-light text-white/70">{r.v.classPlace}</span>
+        <span class="truncate font-normal" style:color={nameColor(r)}>{shortName(r.v.driver)} <span class="text-[11px] text-white/40">#{r.v.number}</span></span>
+        <span class="flex gap-1">{@render badges(r)}</span>
+        {#if showEnergy}<EnergyBadge value={r.v.virtualEnergy} />{/if}
+        {#if !r.v.isPlayer}
+          <span class="rounded-full px-2 text-right text-[13px] font-light tabular-nums" style:background="rgb(255 255 255 / 0.06)">{gapText(r)}</span>
+        {:else}<span></span>{/if}
+      </div>
+    {:else}
+      <div class="px-3 py-2 text-muted">Sin coches</div>
+    {/each}
+  </div>
+{:else}
 <div class="hud py-1.5 text-[14px]" style:width="{width}px">
   {#each rows as r (r.v.id)}
     {@const mate = isTeammate(r.v, teammates)}
     <div
       class={[
-        "mx-1.5 grid h-[26px] items-center gap-x-2 rounded-md px-1.5 cursor-pointer transition-colors hover:ring-1 hover:ring-accent",
+        "hud-row mx-1.5 grid h-[26px] items-center gap-x-2 rounded-md px-1.5 cursor-pointer transition-colors hover:ring-1 hover:ring-accent",
         r.v.isPlayer
-          ? "bg-accent text-white"
+          ? "hud-row-me bg-accent text-white"
           : mate && "bg-accent/20 ring-1 ring-accent/60",
       ]}
       style:grid-template-columns={columns}
@@ -140,7 +237,7 @@
       }}
     >
       <span class="text-right font-semibold">{r.v.classPlace}</span>
-      <span class="rounded-[4px] text-center text-[12px] leading-[18px] font-bold text-white" style:background={classColor(r.v.class)}>{r.v.number || "–"}</span>
+      <span class="hud-badge rounded-[4px] text-center text-[12px] leading-[18px] font-bold text-white" style:background={classColor(r.v.class)} style:--badge={classColor(r.v.class)}>{r.v.number || "–"}</span>
       <CarLogo model={r.v.model} entry={r.v.vehicle} />
       <span class="flex min-w-0 items-center gap-1.5">
         {#if mate}
@@ -186,3 +283,4 @@
     <div class="px-3 py-2 text-muted">Sin coches</div>
   {/each}
 </div>
+{/if}

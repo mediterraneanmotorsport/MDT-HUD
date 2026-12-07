@@ -13,6 +13,7 @@ import {
 } from "./config.svelte";
 import { sendSessionToDiscord } from "./discord";
 import { aiEngineer } from "./aiEngineer.svelte";
+import { remoteControl } from "./remoteControl.svelte";
 import { remoteStream } from "./remoteStream.svelte";
 import { spotter } from "./spotter.svelte";
 import type { Snapshot, Status } from "./types";
@@ -259,6 +260,7 @@ export async function startLive() {
     }
   });
   if (!isRemoteView && !isOverlayWindow) {
+    void remoteControl.start();
     const [snap, status] = await Promise.all([api.getSnapshot(), api.getStatus()]);
     live.snap ??= snap;
     live.status = status;

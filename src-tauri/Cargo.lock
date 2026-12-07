@@ -2188,10 +2188,12 @@ name = "lm-overlay"
 version = "1.4.0"
 dependencies = [
  "base64 0.22.1",
+ "cc",
  "ed25519-dalek",
  "flate2",
  "getrandom 0.3.3",
  "gtk",
+ "png 0.18.1",
  "reqwest",
  "rusqlite",
  "rustls",
@@ -4878,9 +4880,9 @@ dependencies = [
 
 [[package]]
 name = "webpki-root-certs"
-version = "1.0.9"
+version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b96554aa2acc8ccdb7e1c9a58a7a68dd5d13bccc69cd124cb09406db612a1c9b"
+checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
 ]

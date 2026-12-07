@@ -292,8 +292,12 @@ fn parse_player(t: &TelemInfo, scoring: Option<&Vehicle>, info: &ScoringInfo) ->
     let vel = t.local_vel;
     let acc = t.local_accel;
     let pos = t.pos;
-    let ori_z = t.ori[2];
-    let (oz_x, oz_z) = (ori_z.x, ori_z.z);
+    // Heading of the car's local +Z (rear) axis in world space. rF2/LMU `mOri` rows map local
+    // vectors to world X/Y/Z by dot product (world = M * local), so that axis is the matrix COLUMN
+    // z = (ori[0].z, ori[1].z, ori[2].z). Using the row (ori[2].x) mirrored the yaw: left/right
+    // came out swapped whenever the car ran across the world X axis (spotter "coche a la
+    // izquierda" with the car on the right). Check with `cargo run --example ori_probe`.
+    let (oz_x, oz_z) = (t.ori[0].z, t.ori[2].z);
     let wheels = t.wheels;
     let compounds = telem_compounds(t);
 

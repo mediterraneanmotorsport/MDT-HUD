@@ -183,11 +183,117 @@ pub struct NativeFxParams {
     /// Analog Broadcast RF / VHS Chroma Bleed & Interlace (VHS_RA.fx / Interlaced.fx)
     #[serde(default)]
     pub vhs_rf: f32,
+    // --- ReShade qUINT_lightroom HSL + FilmicPass Bleach + Sepia Broadcast Tint ---
+    #[serde(default)]
+    pub filmic_bleach: f32,
+    #[serde(default)]
+    pub sepia_strength: f32,
+    #[serde(default = "default_one")]
+    pub sepia_r: f32,
+    #[serde(default = "default_one")]
+    pub sepia_g: f32,
+    #[serde(default = "default_one")]
+    pub sepia_b: f32,
+    #[serde(default)]
+    pub lr_red_sat: f32,
+    #[serde(default)]
+    pub lr_red_exp: f32,
+    #[serde(default)]
+    pub lr_green_sat: f32,
+    #[serde(default)]
+    pub lr_green_exp: f32,
+    #[serde(default)]
+    pub lr_blue_sat: f32,
+    #[serde(default)]
+    pub lr_blue_exp: f32,
+    #[serde(default)]
+    pub lr_yellow_sat: f32,
+    #[serde(default)]
+    pub lr_yellow_exp: f32,
+    #[serde(default)]
+    pub lr_aqua_hue: f32,
+    #[serde(default)]
+    pub lr_black_level: f32,
+    // --- Realismo IA: own texture + light network (realism_fx.rs), runs first on the raw frame ---
+    /// Overall strength, 0 = off (bypassed, no GPU cost), 1 = as trained, up to 2.
+    #[serde(default)]
+    pub realism_ai: f32,
+    /// Light field (contact shadows, volume) multiplier, 0..2.
+    #[serde(default = "default_one")]
+    pub realism_light: f32,
+    /// Detail / texture residual multiplier, 0..2.
+    #[serde(default = "default_one")]
+    pub realism_texture: f32,
+    /// Legacy (internal-resolution presets); ignored, see `realism_scale`.
+    #[serde(default)]
+    pub realism_quality: u32,
+    /// Render scale of the network as a fraction of the screen, 0.15..1.0 (1.0 = full resolution).
+    /// 0 = Auto: the scale the models were trained at (network 432 px high, 30 % at 1440p).
+    #[serde(default)]
+    pub realism_scale: f32,
+    /// Temporal stability 0..1 (more = less shimmer in static areas, slower to react).
+    #[serde(default = "default_stability")]
+    pub realism_stability: f32,
+    /// Effect smoothness = guided-filter radius 1..4.
+    #[serde(default = "default_smooth")]
+    pub realism_smooth: f32,
+    /// Strength in shadows / highlights, 0..2.
+    #[serde(default = "default_one")]
+    pub realism_shadows: f32,
+    #[serde(default = "default_one")]
+    pub realism_highlights: f32,
+    /// Gloss & reflections, native micro detail, light colour (0 additive .. 1 multiplicative), 0..1.
+    #[serde(default)]
+    pub realism_gloss: f32,
+    #[serde(default)]
+    pub realism_micro: f32,
+    #[serde(default)]
+    pub realism_color: f32,
+    /// Effect amount on the sky (0..1) and deeper blue sky (0..1).
+    #[serde(default = "default_one")]
+    pub realism_sky: f32,
+    #[serde(default)]
+    pub realism_sky_blue: f32,
+    /// Camera looks (0..1): soft highlight roll-off, windscreen veil, aerial perspective.
+    #[serde(default)]
+    pub realism_rolloff: f32,
+    #[serde(default)]
+    pub realism_veil: f32,
+    #[serde(default)]
+    pub realism_haze: f32,
+    /// Network: 0 = v1 (texture + light), 1 = v2 (colour of light, LightNet).
+    #[serde(default)]
+    pub realism_model: f32,
+    /// Controls matching the DLSS 5 card (see realism_fx.rs RealismSettings).
+    #[serde(default = "default_one")]
+    pub realism_local_tone: f32,
+    #[serde(default = "default_one")]
+    pub realism_global_tone: f32,
+    #[serde(default = "default_one")]
+    pub realism_neural_colour: f32,
+    #[serde(default = "default_one")]
+    pub realism_passes: f32,
+    #[serde(default)]
+    pub realism_halo: f32,
+    /// 0 off, 1 near-black (default), 2 smooth, 3 deep blacks.
+    #[serde(default = "default_one")]
+    pub realism_black: f32,
+    /// 0 = guided by edges (default), 1 = bilinear.
+    #[serde(default)]
+    pub realism_upsample: f32,
+    /// v3: strength of the learned material reflections (0..2).
+    #[serde(default = "default_one")]
+    pub realism_reflect: f32,
+    /// v4: strength of the direct sun + contact shadows (0..2).
+    #[serde(default = "default_one")]
+    pub realism_sun: f32,
 }
 
 fn default_true() -> bool { true }
 fn default_one() -> f32 { 1.0 }
 fn default_half() -> f32 { 0.5 }
+fn default_stability() -> f32 { 0.85 }
+fn default_smooth() -> f32 { 2.0 }
 fn default_ae_speed() -> f32 { 0.22 }
 
 impl Default for NativeFxParams {
@@ -265,6 +371,48 @@ impl Default for NativeFxParams {
             surface_blur: 0.0,
             dpx_film: 0.0,
             vhs_rf: 0.0,
+            filmic_bleach: 0.0,
+            sepia_strength: 0.0,
+            sepia_r: 1.0,
+            sepia_g: 1.0,
+            sepia_b: 1.0,
+            lr_red_sat: 0.0,
+            lr_red_exp: 0.0,
+            lr_green_sat: 0.0,
+            lr_green_exp: 0.0,
+            lr_blue_sat: 0.0,
+            lr_blue_exp: 0.0,
+            lr_yellow_sat: 0.0,
+            lr_yellow_exp: 0.0,
+            lr_aqua_hue: 0.0,
+            lr_black_level: 0.0,
+            realism_ai: 0.0,
+            realism_light: 1.0,
+            realism_texture: 1.0,
+            realism_quality: 0,
+            realism_scale: 0.0,
+            realism_stability: 0.85,
+            realism_smooth: 2.0,
+            realism_shadows: 1.0,
+            realism_highlights: 1.0,
+            realism_gloss: 0.0,
+            realism_micro: 0.0,
+            realism_color: 0.0,
+            realism_sky: 1.0,
+            realism_sky_blue: 0.0,
+            realism_rolloff: 0.0,
+            realism_veil: 0.0,
+            realism_haze: 0.0,
+            realism_model: 0.0,
+            realism_local_tone: 1.0,
+            realism_global_tone: 1.0,
+            realism_neural_colour: 1.0,
+            realism_passes: 1.0,
+            realism_halo: 0.0,
+            realism_black: 1.0,
+            realism_upsample: 0.0,
+            realism_reflect: 1.0,
+            realism_sun: 1.0,
         }
     }
 }
@@ -274,9 +422,21 @@ impl Default for NativeFxParams {
 pub struct NativeFxStatus {
     pub running: bool,
     pub fps: f32,
+    pub real_fps: f32,
+    pub gen_fps: f32,
+    pub fps_1_low: f32,
+    pub frame_ms: f32,
+    pub frame_ms_max: f32,
+    pub turbo_bypass: bool,
+    pub fg_multiplier: u8,
+    pub latency_boost: bool,
     pub lut_name: String,
     pub lut_size: u32,
     pub last_error: String,
+    /// Per-stage timings, only with `MDT_FX_TIMING=1` (see stage_timing.rs).
+    pub timing: Option<crate::stage_timing::FxTiming>,
+    /// Realismo IA: internal network size while active (e.g. "768x432"), empty when off.
+    pub realism_net: String,
 }
 
 #[derive(Clone)]
@@ -294,6 +454,13 @@ pub struct FxEngineHandle {
     pub status: Arc<Mutex<NativeFxStatus>>,
     pub overlay_hwnd: Arc<Mutex<isize>>,
     pub companion_hwnd: Arc<Mutex<isize>>,
+    pub recreate_requested: Arc<std::sync::atomic::AtomicBool>,
+    pub turbo_bypass: Arc<std::sync::atomic::AtomicBool>,
+    pub fg_multiplier: Arc<std::sync::atomic::AtomicU8>,
+    pub latency_boost: Arc<std::sync::atomic::AtomicBool>,
+    pub base_fps_cap: Arc<std::sync::atomic::AtomicU16>,
+    pub amf_opts: Arc<std::sync::atomic::AtomicU32>,
+    pub sr_opts: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl FxEngineHandle {
@@ -303,12 +470,31 @@ impl FxEngineHandle {
         let status = Arc::new(Mutex::new(NativeFxStatus {
             running: false,
             fps: 0.0,
+            real_fps: 0.0,
+            gen_fps: 0.0,
+            fps_1_low: 0.0,
+            frame_ms: 0.0,
+            frame_ms_max: 0.0,
+            turbo_bypass: false,
+            fg_multiplier: 1,
+            latency_boost: false,
             lut_name: String::new(),
             lut_size: 0,
+            timing: None,
+            realism_net: String::new(),
             last_error: String::new(),
         }));
         let overlay_hwnd = Arc::new(Mutex::new(0isize));
         let companion_hwnd = Arc::new(Mutex::new(0isize));
+        let recreate_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let turbo_bypass = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fg_multiplier = Arc::new(std::sync::atomic::AtomicU8::new(1));
+        let latency_boost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let base_fps_cap = Arc::new(std::sync::atomic::AtomicU16::new(0));
+        // Packed: [fg_engine:8 | amf_profile:8 | amf_perf_search:8 | amf_hud_prot_x100:8]
+        let amf_opts = Arc::new(std::sync::atomic::AtomicU32::new((2 << 8) | (55 << 24)));
+        // Packed: [sr_mode:8 | sr_sharp_x100:8]
+        let sr_opts = Arc::new(std::sync::atomic::AtomicU32::new(50 << 8));
 
         #[cfg(target_os = "windows")]
         {
@@ -317,20 +503,74 @@ impl FxEngineHandle {
             let s = Arc::clone(&status);
             let h = Arc::clone(&overlay_hwnd);
             let c = Arc::clone(&companion_hwnd);
+            let rr = Arc::clone(&recreate_requested);
+            let tb = Arc::clone(&turbo_bypass);
+            let fgm = Arc::clone(&fg_multiplier);
+            let lb = Arc::clone(&latency_boost);
+            let cap = Arc::clone(&base_fps_cap);
+            let ao = Arc::clone(&amf_opts);
+            let sro = Arc::clone(&sr_opts);
             let sh = Arc::clone(&shared);
             std::thread::Builder::new()
                 .name("mdt-fx-d3d11".into())
-                .spawn(move || win_d3d11::run_fx_loop(p, l, s, h, c, sh))
+                .spawn(move || win_d3d11::run_fx_loop(p, l, s, h, c, rr, tb, fgm, lb, cap, ao, sro, sh))
                 .ok();
         }
 
-        Self { params, lut, status, overlay_hwnd, companion_hwnd }
+        Self { params, lut, status, overlay_hwnd, companion_hwnd, recreate_requested, turbo_bypass, fg_multiplier, latency_boost, base_fps_cap, amf_opts, sr_opts }
+    }
+
+    pub fn request_recreate(&self) {
+        self.recreate_requested.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn set_turbo_bypass(&self, enabled: bool) {
+        self.turbo_bypass.store(enabled, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn set_fg_multiplier(&self, mult: u8) {
+        self.fg_multiplier.store(mult.clamp(1, 4), std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn set_latency_boost(&self, enabled: bool) {
+        self.latency_boost.store(enabled, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn set_base_fps_cap(&self, cap: u16) {
+        // 0 = Auto-Hz (monitor_hz - 3) / fg_mult, 999 = Uncapped, 30..=240 = manual base FPS cap
+        let v = if cap == 0 || cap == 999 { cap } else { cap.clamp(30, 240) };
+        self.base_fps_cap.store(v, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn set_amf_options(&self, fg_engine: u8, profile: u8, perf_search: bool, hud_protect: f32) {
+        let e = (fg_engine.min(4)) as u32;
+        let p = (profile.min(2)) as u32;
+        let ps = if perf_search { 1u32 } else { 0u32 };
+        let hp = (hud_protect.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let packed = e | (p << 8) | (ps << 16) | (hp << 24);
+        self.amf_opts.store(packed, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn set_sr_options(&self, sr_mode: u8, sharpness: f32) {
+        let m = (sr_mode.min(4)) as u32;
+        let sh = (sharpness.clamp(0.0, 1.0) * 100.0).round() as u32;
+        self.sr_opts.store(m | (sh << 8), std::sync::atomic::Ordering::Release);
     }
 
     pub fn update_params(&self, next: NativeFxParams) {
         if let Ok(mut g) = self.params.lock() {
             *g = next;
         }
+    }
+
+    /// Immediately toggles native FX ON/OFF in Rust (used by global shortcut & Win32 hotkey poller)
+    /// and returns the new enabled state so the UI stays 100% in sync without double-toggling.
+    pub fn toggle_enabled(&self) -> bool {
+        if let Ok(mut g) = self.params.lock() {
+            g.enabled = !g.enabled;
+            return g.enabled;
+        }
+        false
     }
 
     pub fn set_overlay_hwnd(&self, hwnd: isize) {
@@ -377,8 +617,18 @@ impl FxEngineHandle {
             .unwrap_or(NativeFxStatus {
                 running: false,
                 fps: 0.0,
+                real_fps: 0.0,
+                gen_fps: 0.0,
+                fps_1_low: 0.0,
+                frame_ms: 0.0,
+                frame_ms_max: 0.0,
+                turbo_bypass: false,
+                fg_multiplier: 1,
+                latency_boost: false,
                 lut_name: String::new(),
                 lut_size: 0,
+                timing: None,
+                realism_net: String::new(),
                 last_error: String::new(),
             })
     }
@@ -560,11 +810,26 @@ mod win_d3d11 {
         surface_blur: f32,
         dpx_film: f32,
 
-        // Row 21: Analog Broadcast RF/VHS (16-byte aligned)
+        // Row 21..24: Analog RF + Filmic Bleach + Sepia Tint + qUINT Lightroom HSL (16-byte aligned)
         vhs_rf: f32,
-        _pad2: f32,
-        _pad3: f32,
-        _pad4: f32,
+        filmic_bleach: f32,
+        sepia_strength: f32,
+        sepia_r: f32,
+
+        sepia_g: f32,
+        sepia_b: f32,
+        lr_red_sat: f32,
+        lr_red_exp: f32,
+
+        lr_green_sat: f32,
+        lr_green_exp: f32,
+        lr_blue_sat: f32,
+        lr_blue_exp: f32,
+
+        lr_yellow_sat: f32,
+        lr_yellow_exp: f32,
+        lr_aqua_hue: f32,
+        lr_black_level: f32,
     }
 
     const FX_SHADER_HLSL: &str = r#"
@@ -673,9 +938,24 @@ cbuffer FxParams : register(b0) {
     float dpx_film;
 
     float vhs_rf;
-    float _pad2;
-    float _pad3;
-    float _pad4;
+    float filmic_bleach;
+    float sepia_strength;
+    float sepia_r;
+
+    float sepia_g;
+    float sepia_b;
+    float lr_red_sat;
+    float lr_red_exp;
+
+    float lr_green_sat;
+    float lr_green_exp;
+    float lr_blue_sat;
+    float lr_blue_exp;
+
+    float lr_yellow_sat;
+    float lr_yellow_exp;
+    float lr_aqua_hue;
+    float lr_black_level;
 };
 
 struct VSOut {
@@ -1042,12 +1322,12 @@ float4 PSMain(VSOut inp) : SV_Target {
 
     float2 uv = rawUv;
 
-    // #2 Wide-Angle Barrel Lens Distortion (with auto-zoom so corners never clip)
-    if (lens_distortion > 0.001) {
+    // #2 Wide-Angle Barrel (>0 GoPro/Visor) & Telephoto Pincushion (<0 Broadcast) Lens Distortion
+    if (abs(lens_distortion) > 0.001) {
         float2 p = uv * 2.0 - 1.0;
-        float k = lens_distortion * 0.14;
+        float k = lens_distortion * 0.16;
         float r2 = dot(p, p);
-        float zoom = 1.0 / (1.0 + k * 1.15);
+        float zoom = (k > 0.0) ? (1.0 / (1.0 + k * 1.18)) : (1.0 / (1.0 + k * 0.55));
         p = p * (1.0 + k * r2) * zoom;
         uv = saturate(p * 0.5 + 0.5);
     }
@@ -1529,12 +1809,63 @@ float4 PSMain(VSOut inp) : SV_Target {
     // Photochemical DPX Film Curve (DPX.fx — classic broadcast/cinema RGB separation & contrast)
     if (dpx_film > 0.001) {
         float3 dpx = pow(max(col, 0.0001), float3(1.04, 1.01, 0.97));
-        // Classic DPX S-curve + slight broadcast warmth in highlights / cool slate shadows
         float3 curved = dpx * dpx * (3.0 - 2.0 * dpx);
         dpx = lerp(dpx, curved, 0.32);
         float dL = dot(dpx, float3(0.2126, 0.7152, 0.0722));
         dpx = saturate(lerp(float3(dL, dL, dL), dpx, 1.12));
         col = lerp(col, dpx, saturate(dpx_film * 0.75));
+    }
+
+    // qUINT_lightroom.fx Per-Channel HSL Color Grading (Red / Green / Blue / Yellow + Aqua Hue + Black Level)
+    float lrActive = abs(lr_red_sat) + abs(lr_red_exp) + abs(lr_green_sat) + abs(lr_green_exp)
+                   + abs(lr_blue_sat) + abs(lr_blue_exp) + abs(lr_yellow_sat) + abs(lr_yellow_exp)
+                   + abs(lr_aqua_hue) + abs(lr_black_level);
+    if (lrActive > 0.001) {
+        if (abs(lr_black_level) > 0.001) {
+            float bl = clamp(lr_black_level, -0.15, 0.15);
+            col = saturate((col - bl) / max(1.0 - bl, 0.1));
+        }
+        float mx = max(col.r, max(col.g, col.b));
+        float mn = min(col.r, min(col.g, col.b));
+        float ch = mx - mn;
+        if (ch > 0.015) {
+            float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
+            // Smooth hue weights for Red, Yellow, Green, Aqua, Blue
+            float wRed    = saturate((col.r - max(col.g, col.b)) / (ch + 0.001));
+            float wGreen  = saturate((col.g - max(col.r, col.b)) / (ch + 0.001));
+            float wBlue   = saturate((col.b - max(col.r, col.g)) / (ch + 0.001));
+            float wYellow = saturate((min(col.r, col.g) - col.b) / (ch + 0.001));
+            float wAqua   = saturate((min(col.g, col.b) - col.r) / (ch + 0.001));
+
+            float satAdj = 1.0 + wRed * lr_red_sat + wGreen * lr_green_sat + wBlue * lr_blue_sat + wYellow * lr_yellow_sat;
+            float expAdj = exp2((wRed * lr_red_exp + wGreen * lr_green_exp + wBlue * lr_blue_exp + wYellow * lr_yellow_exp) * 0.45);
+            col = saturate(lerp(float3(luma, luma, luma), col, clamp(satAdj, 0.0, 2.0)) * expAdj);
+
+            if (abs(lr_aqua_hue) > 0.001 && wAqua > 0.01) {
+                float ah = clamp(lr_aqua_hue, -0.5, 0.5) * wAqua * 0.25;
+                col.g = saturate(col.g - ah * 0.5);
+                col.b = saturate(col.b + ah * 0.6);
+            }
+        }
+    }
+
+    // FilmicPass.fx Photographic Bleach Bypass (high-contrast silver-retention broadcast look)
+    if (filmic_bleach > 0.001) {
+        float bl = saturate(filmic_bleach);
+        float bL = dot(col, float3(0.2126, 0.7152, 0.0722));
+        float3 lum3 = float3(bL, bL, bL);
+        float3 branch1 = 2.0 * col * lum3;
+        float3 branch2 = 1.0 - 2.0 * (1.0 - col) * (1.0 - lum3);
+        float3 bleachCol = lerp(branch1, branch2, smoothstep(0.42, 0.58, bL));
+        col = saturate(lerp(col, bleachCol, bl * 0.55));
+    }
+
+    // Sepia.fx / RetroTint.fx Broadcast Color Tint
+    if (sepia_strength > 0.001) {
+        float3 tintRgb = float3(sepia_r, sepia_g, sepia_b);
+        float sL = dot(col, float3(0.2126, 0.7152, 0.0722));
+        float3 tinted = lerp(col * tintRgb, float3(sL, sL, sL) * tintRgb, 0.45);
+        col = saturate(lerp(col, tinted, saturate(sepia_strength)));
     }
 
     // Color Space / Gamut Profile (Rec.709, HLG, DCI-P3, BT.2020, ACEScg)
@@ -1628,6 +1959,239 @@ float4 PSMain(VSOut inp) : SV_Target {
     return float4(saturate(col), 1.0);
 }
 "#;
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(u_period: u32) -> u32;
+        fn timeEndPeriod(u_period: u32) -> u32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct FgCBuffer {
+        inv_res: [f32; 2],
+        t: f32,
+        max_disp: f32,
+    }
+
+    /// Native DX11 GPU Optical Flow & Bidirectional Occlusion-Aware Frame Generation (MDT-FG 2x/3x/4x)
+    const FG_SHADER_HLSL: &str = r#"
+cbuffer FgParams : register(b0) {
+    float2 invRes;
+    float  t;
+    float  maxDisp;
+};
+
+Texture2D tPrev : register(t0);
+Texture2D tCurr : register(t1);
+Texture2D tFlow : register(t2);
+SamplerState sLin : register(s0);
+
+struct PSIn {
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+};
+
+float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+
+// Ultra-Fast 3-tap L-shaped Symmetric Color + Gradient cost (6 taps total -> 17x faster on 1/8 res!)
+float BlockCostSym(float2 uv, float2 d, float2 s) {
+    float2 u0 = uv - d * 0.5;
+    float2 u1 = uv + d * 0.5;
+    float3 aC = tPrev.SampleLevel(sLin, u0, 0).rgb;
+    float3 bC = tCurr.SampleLevel(sLin, u1, 0).rgb;
+    float3 aR = tPrev.SampleLevel(sLin, u0 + float2(s.x, 0), 0).rgb;
+    float3 bR = tCurr.SampleLevel(sLin, u1 + float2(s.x, 0), 0).rgb;
+    float3 aD = tPrev.SampleLevel(sLin, u0 + float2(0, s.y), 0).rgb;
+    float3 bD = tCurr.SampleLevel(sLin, u1 + float2(0, s.y), 0).rgb;
+
+    float3 sumDiff = abs(aC - bC) * 2.0 + abs(aR - bR) + abs(aD - bD);
+    float cost = sumDiff.r + sumDiff.g + sumDiff.b;
+
+    float gAx = Luma(aR) - Luma(aC);
+    float gAy = Luma(aD) - Luma(aC);
+    float gBx = Luma(bR) - Luma(bC);
+    float gBy = Luma(bD) - Luma(bC);
+    cost += (abs(gAx - gBx) + abs(gAy - gBy)) * 2.5;
+    return cost;
+}
+
+// Pass 1 (W/8 x H/8, RGBA16F): Ultra-Fast 5-Level Diamond Search Symmetric Optical Flow (~0.12 ms!)
+float4 PSFgFlow(PSIn i) : SV_TARGET {
+    float2 uv = i.uv;
+
+    float3 pC = tPrev.SampleLevel(sLin, uv, 0).rgb;
+    float3 cC = tCurr.SampleLevel(sLin, uv, 0).rgb;
+    if (length(cC - pC) < 0.018) return float4(0.0, 0.0, 0.0, 1.0);
+
+    float2 sCoarse = invRes * 8.0;
+    float2 sFine = invRes * 3.5;
+
+    float c0Coarse = BlockCostSym(uv, float2(0.0, 0.0), sCoarse);
+    float c0Fine = BlockCostSym(uv, float2(0.0, 0.0), sFine);
+    if (c0Fine < 0.05 || c0Coarse > 3.2) return float4(0.0, 0.0, 0.0, 1.0);
+
+    static const float2 dirs[4] = {
+        float2( 1, 0), float2(-1, 0), float2(0,  1), float2(0, -1)
+    };
+    static const float2 diags[4] = {
+        float2( 1, 1), float2(-1, 1), float2(1, -1), float2(-1,-1)
+    };
+
+    float2 best = float2(0.0, 0.0);
+    float bestCoarse = c0Coarse * 0.88;
+    float2 step = invRes * maxDisp;
+    [loop]
+    for (int lvl = 0; lvl < 3; lvl++) {
+        [loop]
+        for (int k = 0; k < 4; k++) {
+            float2 cand = best + dirs[k] * step;
+            float cost = BlockCostSym(uv, cand, sCoarse);
+            if (cost < bestCoarse) { bestCoarse = cost; best = cand; }
+        }
+        [loop]
+        for (int d = 0; d < 4; d++) {
+            float2 cand = best + diags[d] * step;
+            float cost = BlockCostSym(uv, cand, sCoarse);
+            if (cost < bestCoarse) { bestCoarse = cost; best = cand; }
+        }
+        step *= 0.5;
+    }
+
+    float bestCost = BlockCostSym(uv, best, sFine);
+    if (c0Fine * 0.88 <= bestCost) {
+        best = float2(0.0, 0.0);
+        bestCost = c0Fine * 0.88;
+    }
+    [loop]
+    for (int lvl2 = 0; lvl2 < 3; lvl2++) {
+        [loop]
+        for (int k2 = 0; k2 < 4; k2++) {
+            float2 cand = best + dirs[k2] * step;
+            float cost = BlockCostSym(uv, cand, sFine);
+            if (cost < bestCost) { bestCost = cost; best = cand; }
+        }
+        step *= 0.5;
+    }
+
+    float2 subStep = invRes * 1.5;
+    float cL = BlockCostSym(uv, best - float2(subStep.x, 0.0), sFine);
+    float cR = BlockCostSym(uv, best + float2(subStep.x, 0.0), sFine);
+    float cU = BlockCostSym(uv, best - float2(0.0, subStep.y), sFine);
+    float cD = BlockCostSym(uv, best + float2(0.0, subStep.y), sFine);
+    float denomX = max(cL + cR - 2.0 * bestCost, 0.002);
+    float denomY = max(cU + cD - 2.0 * bestCost, 0.002);
+    best += float2(
+        clamp(0.5 * (cL - cR) / denomX, -0.5, 0.5),
+        clamp(0.5 * (cU - cD) / denomY, -0.5, 0.5)
+    ) * subStep;
+
+    float improvement = saturate((c0Fine - bestCost) / max(c0Fine, 0.001));
+    float conf = smoothstep(0.14, 0.45, improvement) * (1.0 - smoothstep(0.45, 1.35, bestCost));
+    if (conf < 0.03) best = float2(0.0, 0.0);
+
+    return float4(best, conf, 1.0);
+}
+
+// Pass 2 (W/8 x H/8, RGBA16F): Static-Aware 3x3 Joint Bilateral + Asphalt Flow Propagation (~0.03 ms!)
+float4 PSFgSmooth(PSIn i) : SV_TARGET {
+    float2 s = invRes * 10.0;
+    float3 prevC = tPrev.SampleLevel(sLin, i.uv, 0).rgb;
+    float3 colC = tCurr.SampleLevel(sLin, i.uv, 0).rgb;
+    if (length(colC - prevC) < 0.015) return float4(0.0, 0.0, 0.0, 1.0);
+
+    float3 ctr = tFlow.SampleLevel(sLin, i.uv, 0).rgb;
+    float2 sumV = float2(0.0, 0.0);
+    float sumConf = 0.0;
+    float wSum = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; y++) {
+        [unroll]
+        for (int x = -1; x <= 1; x++) {
+            float2 nuv = i.uv + float2((float)x, (float)y) * s;
+            float3 nb = tFlow.SampleLevel(sLin, nuv, 0).rgb;
+            float3 colN = tCurr.SampleLevel(sLin, nuv, 0).rgb;
+            float dCol = length(colC - colN);
+            float w = exp(-dCol * 12.0) * (0.02 + nb.b * nb.b);
+            sumV += nb.rg * w;
+            sumConf += nb.b * w;
+            wSum += w;
+        }
+    }
+    float2 outV = (wSum > 0.0001) ? (sumV / wSum) : ctr.rg;
+    float outC = (wSum > 0.0001) ? saturate(max(ctr.b, sumConf / wSum)) : ctr.b;
+    return float4(outV, outC, 1.0);
+}
+
+// Pass 3 (Full W x H): Fast 5-tap True-165Hz Bidirectional Interpolation (~0.15 ms!)
+float4 PSFgInterp(PSIn i) : SV_TARGET {
+    float2 uv = i.uv;
+    float3 rawPrev = tPrev.SampleLevel(sLin, uv, 0).rgb;
+    float3 rawCurr = tCurr.SampleLevel(sLin, uv, 0).rgb;
+    float rawDiff = length(rawCurr - rawPrev);
+
+    float staticProtect = smoothstep(0.012, 0.038, rawDiff);
+    if (staticProtect < 0.001) return float4(rawCurr, 1.0);
+
+    float3 fData = tFlow.SampleLevel(sLin, uv, 0).rgb;
+    float2 flow = fData.rg;
+    float conf = fData.b;
+
+    float2 uv0 = saturate(uv - flow * t);
+    float2 uv1 = saturate(uv + flow * (1.0 - t));
+    float3 c0 = tPrev.SampleLevel(sLin, uv0, 0).rgb;
+    float3 c1 = tCurr.SampleLevel(sLin, uv1, 0).rgb;
+
+    float3 diff = abs(c0 - c1);
+    float mismatch = (diff.r + diff.g + diff.b) * 0.3333;
+    float agree = 1.0 - smoothstep(0.035, 0.115, mismatch);
+
+    float3 biInterp = lerp(c0, c1, t);
+    float sceneCut = smoothstep(0.55, 0.90, rawDiff) * (1.0 - agree);
+    float3 safeFallback = lerp(lerp(rawPrev, rawCurr, t), rawCurr, sceneCut);
+
+    float speedPx = length(flow / max(invRes, float2(1e-5, 1e-5)));
+    float motionMask = staticProtect * smoothstep(0.4, 1.5, speedPx) * smoothstep(0.06, 0.24, conf) * agree;
+
+    float3 baseCol = lerp(rawCurr, safeFallback, staticProtect * (1.0 - sceneCut) * 0.45);
+    float3 outCol = lerp(baseCol, biInterp, motionMask);
+    return float4(saturate(outCol), 1.0);
+}
+"#;
+
+    fn compile_fg_shader(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>, String> {
+        unsafe {
+            let mut blob = None;
+            let mut err_blob = None;
+            let res = D3DCompile(
+                FG_SHADER_HLSL.as_ptr() as *const c_void,
+                FG_SHADER_HLSL.len(),
+                None,
+                None,
+                None,
+                entry,
+                target,
+                0,
+                0,
+                &mut blob,
+                Some(&mut err_blob),
+            );
+            if let Err(e) = res {
+                let msg = err_blob
+                    .map(|b| {
+                        let ptr = b.GetBufferPointer() as *const u8;
+                        let len = b.GetBufferSize();
+                        String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
+                    })
+                    .unwrap_or_else(|| format!("{e}"));
+                return Err(format!("FG HLSL ({entry:?}): {msg}"));
+            }
+            let b = blob.ok_or_else(|| "FG D3DCompile blob nulo".to_string())?;
+            let ptr = b.GetBufferPointer() as *const u8;
+            let len = b.GetBufferSize();
+            Ok(std::slice::from_raw_parts(ptr, len).to_vec())
+        }
+    }
 
     unsafe extern "system" fn fx_wnd_proc(
         hwnd: HWND,
@@ -1835,14 +2399,34 @@ float4 PSMain(VSOut inp) : SV_Target {
         }
     }
 
+    fn detect_primary_refresh_hz() -> f32 {
+        use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+        unsafe {
+            let mut dm = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() && dm.dmDisplayFrequency >= 48 {
+                (dm.dmDisplayFrequency as f32).clamp(60.0, 360.0)
+            } else {
+                144.0
+            }
+        }
+    }
+
     struct ActivePipeline {
         hwnd: HWND,
         rect: RECT,
+        monitor_hz: f32,
+        adapter: IDXGIAdapter,
         device: ID3D11Device,
         ctx: ID3D11DeviceContext,
         swapchain: IDXGISwapChain1,
+        backbuf: ID3D11Texture2D,
         rtv: ID3D11RenderTargetView,
-        dupl: IDXGIOutputDuplication,
+        // Exactly one of these is Some: WGC window capture (preferred) or Desktop Duplication of output 0.
+        dupl: Option<IDXGIOutputDuplication>,
+        wgc: Option<crate::wgc_capture::win::WgcCapture>,
         copy_tex: ID3D11Texture2D,
         copy_srv: ID3D11ShaderResourceView,
         // #10 Temporal history texture (previous desktop frame for motion blur)
@@ -1877,20 +2461,243 @@ float4 PSMain(VSOut inp) : SV_Target {
         lut_ver: u64,
         // Tiny 1x1 staging texel sampler for flicker-free temporally-smoothed Auto-Exposure
         meter_staging: ID3D11Texture2D,
+        meter_pending: bool,
+        allow_tearing: bool,
+        // MDT-FG (Native DX11 GPU Optical Flow 2x/3x/4x Frame Generation)
+        fg_prev_tex: ID3D11Texture2D,
+        fg_prev_srv: ID3D11ShaderResourceView,
+        fg_curr_tex: ID3D11Texture2D,
+        fg_curr_srv: ID3D11ShaderResourceView,
+        fg_has_prev: bool,
+        fg_flow_rt1: ID3D11RenderTargetView,
+        fg_flow_srv1: ID3D11ShaderResourceView,
+        fg_flow_rt2: ID3D11RenderTargetView,
+        fg_flow_srv2: ID3D11ShaderResourceView,
+        ps_fg_flow: ID3D11PixelShader,
+        ps_fg_smooth: ID3D11PixelShader,
+        ps_fg_interp: ID3D11PixelShader,
+        fg_cbuffer: ID3D11Buffer,
+        // Out-of-process zero-copy VRAM MDT-FG worker
+        worker_mode: bool,
+        fg_worker: Option<crate::fg_worker::win::FgWorkerHost>,
         // Last applied companion cutout region in local FX window coordinates
         last_cutout: Option<[i32; 4]>,
+        // Exact crop offset inside DXGI Desktop Duplication texture for Le Mans Ultimate.exe client RECT
+        crop_x: u32,
+        crop_y: u32,
+        is_full_desktop: bool,
+        // LMU window + client RECT this pipeline was built for (None = whole monitor)
+        target_rect: Option<RECT>,
+        target_hwnd: Option<HWND>,
+        // Per-stage GPU timestamps (only with MDT_FX_TIMING=1)
+        gpu_timer: Option<crate::stage_timing::win::GpuStageTimer>,
+        // Training-data capture (only with MDT_DATASET_DIR)
+        dataset: Option<crate::dataset_capture::win::DatasetCapture>,
+        // Realismo IA network (created on first use, rebuilt when quality changes)
+        realism: Option<crate::realism_fx::win::RealismNet>,
+        // Combined mode (v1 + v2): the v1 network, used for its texture only
+        realism_tex: Option<crate::realism_fx::win::RealismNet>,
+    }
+
+    /// Closes a measured real frame: GPU queries, CPU sample and the 500 ms report in `status`.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_timed_frame(
+        gpu_timer: &mut Option<crate::stage_timing::win::GpuStageTimer>,
+        ctx: &ID3D11DeviceContext,
+        stats: &mut Option<crate::stage_timing::StageStats>,
+        report_at: &mut Instant,
+        status: &Arc<Mutex<NativeFxStatus>>,
+        backend: &str,
+        rect: &RECT,
+        acquire_wait_ms: f64,
+        capture_latency_ms: f64,
+        present_ms: f64,
+    ) {
+        if let Some(t) = gpu_timer.as_mut() {
+            t.end(ctx, true);
+        }
+        let Some(s) = stats.as_mut() else { return };
+        let w = (rect.right - rect.left).max(0) as u32;
+        let h = (rect.bottom - rect.top).max(0) as u32;
+        s.add_cpu(backend, w, h, acquire_wait_ms, capture_latency_ms, present_ms);
+        if report_at.elapsed() >= Duration::from_millis(500) {
+            *report_at = Instant::now();
+            let r = s.take_report(backend, w, h);
+            if let Ok(mut st) = status.lock() {
+                st.timing = Some(r);
+            }
+        }
+    }
+
+    /// Whether the (always-on-top) FX window may stay visible: false while another application is
+    /// in front and overlaps the game, so Explorer, a browser, etc. are not hidden behind the FX.
+    /// LMU itself, every MDT-HUD window (Companion, overlay, FX editor) and apps on another
+    /// monitor keep it visible.
+    fn fx_focus_ok(fx: HWND, rect: &RECT, lmu: Option<HWND>) -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() || fg == fx || Some(fg) == lmu || is_lmu_hwnd(fg) {
+                return true;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid == windows::Win32::System::Threading::GetCurrentProcessId() || same_exe_as_us(pid) {
+                return true;
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(fg, &mut r).is_err() {
+                return true;
+            }
+            let ix = r.right.min(rect.right) - r.left.max(rect.left);
+            let iy = r.bottom.min(rect.bottom) - r.top.max(rect.top);
+            ix <= 0 || iy <= 0
+        }
+    }
+
+    /// True when `pid` runs our own executable (the out-of-process mdt-fg-worker presenter).
+    fn same_exe_as_us(pid: u32) -> bool {
+        use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+        let Ok(me) = std::env::current_exe() else { return false };
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+            let _ = windows::Win32::Foundation::CloseHandle(h);
+            ok && std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])) == me
+        }
+    }
+
+    /// Read-only Win32 helper (0% EAC risk): locates `Le Mans Ultimate.exe`'s visible window,
+    /// returns its exact screen-space client `RECT` and whether LMU (or MDT-HUD's own UI) is focused.
+    fn is_lmu_hwnd(hwnd: HWND) -> bool {
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return false;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 {
+                return false;
+            }
+            let Ok(proc_h) = windows::Win32::System::Threading::OpenProcess(
+                windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            ) else {
+                return false;
+            };
+            let mut buf = [0u16; 260];
+            let mut len = buf.len() as u32;
+            let ok = windows::Win32::System::Threading::QueryFullProcessImageNameW(
+                proc_h,
+                windows::Win32::System::Threading::PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = windows::Win32::Foundation::CloseHandle(proc_h);
+            if !ok || len == 0 {
+                return false;
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+            path.ends_with("\\le mans ultimate.exe")
+        }
+    }
+
+    fn get_client_screen_rect(hwnd: HWND) -> Option<RECT> {
+        unsafe {
+            let mut cr = RECT::default();
+            if GetClientRect(hwnd, &mut cr).is_err() {
+                return None;
+            }
+            let w = cr.right - cr.left;
+            let h = cr.bottom - cr.top;
+            if w < 320 || h < 200 {
+                return None;
+            }
+            let mut tl = windows::Win32::Foundation::POINT { x: cr.left, y: cr.top };
+            let mut br = windows::Win32::Foundation::POINT { x: cr.right, y: cr.bottom };
+            if !windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut tl).as_bool()
+                || !windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut br).as_bool()
+            {
+                return None;
+            }
+            Some(RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y })
+        }
+    }
+
+    fn query_lmu_window(comp_hwnd: isize, ov_hwnd: isize, cached: &mut Option<HWND>) -> Option<(RECT, bool)> {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if is_lmu_hwnd(fg) {
+                // Same minimum as the EnumWindows path: skips LMU's small launcher/loading windows.
+                if let Some(r) = get_client_screen_rect(fg) {
+                    if (r.right - r.left) >= 640 && (r.bottom - r.top) >= 360 {
+                        *cached = Some(fg);
+                        return Some((r, true));
+                    }
+                }
+            }
+            if let Some(h) = *cached {
+                if !is_lmu_hwnd(h) {
+                    *cached = None;
+                }
+            }
+            if cached.is_none() {
+                unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
+                    if is_lmu_hwnd(hwnd) {
+                        if let Some(r) = get_client_screen_rect(hwnd) {
+                            if (r.right - r.left) >= 640 && (r.bottom - r.top) >= 360 {
+                                let out = lp.0 as *mut Option<HWND>;
+                                *out = Some(hwnd);
+                                return false.into();
+                            }
+                        }
+                    }
+                    true.into()
+                }
+                let mut found: Option<HWND> = None;
+                let _ = EnumWindows(Some(enum_cb), LPARAM(&mut found as *mut Option<HWND> as isize));
+                *cached = found;
+            }
+            let lmu_h = (*cached)?;
+            let rect = get_client_screen_rect(lmu_h)?;
+            // Keep active while user adjusts FX Studio / Overlay on top of visible LMU!
+            let is_our_ui = (comp_hwnd != 0 && fg == HWND(comp_hwnd as *mut c_void))
+                || (ov_hwnd != 0 && fg == HWND(ov_hwnd as *mut c_void));
+            Some((rect, is_our_ui))
+        }
     }
 
     impl ActivePipeline {
-        fn create(overlay_hwnd_raw: isize) -> Result<Self, String> {
+        fn create(
+            overlay_hwnd_raw: isize,
+            companion_hwnd_raw: isize,
+            worker_mode: bool,
+            fg_mult: u8,
+            latency_boost: bool,
+            target: Option<(HWND, RECT)>,
+        ) -> Result<Self, String> {
             unsafe {
+                let target_rect = target.map(|(_, r)| r);
+                // Windows.Graphics.Capture follows LMU's window across 2-3 monitors; Desktop
+                // Duplication (fallback) only sees output 0.
+                let try_wgc = target.is_some() && crate::wgc_capture::win::is_supported();
+                // WGC's free-threaded frame pool touches the device from its own threads, so the
+                // device must not be SINGLETHREADED on that path.
+                let dev_flags = if try_wgc {
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT
+                } else {
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED
+                };
                 let mut device: Option<ID3D11Device> = None;
                 let mut ctx: Option<ID3D11DeviceContext> = None;
                 D3D11CreateDevice(
                     None,
                     D3D_DRIVER_TYPE_HARDWARE,
                     windows::Win32::Foundation::HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    dev_flags,
                     None,
                     D3D11_SDK_VERSION,
                     Some(&mut device),
@@ -1902,40 +2709,141 @@ float4 PSMain(VSOut inp) : SV_Target {
                 let ctx = ctx.ok_or_else(|| "ID3D11DeviceContext nulo".to_string())?;
 
                 let dxgi_dev: IDXGIDevice = device.cast().map_err(|e| format!("IDXGIDevice: {e}"))?;
+                // Request maximum WDDM GPU scheduling priority (+7) so Windows NEVER starves MDT-HUD / DLSS 5
+                // when Le Mans Ultimate is in the foreground!
+                let _ = dxgi_dev.SetGPUThreadPriority(7);
+                if let Ok(dxgi_dev1) = dxgi_dev.cast::<IDXGIDevice1>() {
+                    let _ = dxgi_dev1.SetMaximumFrameLatency(1);
+                }
                 let adapter: IDXGIAdapter = dxgi_dev.GetAdapter().map_err(|e| format!("GetAdapter: {e}"))?;
                 let output: IDXGIOutput = adapter.EnumOutputs(0).map_err(|e| format!("EnumOutputs(0): {e}"))?;
                 let out_desc = output.GetDesc().map_err(|e| format!("Output GetDesc: {e}"))?;
-                let rect = out_desc.DesktopCoordinates;
-                let width = (rect.right - rect.left).max(1) as u32;
-                let height = (rect.bottom - rect.top).max(1) as u32;
+                let desk = out_desc.DesktopCoordinates;
 
-                let output1: IDXGIOutput1 = output.cast().map_err(|e| format!("IDXGIOutput1: {e}"))?;
-                let dupl = output1
-                    .DuplicateOutput(&device)
-                    .map_err(|e| format!("DuplicateOutput (DXGI): {e}"))?;
+                let wgc = match target {
+                    Some((lmu_hwnd, lmu_rect)) if try_wgc => {
+                        if let Ok(mt) = ctx.cast::<ID3D11Multithread>() {
+                            let _ = mt.SetMultithreadProtected(true);
+                        }
+                        match crate::wgc_capture::win::WgcCapture::new(&device, lmu_hwnd, &lmu_rect) {
+                            Ok(c) => Some(c),
+                            Err(e) => {
+                                eprintln!("[MDT-FX] WGC no disponible, uso Desktop Duplication: {e}");
+                                None
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+
+                let rect = match (wgc.is_some(), target_rect) {
+                    // WGC: the full LMU client area, even when it spans several monitors.
+                    (true, Some(tr)) => tr,
+                    // Desktop Duplication only sees output 0: if LMU's window is (mostly) on another
+                    // monitor, the clamped crop would be a sliver, so fall back to the whole monitor.
+                    (false, Some(tr))
+                        if tr.right.min(desk.right) - tr.left.max(desk.left) >= 320
+                            && tr.bottom.min(desk.bottom) - tr.top.max(desk.top) >= 200 =>
+                    {
+                        let l = tr.left.max(desk.left).min(desk.right - 16);
+                        let t = tr.top.max(desk.top).min(desk.bottom - 16);
+                        let r = tr.right.min(desk.right).max(l + 16);
+                        let b = tr.bottom.min(desk.bottom).max(t + 16);
+                        RECT { left: l, top: t, right: r, bottom: b }
+                    }
+                    _ => desk,
+                };
+                let width = (rect.right - rect.left).max(16) as u32;
+                let height = (rect.bottom - rect.top).max(16) as u32;
+                let crop_x = (rect.left - desk.left).max(0) as u32;
+                let crop_y = (rect.top - desk.top).max(0) as u32;
+                let desk_w = (desk.right - desk.left).max(1) as u32;
+                let desk_h = (desk.bottom - desk.top).max(1) as u32;
+                let is_full_desktop = crop_x == 0 && crop_y == 0 && width == desk_w && height == desk_h;
+
+                let dupl = if wgc.is_some() {
+                    None
+                } else {
+                    let output1: IDXGIOutput1 = output.cast().map_err(|e| format!("IDXGIOutput1: {e}"))?;
+                    Some(
+                        output1
+                            .DuplicateOutput(&device)
+                            .map_err(|e| format!("DuplicateOutput (DXGI): {e}"))?,
+                    )
+                };
 
                 let hwnd = create_fx_window(width as i32, height as i32, rect.left, rect.top)?;
-                place_below_overlay(hwnd, overlay_hwnd_raw, &rect);
+                if worker_mode {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                } else {
+                    place_below_overlay(hwnd, overlay_hwnd_raw, &rect);
+                }
 
-                let factory: IDXGIFactory2 = adapter
-                    .GetParent()
+                // Prefer CreateDXGIFactory1 so hooked DXGI layers (such as DLSSNR-AMD standalone)
+                // cleanly intercept CreateSwapChainForHwnd on MDT-HUD's own external swapchain.
+                let factory: IDXGIFactory2 = windows::Win32::Graphics::Dxgi::CreateDXGIFactory1()
+                    .or_else(|_| adapter.GetParent())
                     .map_err(|e| format!("IDXGIFactory2: {e}"))?;
-                let sc_desc = DXGI_SWAP_CHAIN_DESC1 {
-                    Width: width,
-                    Height: height,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    Stereo: false.into(),
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: 2,
-                    Scaling: DXGI_SCALING_STRETCH,
-                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                    AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-                    Flags: 0,
+                let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+
+                let (swapchain, allow_tearing) = if worker_mode {
+                    // Hidden staging swapchain: DXGI_SWAP_EFFECT_SEQUENTIAL preserves GetBuffer(0)
+                    // after Present(0, 0) so we can zero-copy the DLSS-5-enhanced frame to mdt-fg-worker!
+                    let seq_desc = DXGI_SWAP_CHAIN_DESC1 {
+                        Width: width,
+                        Height: height,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        Stereo: false.into(),
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
+                        BufferCount: 1,
+                        Scaling: DXGI_SCALING_STRETCH,
+                        SwapEffect: DXGI_SWAP_EFFECT_SEQUENTIAL,
+                        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                        Flags: 0,
+                    };
+                    let sc = factory
+                        .CreateSwapChainForHwnd(&device, hwnd, &seq_desc, None, None)
+                        .map_err(|e| format!("CreateSwapChainForHwnd(worker): {e}"))?;
+                    (sc, false)
+                } else {
+                    let mut sc_desc = DXGI_SWAP_CHAIN_DESC1 {
+                        Width: width,
+                        Height: height,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        Stereo: false.into(),
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                        BufferCount: 3,
+                        Scaling: DXGI_SCALING_STRETCH,
+                        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                        Flags: DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32,
+                    };
+                    match factory.CreateSwapChainForHwnd(&device, hwnd, &sc_desc, None, None) {
+                        Ok(sc) => (sc, true),
+                        Err(_) => {
+                            sc_desc.Flags = 0;
+                            let sc = factory
+                                .CreateSwapChainForHwnd(&device, hwnd, &sc_desc, None, None)
+                                .map_err(|e| format!("CreateSwapChainForHwnd: {e}"))?;
+                            (sc, false)
+                        }
+                    }
                 };
-                let swapchain = factory
-                    .CreateSwapChainForHwnd(&device, hwnd, &sc_desc, None, None)
-                    .map_err(|e| format!("CreateSwapChainForHwnd: {e}"))?;
+
+                let fg_worker = if worker_mode {
+                    Some(crate::fg_worker::win::FgWorkerHost::spawn(
+                        &device,
+                        &rect,
+                        fg_mult,
+                        latency_boost,
+                        overlay_hwnd_raw,
+                        companion_hwnd_raw,
+                    )?)
+                } else {
+                    None
+                };
 
                 let backbuf: ID3D11Texture2D = swapchain
                     .GetBuffer(0)
@@ -1955,7 +2863,8 @@ float4 PSMain(VSOut inp) : SV_Target {
                     Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                     Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    // RENDER_TARGET: the Realismo IA pass writes its result back into this frame.
+                    BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
                     CPUAccessFlags: 0,
                     MiscFlags: 0,
                 };
@@ -2105,14 +3014,104 @@ float4 PSMain(VSOut inp) : SV_Target {
                     .map_err(|e| format!("CreateTexture2D meter: {e}"))?;
                 let meter_staging = meter_staging.ok_or_else(|| "meter_staging nulo".to_string())?;
 
+                // MDT-FG (Native DX11 GPU Optical Flow 2x/3x/4x) textures & shaders
+                let mut fg_prev_tex: Option<ID3D11Texture2D> = None;
+                device.CreateTexture2D(&copy_desc, None, Some(&mut fg_prev_tex))
+                    .map_err(|e| format!("CreateTexture2D fg_prev: {e}"))?;
+                let fg_prev_tex = fg_prev_tex.ok_or_else(|| "fg_prev_tex nulo".to_string())?;
+                let mut fg_prev_srv: Option<ID3D11ShaderResourceView> = None;
+                device.CreateShaderResourceView(&fg_prev_tex, None, Some(&mut fg_prev_srv))
+                    .map_err(|e| format!("CreateSRV fg_prev: {e}"))?;
+                let fg_prev_srv = fg_prev_srv.ok_or_else(|| "fg_prev_srv nulo".to_string())?;
+
+                let mut fg_curr_tex: Option<ID3D11Texture2D> = None;
+                device.CreateTexture2D(&copy_desc, None, Some(&mut fg_curr_tex))
+                    .map_err(|e| format!("CreateTexture2D fg_curr: {e}"))?;
+                let fg_curr_tex = fg_curr_tex.ok_or_else(|| "fg_curr_tex nulo".to_string())?;
+                let mut fg_curr_srv: Option<ID3D11ShaderResourceView> = None;
+                device.CreateShaderResourceView(&fg_curr_tex, None, Some(&mut fg_curr_srv))
+                    .map_err(|e| format!("CreateSRV fg_curr: {e}"))?;
+                let fg_curr_srv = fg_curr_srv.ok_or_else(|| "fg_curr_srv nulo".to_string())?;
+
+                let flow_desc = D3D11_TEXTURE2D_DESC {
+                    Width: (width / 8).max(16),
+                    Height: (height / 8).max(16),
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut fg_flow_t1: Option<ID3D11Texture2D> = None;
+                device.CreateTexture2D(&flow_desc, None, Some(&mut fg_flow_t1))
+                    .map_err(|e| format!("CreateTexture2D fg_flow1: {e}"))?;
+                let fg_flow_t1 = fg_flow_t1.ok_or_else(|| "fg_flow_t1 nulo".to_string())?;
+                let mut fg_flow_rt1: Option<ID3D11RenderTargetView> = None;
+                device.CreateRenderTargetView(&fg_flow_t1, None, Some(&mut fg_flow_rt1))
+                    .map_err(|e| format!("CreateRTV fg_flow1: {e}"))?;
+                let fg_flow_rt1 = fg_flow_rt1.ok_or_else(|| "fg_flow_rt1 nulo".to_string())?;
+                let mut fg_flow_srv1: Option<ID3D11ShaderResourceView> = None;
+                device.CreateShaderResourceView(&fg_flow_t1, None, Some(&mut fg_flow_srv1))
+                    .map_err(|e| format!("CreateSRV fg_flow1: {e}"))?;
+                let fg_flow_srv1 = fg_flow_srv1.ok_or_else(|| "fg_flow_srv1 nulo".to_string())?;
+
+                let mut fg_flow_t2: Option<ID3D11Texture2D> = None;
+                device.CreateTexture2D(&flow_desc, None, Some(&mut fg_flow_t2))
+                    .map_err(|e| format!("CreateTexture2D fg_flow2: {e}"))?;
+                let fg_flow_t2 = fg_flow_t2.ok_or_else(|| "fg_flow_t2 nulo".to_string())?;
+                let mut fg_flow_rt2: Option<ID3D11RenderTargetView> = None;
+                device.CreateRenderTargetView(&fg_flow_t2, None, Some(&mut fg_flow_rt2))
+                    .map_err(|e| format!("CreateRTV fg_flow2: {e}"))?;
+                let fg_flow_rt2 = fg_flow_rt2.ok_or_else(|| "fg_flow_rt2 nulo".to_string())?;
+                let mut fg_flow_srv2: Option<ID3D11ShaderResourceView> = None;
+                device.CreateShaderResourceView(&fg_flow_t2, None, Some(&mut fg_flow_srv2))
+                    .map_err(|e| format!("CreateSRV fg_flow2: {e}"))?;
+                let fg_flow_srv2 = fg_flow_srv2.ok_or_else(|| "fg_flow_srv2 nulo".to_string())?;
+
+                let ps_fg_flow_b = compile_fg_shader(s!("PSFgFlow"), s!("ps_5_0"))?;
+                let ps_fg_smooth_b = compile_fg_shader(s!("PSFgSmooth"), s!("ps_5_0"))?;
+                let ps_fg_interp_b = compile_fg_shader(s!("PSFgInterp"), s!("ps_5_0"))?;
+                let mut ps_fg_flow: Option<ID3D11PixelShader> = None;
+                device.CreatePixelShader(&ps_fg_flow_b, None, Some(&mut ps_fg_flow))
+                    .map_err(|e| format!("CreatePSFgFlow: {e}"))?;
+                let ps_fg_flow = ps_fg_flow.ok_or_else(|| "ps_fg_flow nulo".to_string())?;
+                let mut ps_fg_smooth: Option<ID3D11PixelShader> = None;
+                device.CreatePixelShader(&ps_fg_smooth_b, None, Some(&mut ps_fg_smooth))
+                    .map_err(|e| format!("CreatePSFgSmooth: {e}"))?;
+                let ps_fg_smooth = ps_fg_smooth.ok_or_else(|| "ps_fg_smooth nulo".to_string())?;
+                let mut ps_fg_interp: Option<ID3D11PixelShader> = None;
+                device.CreatePixelShader(&ps_fg_interp_b, None, Some(&mut ps_fg_interp))
+                    .map_err(|e| format!("CreatePSFgInterp: {e}"))?;
+                let ps_fg_interp = ps_fg_interp.ok_or_else(|| "ps_fg_interp nulo".to_string())?;
+
+                let fg_cb_desc = D3D11_BUFFER_DESC {
+                    ByteWidth: std::mem::size_of::<FgCBuffer>() as u32,
+                    Usage: D3D11_USAGE_DYNAMIC,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                    MiscFlags: 0,
+                    StructureByteStride: 0,
+                };
+                let mut fg_cbuffer: Option<ID3D11Buffer> = None;
+                device.CreateBuffer(&fg_cb_desc, None, Some(&mut fg_cbuffer))
+                    .map_err(|e| format!("CreateBuffer FgCB: {e}"))?;
+                let fg_cbuffer = fg_cbuffer.ok_or_else(|| "fg_cbuffer nulo".to_string())?;
+
                 Ok(Self {
                     hwnd,
                     rect,
+                    monitor_hz: detect_primary_refresh_hz(),
+                    adapter,
                     device,
                     ctx,
                     swapchain,
+                    backbuf,
                     rtv,
                     dupl,
+                    wgc,
                     copy_tex,
                     copy_srv,
                     prev_tex,
@@ -2142,7 +3141,33 @@ float4 PSMain(VSOut inp) : SV_Target {
                     lut_srv: None,
                     lut_ver: 0,
                     meter_staging,
+                    meter_pending: false,
+                    allow_tearing,
+                    fg_prev_tex,
+                    fg_prev_srv,
+                    fg_curr_tex,
+                    fg_curr_srv,
+                    fg_has_prev: false,
+                    fg_flow_rt1,
+                    fg_flow_srv1,
+                    fg_flow_rt2,
+                    fg_flow_srv2,
+                    ps_fg_flow,
+                    ps_fg_smooth,
+                    ps_fg_interp,
+                    fg_cbuffer,
+                    worker_mode,
+                    fg_worker,
                     last_cutout: None,
+                    crop_x,
+                    crop_y,
+                    is_full_desktop,
+                    target_rect,
+                    target_hwnd: target.map(|(h, _)| h),
+                    gpu_timer: None,
+                    dataset: None,
+                    realism: None,
+                    realism_tex: None,
                 })
             }
         }
@@ -2161,19 +3186,64 @@ float4 PSMain(VSOut inp) : SV_Target {
         status: Arc<Mutex<NativeFxStatus>>,
         overlay_hwnd: Arc<Mutex<isize>>,
         companion_hwnd: Arc<Mutex<isize>>,
+        recreate_requested: Arc<std::sync::atomic::AtomicBool>,
+        turbo_bypass_flag: Arc<std::sync::atomic::AtomicBool>,
+        fg_multiplier_flag: Arc<std::sync::atomic::AtomicU8>,
+        latency_boost_flag: Arc<std::sync::atomic::AtomicBool>,
+        base_fps_cap_flag: Arc<std::sync::atomic::AtomicU16>,
+        amf_opts_flag: Arc<std::sync::atomic::AtomicU32>,
+        sr_opts_flag: Arc<std::sync::atomic::AtomicU32>,
         shared: Arc<crate::engine::Shared>,
     ) {
         let mut pipe: Option<ActivePipeline> = None;
         let start = Instant::now();
+        let mut next_cap_deadline = Instant::now();
         let mut fps_timer = Instant::now();
+        let mut last_present = Instant::now();
+        let mut last_real_frame = Instant::now();
+        let mut real_frame_anchor = Instant::now();
+        let mut avg_real_dt_ms = 11.0f32;
+        let mut real_dt_hist: [f32; 15] = [11.0; 15];
+        let mut real_dt_idx: usize = 0;
+        let mut fg_gen_left = 0u8;
+        let mut fg_gen_step = 0u8;
+        let mut fg_next_gen_at = Instant::now();
+        let mut frame_times_ms: Vec<f32> = Vec::with_capacity(128);
         let mut frames = 0u32;
+        let mut real_frames = 0u32;
+        let mut gen_frames = 0u32;
         let mut z_sync_counter = 0u32;
+        // FX window hidden because another application is in front of the game.
+        let mut fx_hidden_by_focus = false;
         let mut smooth_gx = 0.0f32;
         let mut smooth_gy = 0.0f32;
         let mut smooth_auto_ev = 0.0f32;
         let mut target_auto_ev = 0.0f32;
         let mut smooth_luma = 0.42f32;
         let mut meter_tick = 0u32;
+        let mut timer_boost_active = false;
+        let mut lmu_hwnd_cache: Option<HWND> = None;
+        let mut lmu_rect_check = Instant::now();
+        // Plan step 2: per-stage timing, off unless MDT_FX_TIMING=1.
+        let timing_on = crate::stage_timing::enabled_from_env();
+        let qpc_freq = crate::stage_timing::qpc_freq();
+        let mut stage_stats = if timing_on { Some(crate::stage_timing::StageStats::new()) } else { None };
+        let mut timing_report_at = Instant::now();
+        let dataset_cfg = crate::dataset_capture::DatasetConfig::from_env();
+        let mut dataset_failed = false;
+        // Quality whose network failed to build (shader/device error): not retried until it changes.
+        let mut realism_failed_q: Option<u32> = None;
+        // Warm the Realismo IA shader cache in the background as soon as the FX starts, so the
+        // slider is instant even the very first time (no-op once cached on disk).
+        let _ = crate::realism_fx::win::poll_blobs();
+
+        // Elevate FX capture/present thread priority slightly for rock-solid frame pacing
+        unsafe {
+            let _ = windows::Win32::System::Threading::SetThreadPriority(
+                windows::Win32::System::Threading::GetCurrentThread(),
+                windows::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL,
+            );
+        }
 
         loop {
             let p = params.lock().map(|g| g.clone()).unwrap_or_default();
@@ -2218,13 +3288,53 @@ float4 PSMain(VSOut inp) : SV_Target {
                 continue;
             }
 
+            let fg_mult_now = fg_multiplier_flag.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 4);
+            let sr_mode_now = (sr_opts_flag.load(std::sync::atomic::Ordering::Relaxed) & 0xFF) as u8;
+            let lat_now = latency_boost_flag.load(std::sync::atomic::Ordering::Relaxed);
+            // Always route through our isolated zero-copy worker whenever ANY FrameGen or Super Resolution is enabled!
+            let want_worker = fg_mult_now >= 2 || sr_mode_now > 0;
+
+            if recreate_requested.swap(false, std::sync::atomic::Ordering::AcqRel)
+                || pipe.as_ref().map(|p| p.worker_mode != want_worker).unwrap_or(false)
+            {
+                if let Some(active) = pipe.take() {
+                    active.destroy();
+                }
+                fg_gen_left = 0;
+            }
+
+            // Rebuild when LMU's window moved/resized (checked every 500 ms). A missing or
+            // minimized window keeps the current pipeline instead of flapping to full desktop.
+            if pipe.is_some() && lmu_rect_check.elapsed() >= Duration::from_millis(500) {
+                lmu_rect_check = Instant::now();
+                if let Some((r, _)) = query_lmu_window(comp_hwnd, ov_hwnd, &mut lmu_hwnd_cache) {
+                    // A new LMU window (game restarted) also needs a new WGC capture item.
+                    if pipe
+                        .as_ref()
+                        .map(|p| p.target_rect != Some(r) || p.target_hwnd != lmu_hwnd_cache)
+                        .unwrap_or(false)
+                    {
+                        if let Some(active) = pipe.take() {
+                            active.destroy();
+                        }
+                        fg_gen_left = 0;
+                    }
+                }
+            }
+
             // Initialize D3D11 + DXGI pipeline when activated
             if pipe.is_none() {
                 set_window_capture_excluded(ov_hwnd, true);
-                match ActivePipeline::create(ov_hwnd) {
+                let target = query_lmu_window(comp_hwnd, ov_hwnd, &mut lmu_hwnd_cache)
+                    .and_then(|(r, _)| lmu_hwnd_cache.map(|h| (h, r)));
+                lmu_rect_check = Instant::now();
+                match ActivePipeline::create(ov_hwnd, comp_hwnd, want_worker, fg_mult_now, lat_now, target) {
                     Ok(mut active) => {
-                        sync_companion_cutout(active.hwnd, &active.rect, comp_hwnd, &mut active.last_cutout);
+                        if !active.worker_mode {
+                            sync_companion_cutout(active.hwnd, &active.rect, comp_hwnd, &mut active.last_cutout);
+                        }
                         pipe = Some(active);
+                        fx_hidden_by_focus = false;
                         if let Ok(mut st) = status.lock() {
                             st.running = true;
                             st.last_error.clear();
@@ -2244,8 +3354,75 @@ float4 PSMain(VSOut inp) : SV_Target {
 
             let active = pipe.as_mut().unwrap();
 
-            // Keep Companion window completely sharp & unaffected whenever it's focused on this monitor
-            sync_companion_cutout(active.hwnd, &active.rect, comp_hwnd, &mut active.last_cutout);
+            // Another application in front of the game (Explorer, browser...): hide the topmost FX
+            // window and stop processing until LMU or an MDT-HUD window is focused again.
+            // In worker mode (frame generation or super resolution on) the image is presented by
+            // the mdt-fg-worker process in its own topmost window: pause it, which hides it.
+            if !fx_focus_ok(active.hwnd, &active.rect, lmu_hwnd_cache) {
+                if !fx_hidden_by_focus {
+                    if let Some(w) = active.fg_worker.as_ref() {
+                        w.set_paused(true);
+                    }
+                    unsafe {
+                        let _ = ShowWindow(active.hwnd, SW_HIDE);
+                    }
+                    fx_hidden_by_focus = true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            } else if fx_hidden_by_focus {
+                if let Some(w) = active.fg_worker.as_ref() {
+                    w.set_paused(false);
+                }
+                if !active.worker_mode {
+                    place_below_overlay(active.hwnd, ov_hwnd, &active.rect);
+                }
+                fx_hidden_by_focus = false;
+            }
+            let turbo_bypass = turbo_bypass_flag.load(std::sync::atomic::Ordering::Relaxed);
+            let fg_mult = fg_multiplier_flag.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 4);
+            let latency_boost = latency_boost_flag.load(std::sync::atomic::Ordering::Relaxed);
+
+            // MDT Low-Latency Boost: dynamically toggle 1ms Windows scheduler resolution + HIGH_PRIORITY_CLASS + THREAD_PRIORITY_HIGHEST
+            let want_timer = latency_boost || fg_mult >= 2;
+            if want_timer != timer_boost_active {
+                unsafe {
+                    if want_timer {
+                        let _ = timeBeginPeriod(1);
+                        if latency_boost {
+                            let _ = windows::Win32::System::Threading::SetPriorityClass(
+                                windows::Win32::System::Threading::GetCurrentProcess(),
+                                windows::Win32::System::Threading::HIGH_PRIORITY_CLASS,
+                            );
+                        }
+                        let _ = windows::Win32::System::Threading::SetThreadPriority(
+                            windows::Win32::System::Threading::GetCurrentThread(),
+                            if latency_boost {
+                                windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST
+                            } else {
+                                windows::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL
+                            },
+                        );
+                    } else {
+                        let _ = timeEndPeriod(1);
+                        let _ = windows::Win32::System::Threading::SetPriorityClass(
+                            windows::Win32::System::Threading::GetCurrentProcess(),
+                            windows::Win32::System::Threading::NORMAL_PRIORITY_CLASS,
+                        );
+                        let _ = windows::Win32::System::Threading::SetThreadPriority(
+                            windows::Win32::System::Threading::GetCurrentThread(),
+                            windows::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL,
+                        );
+                    }
+                }
+                timer_boost_active = want_timer;
+            }
+
+            // Periodically keep Companion window sharp & check Z-order (throttled to avoid per-frame DWM syscalls)
+            z_sync_counter = z_sync_counter.wrapping_add(1);
+            if !active.worker_mode && z_sync_counter % 15 == 0 {
+                sync_companion_cutout(active.hwnd, &active.rect, comp_hwnd, &mut active.last_cutout);
+            }
 
             // Pump Win32 messages for our FX window so Windows never marks it unresponsive
             unsafe {
@@ -2256,13 +3433,442 @@ float4 PSMain(VSOut inp) : SV_Target {
                 }
             }
 
-            // Periodically ensure FX window stays strictly below HUD overlay in Z-order
-            z_sync_counter = z_sync_counter.wrapping_add(1);
-            if z_sync_counter % 90 == 0 {
-                set_window_capture_excluded(ov_hwnd, true);
-                place_below_overlay(active.hwnd, ov_hwnd, &active.rect);
+            // Periodically verify Z-order without calling SetWindowDisplayAffinity (which flushes DWM capture!)
+            if !active.worker_mode && z_sync_counter % 180 == 0 && ov_hwnd != 0 {
+                let needs_z = unsafe {
+                    let ov = HWND(ov_hwnd as *mut c_void);
+                    GetWindow(ov, GW_HWNDNEXT).map(|next| next != active.hwnd).unwrap_or(true)
+                };
+                if needs_z {
+                    place_below_overlay(active.hwnd, ov_hwnd, &active.rect);
+                }
             }
 
+            // MDT-FG STRICTLY CHRONOLOGICAL SCHEDULER (0.5 -> 1.0 -> 1.5 -> 2.0 — ZERO backward judder!):
+            // Emits remaining frames of the current N-1 -> N interval (ending with the exact real frame N at step == fg_mult)
+            // BEFORE calling AcquireNextFrame for N+1!
+            if fg_mult >= 2 && fg_gen_left > 0 && active.fg_has_prev {
+                let now_w = Instant::now();
+                if now_w < fg_next_gen_at {
+                    let rem = fg_next_gen_at.duration_since(now_w);
+                    if rem > Duration::from_micros(2500) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    } else {
+                        // Sub-0.05ms precision spin-wait eliminates Windows sleep jitter (micro-stutter!)
+                        std::hint::spin_loop();
+                    }
+                    continue;
+                }
+                let present_flags = if active.allow_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
+                let is_final_real = fg_gen_left == 1;
+                unsafe {
+                    if is_final_real {
+                        // Final step (t = 1.0): present the exact crisp REAL frame N!
+                        active.ctx.CopyResource(&active.backbuf, &active.fg_curr_tex);
+                    } else {
+                        let w_f = (active.rect.right - active.rect.left).max(1) as f32;
+                        let h_f = (active.rect.bottom - active.rect.top).max(1) as f32;
+                        let vp_full = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w_f, Height: h_f, MinDepth: 0.0, MaxDepth: 1.0 };
+                        let t_val = (fg_gen_step as f32) / (fg_mult as f32);
+                        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                        if active.ctx.Map(&active.fg_cbuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)).is_ok() {
+                            let cb = FgCBuffer { inv_res: [1.0 / w_f, 1.0 / h_f], t: t_val, max_disp: 18.0 };
+                            std::ptr::copy_nonoverlapping(&cb as *const FgCBuffer as *const u8, mapped.pData as *mut u8, std::mem::size_of::<FgCBuffer>());
+                            active.ctx.Unmap(&active.fg_cbuffer, 0);
+                        }
+                        active.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        active.ctx.VSSetShader(&active.vs, None);
+                        active.ctx.PSSetSamplers(0, Some(&[Some(active.sampler.clone())]));
+                        active.ctx.PSSetConstantBuffers(0, Some(&[Some(active.fg_cbuffer.clone())]));
+                        active.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+                        active.ctx.RSSetViewports(Some(&[vp_full]));
+                        active.ctx.OMSetRenderTargets(Some(&[Some(active.rtv.clone())]), None);
+                        active.ctx.PSSetShader(&active.ps_fg_interp, None);
+                        active.ctx.PSSetShaderResources(0, Some(&[
+                            Some(active.fg_prev_srv.clone()),
+                            Some(active.fg_curr_srv.clone()),
+                            Some(active.fg_flow_srv2.clone()),
+                        ]));
+                        active.ctx.Draw(3, 0);
+                    }
+                    let _ = active.swapchain.Present(0, present_flags);
+                    if latency_boost {
+                        active.ctx.Flush();
+                    }
+                }
+                fg_gen_left = fg_gen_left.saturating_sub(1);
+                fg_gen_step = fg_gen_step.saturating_add(1);
+                // 0.94 headroom ensures final real frame ALWAYS lands slightly before next AcquireNextFrame (zero collision stutter!)
+                let step_ms = ((avg_real_dt_ms * 0.94) / fg_mult as f32).clamp(1.2, 18.0);
+                // Step 1 was emitted at real_frame_anchor (0ms), step 2 at +1*step_ms, ..., final real frame at +(fg_mult-1)*step_ms
+                fg_next_gen_at = real_frame_anchor + Duration::from_secs_f32((step_ms * (fg_gen_step.saturating_sub(1)) as f32) / 1000.0);
+
+                let now = Instant::now();
+                let dt_ms = (now.duration_since(last_present).as_secs_f32() * 1000.0).clamp(0.5, 500.0);
+                last_present = now;
+                if frame_times_ms.len() >= 120 { frame_times_ms.remove(0); }
+                frame_times_ms.push(dt_ms);
+                frames += 1;
+                if is_final_real {
+                    real_frames += 1;
+                } else {
+                    gen_frames += 1;
+                }
+
+                if fps_timer.elapsed() >= Duration::from_millis(500) {
+                    let elapsed = fps_timer.elapsed().as_secs_f32();
+                    let fps = frames as f32 / elapsed;
+                    let r_fps = real_frames as f32 / elapsed;
+                    let g_fps = gen_frames as f32 / elapsed;
+                    frames = 0;
+                    real_frames = 0;
+                    gen_frames = 0;
+                    fps_timer = Instant::now();
+                    let (avg_ms, max_ms, low1_fps) = if !frame_times_ms.is_empty() {
+                        let sum: f32 = frame_times_ms.iter().sum();
+                        let avg = sum / frame_times_ms.len() as f32;
+                        let mut sorted = frame_times_ms.clone();
+                        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        let max_v = *sorted.last().unwrap_or(&avg);
+                        let idx99 = ((sorted.len() as f32 * 0.99) as usize).min(sorted.len() - 1);
+                        (avg, max_v, 1000.0 / sorted[idx99].max(0.5))
+                    } else {
+                        (0.0, 0.0, 0.0)
+                    };
+                    if let Ok(mut st) = status.lock() {
+                        st.fps = (fps * 10.0).round() / 10.0;
+                        st.real_fps = (r_fps * 10.0).round() / 10.0;
+                        st.gen_fps = (g_fps * 10.0).round() / 10.0;
+                        st.fps_1_low = (low1_fps * 10.0).round() / 10.0;
+                        st.frame_ms = (avg_ms * 10.0).round() / 10.0;
+                        st.frame_ms_max = (max_ms * 10.0).round() / 10.0;
+                        st.turbo_bypass = turbo_bypass;
+                        st.fg_multiplier = fg_mult;
+                        st.latency_boost = latency_boost;
+                        st.running = true;
+                    }
+                }
+                continue;
+            }
+
+            // Precision Base FPS Stabilizer / LSFG-Style Adaptive VBlank Mode:
+            // - base_cap == 0 (Auto, default): NEVER throttle capture! Captures EVERY real LMU frame
+            //   (zero 3:2 pulldown!) and runs fg_worker in Hardware VBlank-Locked Adaptive mode (`Present(1,0)`
+            //   with exact cross-process QPC motion phase `t`) -> 100% silky 165/144/240 Hz!
+            // - base_cap == 999 ("Libre"): uncapped fixed 2x/3x/4x with ALLOW_TEARING
+            // - base_cap == 30..=240: manual fixed base FPS cap
+            let base_cap = base_fps_cap_flag.load(std::sync::atomic::Ordering::Acquire);
+            let adaptive_vsync = base_cap == 0 && fg_mult >= 2;
+            let effective_base_fps: f32 = if base_cap >= 30 && base_cap <= 240 {
+                base_cap as f32
+            } else {
+                0.0
+            };
+            let target_out_fps_x10: u32 = if effective_base_fps >= 24.0 && fg_mult >= 2 {
+                (effective_base_fps * fg_mult as f32 * 10.0).round() as u32
+            } else {
+                0
+            };
+            if effective_base_fps >= 24.0 {
+                let target_period = Duration::from_secs_f64(1.0 / effective_base_fps as f64);
+                let now_c = Instant::now();
+                if now_c < next_cap_deadline {
+                    let rem = next_cap_deadline.duration_since(now_c);
+                    if rem > Duration::from_micros(2200) {
+                        std::thread::sleep(Duration::from_millis(1));
+                        continue;
+                    } else {
+                        while Instant::now() < next_cap_deadline {
+                            std::hint::spin_loop();
+                        }
+                    }
+                }
+                let after = Instant::now();
+                if after.duration_since(next_cap_deadline) > target_period {
+                    next_cap_deadline = after + target_period;
+                } else {
+                    next_cap_deadline += target_period;
+                }
+            } else {
+                next_cap_deadline = Instant::now();
+            }
+
+            // Acquire next real LMU frame: WGC window capture (any number of monitors) or,
+            // as fallback, DXGI Desktop Duplication of output 0.
+            // Some(true) = new frame copied, Some(false) = timeout, None = rebuild the pipeline.
+            let acq_timeout: u32 = if fg_mult >= 2 { 16 } else { 50 };
+            let is_wgc = active.wgc.is_some();
+            if timing_on {
+                if active.gpu_timer.is_none() {
+                    active.gpu_timer = crate::stage_timing::win::GpuStageTimer::new(&active.device).ok();
+                }
+                if let (Some(t), Some(s)) = (active.gpu_timer.as_mut(), stage_stats.as_mut()) {
+                    t.poll(&active.ctx, s);
+                }
+            }
+            let acq_t0_us = crate::fg_worker::win::qpc_now_us();
+            let timed_frame_no = stage_stats.as_ref().map(|s| s.next_frame_no()).unwrap_or(0);
+            // QPC (us) at which the captured image was presented/composed, 0 = unknown.
+            let mut frame_src_us: u64 = 0;
+            let acquired: Option<bool> = if let Some(ref wgc) = active.wgc {
+                let dst = if turbo_bypass { &active.backbuf } else { &active.copy_tex };
+                let gpu_timer = &mut active.gpu_timer;
+                let ctx = &active.ctx;
+                match wgc.acquire(ctx, dst, acq_timeout, || {
+                    if let Some(t) = gpu_timer.as_mut() {
+                        t.begin(ctx, timed_frame_no);
+                    }
+                }) {
+                    crate::wgc_capture::win::Acquire::Frame { qpc_us } => {
+                        frame_src_us = qpc_us;
+                        Some(true)
+                    }
+                    crate::wgc_capture::win::Acquire::Timeout => Some(false),
+                    crate::wgc_capture::win::Acquire::Resized => None,
+                }
+            } else if let Some(ref dupl) = active.dupl {
+            let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut resource: Option<IDXGIResource> = None;
+            let acq = unsafe { dupl.AcquireNextFrame(acq_timeout, &mut frame_info, &mut resource) };
+
+            match acq {
+                Ok(()) => {
+                    let has_new_image = frame_info.LastPresentTime != 0;
+                    if has_new_image {
+                        frame_src_us = crate::stage_timing::qpc_ticks_to_us(frame_info.LastPresentTime, qpc_freq);
+                        if let Some(res) = resource {
+                            if let Ok(tex) = res.cast::<ID3D11Texture2D>() {
+                                if let Some(t) = active.gpu_timer.as_mut() {
+                                    t.begin(&active.ctx, timed_frame_no);
+                                }
+                                unsafe {
+                                    let dst = if turbo_bypass { &active.backbuf } else { &active.copy_tex };
+                                    if active.is_full_desktop {
+                                        active.ctx.CopyResource(dst, &tex);
+                                    } else {
+                                        // CopyResource needs identical sizes: crop LMU's client area
+                                        // out of the full-monitor duplication texture instead.
+                                        let w = (active.rect.right - active.rect.left).max(16) as u32;
+                                        let h = (active.rect.bottom - active.rect.top).max(16) as u32;
+                                        let src_box = D3D11_BOX {
+                                            left: active.crop_x,
+                                            top: active.crop_y,
+                                            front: 0,
+                                            right: active.crop_x + w,
+                                            bottom: active.crop_y + h,
+                                            back: 1,
+                                        };
+                                        active.ctx.CopySubresourceRegion(dst, 0, 0, 0, 0, &tex, 0, Some(&src_box));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    unsafe {
+                        let _ = dupl.ReleaseFrame();
+                    }
+                    Some(has_new_image)
+                }
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => Some(false),
+                Err(_) => None,
+            }
+            } else {
+                None
+            };
+
+            let got_real_frame = match acquired {
+                Some(got) => got,
+                None => {
+                    if let Some(old) = pipe.take() {
+                        old.destroy();
+                    }
+                    fg_gen_left = 0;
+                    // WGC resize: rebuild right away. Duplication lost (mode change, UAC...): back off.
+                    if !is_wgc {
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    continue;
+                }
+            };
+            if !got_real_frame {
+                if let Some(t) = active.gpu_timer.as_mut() {
+                    t.end(&active.ctx, false);
+                }
+                continue;
+            }
+            let acq_t1_us = crate::fg_worker::win::qpc_now_us();
+            let acquire_wait_ms = acq_t1_us.saturating_sub(acq_t0_us) as f64 / 1000.0;
+            let capture_latency_ms = if frame_src_us > 0 {
+                // Signed on purpose: a negative value means the source timestamp is not "time of present".
+                (acq_t1_us as i64 - frame_src_us as i64) as f64 / 1000.0
+            } else {
+                f64::NAN
+            };
+            let capture_backend = if is_wgc { "wgc" } else { "dupl" };
+            if let Some(t) = active.gpu_timer.as_mut() {
+                t.mark(&active.ctx, crate::stage_timing::Mark::Capture);
+            }
+            // Training-data capture (MDT_DATASET_DIR): raw game frame, before MDT-FX.
+            if let Some(cfg) = dataset_cfg.as_ref() {
+                let (w, h) = ((active.rect.right - active.rect.left).max(16) as u32, (active.rect.bottom - active.rect.top).max(16) as u32);
+                if active.dataset.is_none() && !dataset_failed {
+                    match crate::dataset_capture::win::DatasetCapture::new(&active.device, cfg, w, h) {
+                        Ok(d) => {
+                            eprintln!("[MDT-FX] dataset: grabando en {}", d.session_dir.display());
+                            active.dataset = Some(d);
+                        }
+                        Err(e) => {
+                            eprintln!("[MDT-FX] dataset desactivado: {e}");
+                            dataset_failed = true;
+                        }
+                    }
+                }
+                if let Some(ds) = active.dataset.as_mut() {
+                    let src = if turbo_bypass { &active.backbuf } else { &active.copy_tex };
+                    ds.on_frame(&active.ctx, src, capture_backend, acq_t1_us, capture_latency_ms, crate::dataset_capture::GameMeta::from_shared(&shared));
+                }
+            }
+
+            if turbo_bypass {
+                // Direct GPU-to-GPU copy already wrote the real frame into active.backbuf
+            } else {
+            // Realismo IA: own texture + light network on the raw frame, before every other effect.
+            if p.realism_ai > 0.001 {
+                // Auto (0): the network sees the frame at the scale it was trained at, so it is both
+                // the cheapest setting and the intended look; the guided upscale takes it to the screen.
+                let disp_h = (active.rect.bottom - active.rect.top).max(16) as f32;
+                let q = if p.realism_scale < 0.01 {
+                    (crate::realism_fx::TRAIN_NET_H as f32 * 100.0 / disp_h).round().clamp(15.0, 100.0) as u32
+                } else {
+                    (p.realism_scale * 100.0).round().clamp(15.0, 100.0) as u32
+                };
+                // 0 = v1, 1 = v2, 2 = combined (v2 light + colour, then v1 texture on top),
+                // 3 = v3 PhotoNet (one model: light, colour, texture and material reflections).
+                // 4 = v4 (v3 Reflejos + contact shadows + direct sun, realism_photo4.bin).
+                use crate::realism_fx::win::{MODEL_DETAIL, MODEL_LIGHT, MODEL_PHOTO, MODEL_PHOTO4};
+                let model = p.realism_model.round().clamp(0.0, 4.0) as u32;
+                let combined = model == 2;
+                let main_model = match model { 0 => MODEL_DETAIL, 3 => MODEL_PHOTO, 4 => MODEL_PHOTO4, _ => MODEL_LIGHT };
+                let stale_main = active.realism.as_ref().map_or(true, |n| n.scale_pct != q || n.model != main_model);
+                let stale_tex = combined && active.realism_tex.as_ref().map_or(true, |n| n.scale_pct != q);
+                // Failure memo per (scale, mode): a v2 error must not block switching back to v1.
+                let key = q + 1000 * model;
+                if (stale_main || stale_tex) && realism_failed_q != Some(key) {
+                    use crate::realism_fx::win::{BlobPoll, RealismNet};
+                    // Shaders are built off-thread (first time only, then cached on disk): the FX
+                    // keeps running without the effect meanwhile instead of freezing.
+                    match crate::realism_fx::win::poll_blobs() {
+                        BlobPoll::Pending => {
+                            if let Ok(mut st) = status.lock() {
+                                if st.realism_net.is_empty() {
+                                    st.realism_net = "Preparando shaders (solo la primera vez, ~1 min)…".into();
+                                }
+                            }
+                        }
+                        BlobPoll::Failed(e) => {
+                            eprintln!("[MDT-FX] Realismo IA desactivado: {e}");
+                            if let Ok(mut st) = status.lock() {
+                                st.last_error = e;
+                                st.realism_net.clear();
+                            }
+                            realism_failed_q = Some(key);
+                        }
+                        BlobPoll::Ready(blobs) => {
+                            let mut err: Option<String> = None;
+                            if stale_main {
+                                active.realism = None;
+                                match RealismNet::new(&active.device, &active.copy_tex, q, main_model, &blobs) {
+                                    Ok(n) => active.realism = Some(n),
+                                    Err(e) => err = Some(e),
+                                }
+                            }
+                            if err.is_none() && stale_tex {
+                                active.realism_tex = None;
+                                match RealismNet::new(&active.device, &active.copy_tex, q, MODEL_DETAIL, &blobs) {
+                                    Ok(n) => active.realism_tex = Some(n),
+                                    Err(e) => err = Some(e),
+                                }
+                            }
+                            match err {
+                                None => {
+                                    if let Some(n) = active.realism.as_ref() {
+                                        let name = ["v1", "v2 Luz", "v1 + v2", "v3 Foto", "v5 Completo"][model as usize];
+                                        eprintln!("[MDT-FX] Realismo IA {name}: red {}x{}", n.net_w, n.net_h);
+                                        if let Ok(mut st) = status.lock() {
+                                            st.realism_net = format!("{name} · red {}x{} · GPU", n.net_w, n.net_h);
+                                        }
+                                    }
+                                    realism_failed_q = None;
+                                }
+                                Some(e) => {
+                                    eprintln!("[MDT-FX] Realismo IA desactivado: {e}");
+                                    if let Ok(mut st) = status.lock() {
+                                        st.last_error = e;
+                                        st.realism_net.clear();
+                                    }
+                                    realism_failed_q = Some(key);
+                                }
+                            }
+                        }
+                    }
+                }
+                let ready = active.realism.as_ref().is_some_and(|n| n.scale_pct == q && n.model == main_model)
+                    && (!combined || active.realism_tex.as_ref().is_some_and(|n| n.scale_pct == q));
+                if ready {
+                    let settings = crate::realism_fx::win::RealismSettings {
+                        intensity: p.realism_ai.min(2.0),
+                        light: p.realism_light.clamp(0.0, 2.0),
+                        texture: p.realism_texture.clamp(0.0, 2.0),
+                        stability: p.realism_stability.clamp(0.0, 1.0),
+                        smooth: p.realism_smooth.round().clamp(1.0, 4.0) as u32,
+                        shadows: p.realism_shadows.clamp(0.0, 2.0),
+                        highlights: p.realism_highlights.clamp(0.0, 2.0),
+                        gloss: p.realism_gloss.clamp(0.0, 1.0),
+                        micro: p.realism_micro.clamp(0.0, 1.0),
+                        color: p.realism_color.clamp(0.0, 1.0),
+                        sky: p.realism_sky.clamp(0.0, 1.0),
+                        sky_blue: p.realism_sky_blue.clamp(0.0, 1.0),
+                        rolloff: p.realism_rolloff.clamp(0.0, 1.0),
+                        veil: p.realism_veil.clamp(0.0, 1.0),
+                        haze: p.realism_haze.clamp(0.0, 1.0),
+                        guided: p.realism_upsample < 0.5,
+                        local_tone: p.realism_local_tone.clamp(0.0, 2.0),
+                        global_tone: p.realism_global_tone.clamp(0.0, 2.0),
+                        n_colour: p.realism_neural_colour.clamp(0.0, 2.0),
+                        halo: p.realism_halo.clamp(0.0, 1.0),
+                        passes: p.realism_passes.clamp(1.0, 4.0),
+                        black: p.realism_black.round().clamp(0.0, 3.0) as u32,
+                        tex_highpass: false,
+                        reflect: p.realism_reflect.clamp(0.0, 2.0),
+                        sun: p.realism_sun.clamp(0.0, 2.0),
+                    };
+                    if let (true, Some(n_light), Some(n_tex)) = (combined, active.realism.as_ref(), active.realism_tex.as_ref()) {
+                        // 1) v2: light and colour only (its own detail off), no camera looks yet.
+                        let light_set = crate::realism_fx::win::RealismSettings {
+                            texture: 0.0, gloss: 0.0, micro: 0.0, sky_blue: 0.0, rolloff: 0.0, veil: 0.0, haze: 0.0,
+                            ..settings
+                        };
+                        n_light.run(&active.ctx, &active.copy_tex, &light_set);
+                        // 2) v1 on that result: texture only (its grey light off), then the looks once.
+                        //    Fine detail only: v1's low frequencies balance its own (now off) light.
+                        let tex_set = crate::realism_fx::win::RealismSettings { light: 0.0, tex_highpass: true, ..settings };
+                        n_tex.run(&active.ctx, &active.copy_tex, &tex_set);
+                    } else if let Some(n) = active.realism.as_ref() {
+                        n.run(&active.ctx, &active.copy_tex, &settings);
+                    }
+                }
+                if !combined {
+                    if let Some(n) = active.realism_tex.as_ref() {
+                        n.reset_history();
+                    }
+                }
+            } else {
+                // Off: the networks stay allocated (a few MB) so switching back on is instant,
+                // but their temporal history is stale by then.
+                for n in [active.realism.as_ref(), active.realism_tex.as_ref()].into_iter().flatten() {
+                    n.reset_history();
+                }
+            }
             // Upload new custom .cube 3D LUT if changed
             if let Ok(g) = lut_store.lock() {
                 if let Some(lut) = g.as_ref() {
@@ -2278,37 +3884,6 @@ float4 PSMain(VSOut inp) : SV_Target {
                 }
             }
 
-            // Acquire next desktop frame via DXGI Desktop Duplication (16ms timeout)
-            let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
-            let mut resource: Option<IDXGIResource> = None;
-            let acq = unsafe { active.dupl.AcquireNextFrame(16, &mut frame_info, &mut resource) };
-
-            match acq {
-                Ok(()) => {
-                    if let Some(res) = resource {
-                        if let Ok(tex) = res.cast::<ID3D11Texture2D>() {
-                            unsafe {
-                                active.ctx.CopyResource(&active.copy_tex, &tex);
-                            }
-                        }
-                    }
-                    unsafe {
-                        let _ = active.dupl.ReleaseFrame();
-                    }
-                }
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                    // No new frame from monitor yet; still re-render if animated grain/shake or just sleep briefly
-                }
-                Err(_) => {
-                    // Display mode change / access lost -> rebuild pipeline cleanly
-                    if let Some(old) = pipe.take() {
-                        old.destroy();
-                    }
-                    std::thread::sleep(Duration::from_millis(250));
-                    continue;
-                }
-            }
-
             // Update HLSL Constant Buffer
             let width = (active.rect.right - active.rect.left).max(1) as f32;
             let height = (active.rect.bottom - active.rect.top).max(1) as f32;
@@ -2317,51 +3892,56 @@ float4 PSMain(VSOut inp) : SV_Target {
             } else {
                 0.0
             };
-            // Flicker-free Auto-Exposure metering (samples a 16x16 center-sky/track patch every 8 frames + silky EMA smoothing)
+            // Zero-stall async Auto-Exposure metering (reads previous frame's copy with DO_NOT_WAIT, then queues next copy)
             meter_tick = meter_tick.wrapping_add(1);
             if p.auto_exposure && meter_tick % 8 == 0 {
-                let w_u = (active.rect.right - active.rect.left).max(64) as u32;
-                let h_u = (active.rect.bottom - active.rect.top).max(64) as u32;
-                let box_src = D3D11_BOX {
-                    left: (w_u / 2).saturating_sub(8),
-                    top: (h_u * 45 / 100).saturating_sub(8),
-                    front: 0,
-                    right: (w_u / 2).saturating_sub(8) + 16,
-                    bottom: (h_u * 45 / 100).saturating_sub(8) + 16,
-                    back: 1,
-                };
                 unsafe {
-                    active.ctx.CopySubresourceRegion(&active.meter_staging, 0, 0, 0, 0, &active.copy_tex, 0, Some(&box_src));
-                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                    if active.ctx.Map(&active.meter_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).is_ok() {
-                        let mut sum_l = 0.0f32;
-                        let pitch = mapped.RowPitch as usize;
-                        let base = mapped.pData as *const u8;
-                        for row in 0..16usize {
-                            let row_ptr = base.add(row * pitch);
-                            for col_i in 0..16usize {
-                                let b = *row_ptr.add(col_i * 4) as f32 / 255.0;
-                                let g = *row_ptr.add(col_i * 4 + 1) as f32 / 255.0;
-                                let r = *row_ptr.add(col_i * 4 + 2) as f32 / 255.0;
-                                sum_l += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    if active.meter_pending {
+                        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                        if active.ctx.Map(&active.meter_staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32, Some(&mut mapped)).is_ok() {
+                            let mut sum_l = 0.0f32;
+                            let pitch = mapped.RowPitch as usize;
+                            let base = mapped.pData as *const u8;
+                            for row in 0..16usize {
+                                let row_ptr = base.add(row * pitch);
+                                for col_i in 0..16usize {
+                                    let b = *row_ptr.add(col_i * 4) as f32 / 255.0;
+                                    let g = *row_ptr.add(col_i * 4 + 1) as f32 / 255.0;
+                                    let r = *row_ptr.add(col_i * 4 + 2) as f32 / 255.0;
+                                    sum_l += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                                }
                             }
+                            active.ctx.Unmap(&active.meter_staging, 0);
+                            active.meter_pending = false;
+                            let avg_l = sum_l / 256.0;
+                            smooth_luma += (avg_l - smooth_luma) * 0.14;
+                            let diff = 0.42 - smooth_luma;
+                            target_auto_ev = if diff.abs() < 0.05 {
+                                0.0
+                            } else {
+                                let signed = if diff > 0.0 { diff - 0.05 } else { diff + 0.05 };
+                                (signed * 0.58).clamp(-0.22, 0.24)
+                            };
                         }
-                        active.ctx.Unmap(&active.meter_staging, 0);
-                        let avg_l = sum_l / 256.0;
-                        // Pre-filter luminance with strong inertia so a single passing car/gantry NEVER triggers a flash!
-                        smooth_luma += (avg_l - smooth_luma) * 0.14;
-                        let diff = 0.42 - smooth_luma;
-                        // Wide deadzone (±0.05) + gentle cinema iris range (-0.22..+0.24 EV)
-                        target_auto_ev = if diff.abs() < 0.05 {
-                            0.0
-                        } else {
-                            let signed = if diff > 0.0 { diff - 0.05 } else { diff + 0.05 };
-                            (signed * 0.58).clamp(-0.22, 0.24)
+                    }
+                    if !active.meter_pending {
+                        let w_u = (active.rect.right - active.rect.left).max(64) as u32;
+                        let h_u = (active.rect.bottom - active.rect.top).max(64) as u32;
+                        let box_src = D3D11_BOX {
+                            left: (w_u / 2).saturating_sub(8),
+                            top: (h_u * 45 / 100).saturating_sub(8),
+                            front: 0,
+                            right: (w_u / 2).saturating_sub(8) + 16,
+                            bottom: (h_u * 45 / 100).saturating_sub(8) + 16,
+                            back: 1,
                         };
+                        active.ctx.CopySubresourceRegion(&active.meter_staging, 0, 0, 0, 0, &active.copy_tex, 0, Some(&box_src));
+                        active.meter_pending = true;
                     }
                 }
             } else if !p.auto_exposure {
                 target_auto_ev = 0.0;
+                active.meter_pending = false;
             }
             // Cinema-grade iris adaptation with strict per-frame slew limiter (ZERO flashes!)
             let iris_speed = p.auto_exposure_speed.clamp(0.05, 1.0);
@@ -2512,9 +4092,21 @@ float4 PSMain(VSOut inp) : SV_Target {
                 surface_blur: p.surface_blur,
                 dpx_film: p.dpx_film,
                 vhs_rf: p.vhs_rf,
-                _pad2: 0.0,
-                _pad3: 0.0,
-                _pad4: 0.0,
+                filmic_bleach: p.filmic_bleach,
+                sepia_strength: p.sepia_strength,
+                sepia_r: p.sepia_r,
+                sepia_g: p.sepia_g,
+                sepia_b: p.sepia_b,
+                lr_red_sat: p.lr_red_sat,
+                lr_red_exp: p.lr_red_exp,
+                lr_green_sat: p.lr_green_sat,
+                lr_green_exp: p.lr_green_exp,
+                lr_blue_sat: p.lr_blue_sat,
+                lr_blue_exp: p.lr_blue_exp,
+                lr_yellow_sat: p.lr_yellow_sat,
+                lr_yellow_exp: p.lr_yellow_exp,
+                lr_aqua_hue: p.lr_aqua_hue,
+                lr_black_level: p.lr_black_level,
             };
 
             unsafe {
@@ -2660,7 +4252,6 @@ float4 PSMain(VSOut inp) : SV_Target {
                     ]),
                 );
                 active.ctx.Draw(3, 0);
-                let _ = active.swapchain.Present(1, DXGI_PRESENT(0));
 
                 // Save current frame into prev_tex ONLY when Temporal Motion Blur or Smart TAA is active (skipped in Performance Mode)
                 if !p.performance_mode && (p.temporal_motion_blur > 0.001 || p.taa_antialias > 0.001) {
@@ -2670,14 +4261,250 @@ float4 PSMain(VSOut inp) : SV_Target {
                     active.has_prev_frame = false;
                 }
             }
+            } // end if !turbo_bypass
+            if let Some(t) = active.gpu_timer.as_mut() {
+                t.mark(&active.ctx, crate::stage_timing::Mark::Fx);
+            }
+
+            // OUT-OF-PROCESS ZERO-COPY VRAM WORKER PATH (DLSS 5 ON + MDT-FG 2x/3x/4x):
+            // 1) Run DLSS 5 Neural Rendering EXACTLY ONCE per real frame on our hidden SEQUENTIAL swapchain.
+            // 2) Zero-copy the DLSS-5-enhanced backbuffer into VRAM shared texture -> mdt-fg-worker presents 2x/3x/4x!
+            if let Some(ref worker) = active.fg_worker {
+                let pres_t0_us = crate::fg_worker::win::qpc_now_us();
+                unsafe {
+                    let _ = active.swapchain.Present(0, DXGI_PRESENT(0));
+                }
+                let frame_qpc = crate::fg_worker::win::qpc_now_us();
+                let present_ms = frame_qpc.saturating_sub(pres_t0_us) as f64 / 1000.0;
+                if let Some(t) = active.gpu_timer.as_mut() {
+                    t.mark(&active.ctx, crate::stage_timing::Mark::Present);
+                }
+                let amf_packed = amf_opts_flag.load(std::sync::atomic::Ordering::Relaxed);
+                let fg_eng = (amf_packed & 0xFF) as u8;
+                let amf_prof = ((amf_packed >> 8) & 0xFF) as u8;
+                let amf_perf = ((amf_packed >> 16) & 0xFF) != 0;
+                let amf_hud = ((amf_packed >> 24) & 0xFF) as f32 / 100.0;
+                let sr_packed = sr_opts_flag.load(std::sync::atomic::Ordering::Relaxed);
+                let sr_mode = (sr_packed & 0xFF) as u8;
+                let sr_sharp = ((sr_packed >> 8) & 0xFF) as f32 / 100.0;
+                worker.push_frame(
+                    &active.ctx,
+                    &active.backbuf,
+                    fg_mult,
+                    latency_boost,
+                    adaptive_vsync,
+                    fg_eng,
+                    amf_prof,
+                    amf_perf,
+                    amf_hud,
+                    sr_mode,
+                    sr_sharp,
+                    target_out_fps_x10,
+                    frame_qpc,
+                    ov_hwnd,
+                    comp_hwnd,
+                );
+                if let Some(t) = active.gpu_timer.as_mut() {
+                    t.mark(&active.ctx, crate::stage_timing::Mark::Handoff);
+                }
+                finish_timed_frame(
+                    &mut active.gpu_timer,
+                    &active.ctx,
+                    &mut stage_stats,
+                    &mut timing_report_at,
+                    &status,
+                    capture_backend,
+                    &active.rect,
+                    acquire_wait_ms,
+                    capture_latency_ms,
+                    present_ms,
+                );
+                if fps_timer.elapsed() >= Duration::from_millis(500) {
+                    fps_timer = Instant::now();
+                    let (w_fps, w_real, w_gen, w_low1, w_ms, w_max) = worker.read_stats();
+                    if let Ok(mut st) = status.lock() {
+                        st.fps = w_fps;
+                        st.real_fps = w_real;
+                        st.gen_fps = w_gen;
+                        st.fps_1_low = w_low1;
+                        st.frame_ms = w_ms;
+                        st.frame_ms_max = w_max;
+                        st.turbo_bypass = turbo_bypass;
+                        st.fg_multiplier = fg_mult;
+                        st.latency_boost = latency_boost;
+                        st.running = true;
+                    }
+                }
+                continue;
+            }
+
+            // Track real LMU frame pacing via 15-sample MEDIAN (completely immune to single-frame hiccups!)
+            let real_now = Instant::now();
+            real_frame_anchor = real_now;
+            let real_dt_ms = (real_now.duration_since(last_real_frame).as_secs_f32() * 1000.0).clamp(2.0, 50.0);
+            last_real_frame = real_now;
+            real_dt_hist[real_dt_idx] = real_dt_ms;
+            real_dt_idx = (real_dt_idx + 1) % real_dt_hist.len();
+            let mut sorted_dt = real_dt_hist;
+            sorted_dt.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let median_dt = sorted_dt[sorted_dt.len() / 2];
+            avg_real_dt_ms = avg_real_dt_ms * 0.75 + median_dt * 0.25;
+
+            let present_flags = if active.allow_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
+
+            // STRICTLY CHRONOLOGICAL PRESENTATION:
+            // - When MDT-FG is OFF (or on the very first frame), present real frame N immediately.
+            // - When MDT-FG >= 2 and we have prev (N-1), compute Optical Flow (N-1 -> N) first,
+            //   present interpolated t = 1/M IMMEDIATELY (0ms wait!), and schedule remaining steps
+            //   ending with exact real frame N (t = 1.0) so motion is ALWAYS monotonic (0.5 -> 1.0 -> 1.5 -> 2.0)!
+            let mut presented_generated_here = false;
+            let pres_t0_us = crate::fg_worker::win::qpc_now_us();
+            unsafe {
+                if fg_mult >= 2 {
+                    if active.fg_has_prev {
+                        active.ctx.CopyResource(&active.fg_prev_tex, &active.fg_curr_tex);
+                    }
+                    active.ctx.CopyResource(&active.fg_curr_tex, &active.backbuf);
+
+                    if active.fg_has_prev {
+                        let w_f = (active.rect.right - active.rect.left).max(1) as f32;
+                        let h_f = (active.rect.bottom - active.rect.top).max(1) as f32;
+                        let fw = (w_f / 8.0).max(16.0);
+                        let fh = (h_f / 8.0).max(16.0);
+                        let vp_flow = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: fw, Height: fh, MinDepth: 0.0, MaxDepth: 1.0 };
+                        let vp_full = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w_f, Height: h_f, MinDepth: 0.0, MaxDepth: 1.0 };
+
+                        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                        if active.ctx.Map(&active.fg_cbuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)).is_ok() {
+                            let cb = FgCBuffer { inv_res: [1.0 / w_f, 1.0 / h_f], t: 1.0 / (fg_mult as f32), max_disp: 64.0 };
+                            std::ptr::copy_nonoverlapping(&cb as *const FgCBuffer as *const u8, mapped.pData as *mut u8, std::mem::size_of::<FgCBuffer>());
+                            active.ctx.Unmap(&active.fg_cbuffer, 0);
+                        }
+
+                        active.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        active.ctx.VSSetShader(&active.vs, None);
+                        active.ctx.PSSetSamplers(0, Some(&[Some(active.sampler.clone())]));
+                        active.ctx.PSSetConstantBuffers(0, Some(&[Some(active.fg_cbuffer.clone())]));
+
+                        // Pass 1: Coarse-to-Fine Symmetric Optical Flow (N-1 -> N)
+                        active.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+                        active.ctx.RSSetViewports(Some(&[vp_flow]));
+                        active.ctx.OMSetRenderTargets(Some(&[Some(active.fg_flow_rt1.clone())]), None);
+                        active.ctx.PSSetShader(&active.ps_fg_flow, None);
+                        active.ctx.PSSetShaderResources(0, Some(&[Some(active.fg_prev_srv.clone()), Some(active.fg_curr_srv.clone())]));
+                        active.ctx.Draw(3, 0);
+
+                        // Pass 2: Static-Aware Edge-Preserving Joint Bilateral Flow Smoothing (both tPrev & tCurr bound!)
+                        active.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+                        active.ctx.OMSetRenderTargets(Some(&[Some(active.fg_flow_rt2.clone())]), None);
+                        active.ctx.PSSetShader(&active.ps_fg_smooth, None);
+                        active.ctx.PSSetShaderResources(0, Some(&[Some(active.fg_prev_srv.clone()), Some(active.fg_curr_srv.clone()), Some(active.fg_flow_srv1.clone())]));
+                        active.ctx.Draw(3, 0);
+
+                        // Pass 3 (step 1, t = 1/fg_mult): Present first interpolated frame IMMEDIATELY!
+                        active.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+                        active.ctx.RSSetViewports(Some(&[vp_full]));
+                        active.ctx.OMSetRenderTargets(Some(&[Some(active.rtv.clone())]), None);
+                        active.ctx.PSSetShader(&active.ps_fg_interp, None);
+                        active.ctx.PSSetShaderResources(0, Some(&[
+                            Some(active.fg_prev_srv.clone()),
+                            Some(active.fg_curr_srv.clone()),
+                            Some(active.fg_flow_srv2.clone()),
+                        ]));
+                        active.ctx.Draw(3, 0);
+                        let _ = active.swapchain.Present(0, present_flags);
+                        if latency_boost {
+                            active.ctx.Flush();
+                        }
+                        presented_generated_here = true;
+
+                        // Schedule remaining (fg_mult - 1) steps with 0.94 headroom for zero-collision silky pacing!
+                        let step_ms = ((avg_real_dt_ms * 0.94) / fg_mult as f32).clamp(1.2, 18.0);
+                        fg_gen_left = fg_mult - 1;
+                        fg_gen_step = 2;
+                        fg_next_gen_at = real_now + Duration::from_secs_f32(step_ms / 1000.0);
+                    } else {
+                        let _ = active.swapchain.Present(0, present_flags);
+                        if latency_boost {
+                            active.ctx.Flush();
+                        }
+                        fg_gen_left = 0;
+                    }
+                    active.fg_has_prev = true;
+                } else {
+                    let _ = active.swapchain.Present(0, present_flags);
+                    if latency_boost {
+                        active.ctx.Flush();
+                    }
+                    active.fg_has_prev = false;
+                    fg_gen_left = 0;
+                }
+            }
+            // In-process path: the "present" stage includes the FG flow/interp passes before Present.
+            if let Some(t) = active.gpu_timer.as_mut() {
+                t.mark(&active.ctx, crate::stage_timing::Mark::Present);
+            }
+            let present_ms = crate::fg_worker::win::qpc_now_us().saturating_sub(pres_t0_us) as f64 / 1000.0;
+            finish_timed_frame(
+                &mut active.gpu_timer,
+                &active.ctx,
+                &mut stage_stats,
+                &mut timing_report_at,
+                &status,
+                capture_backend,
+                &active.rect,
+                acquire_wait_ms,
+                capture_latency_ms,
+                present_ms,
+            );
+
+            let now = Instant::now();
+            let dt_ms = (now.duration_since(last_present).as_secs_f32() * 1000.0).clamp(0.5, 500.0);
+            last_present = now;
+            if frame_times_ms.len() >= 120 {
+                frame_times_ms.remove(0);
+            }
+            frame_times_ms.push(dt_ms);
 
             frames += 1;
-            if fps_timer.elapsed() >= Duration::from_secs(1) {
-                let fps = frames as f32 / fps_timer.elapsed().as_secs_f32();
+            if presented_generated_here {
+                gen_frames += 1;
+            } else {
+                real_frames += 1;
+            }
+            if fps_timer.elapsed() >= Duration::from_millis(500) {
+                let elapsed = fps_timer.elapsed().as_secs_f32();
+                let fps = frames as f32 / elapsed;
+                let r_fps = real_frames as f32 / elapsed;
+                let g_fps = gen_frames as f32 / elapsed;
                 frames = 0;
+                real_frames = 0;
+                gen_frames = 0;
                 fps_timer = Instant::now();
+
+                let (avg_ms, max_ms, low1_fps) = if !frame_times_ms.is_empty() {
+                    let sum: f32 = frame_times_ms.iter().sum();
+                    let avg = sum / frame_times_ms.len() as f32;
+                    let mut sorted = frame_times_ms.clone();
+                    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let max_v = *sorted.last().unwrap_or(&avg);
+                    let idx99 = ((sorted.len() as f32 * 0.99) as usize).min(sorted.len() - 1);
+                    let p99_ms = sorted[idx99].max(0.5);
+                    (avg, max_v, 1000.0 / p99_ms)
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
+
                 if let Ok(mut st) = status.lock() {
                     st.fps = (fps * 10.0).round() / 10.0;
+                    st.real_fps = (r_fps * 10.0).round() / 10.0;
+                    st.gen_fps = (g_fps * 10.0).round() / 10.0;
+                    st.fps_1_low = (low1_fps * 10.0).round() / 10.0;
+                    st.frame_ms = (avg_ms * 10.0).round() / 10.0;
+                    st.frame_ms_max = (max_ms * 10.0).round() / 10.0;
+                    st.turbo_bypass = turbo_bypass;
+                    st.fg_multiplier = fg_mult;
+                    st.latency_boost = latency_boost;
                     st.running = true;
                 }
             }

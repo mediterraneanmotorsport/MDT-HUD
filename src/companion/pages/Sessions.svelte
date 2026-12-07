@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "../../lib/api";
-  import { renderSessionSummaryBlob } from "../../lib/exportSessionImage";
+  import { renderSessionSummaryBlob, renderSessionSummaryGif } from "../../lib/exportSessionImage";
   import { sendSessionToDiscord } from "../../lib/discord";
   import { dateTime, lapTime } from "../../lib/format";
   import type { Filters, LapRecord, SessionSummary } from "../../lib/types";
@@ -98,6 +98,28 @@
     }
   }
 
+  async function downloadSessionGif() {
+    if (!current || exporting) return;
+    exporting = true;
+    exportMsg = "Generando GIF animado…";
+    try {
+      const blob = await renderSessionSummaryGif(current, laps, config.value.general.units);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safeTrack = current.track.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      a.href = url;
+      a.download = `mdt-hud-${safeTrack}-${current.id}.gif`;
+      a.click();
+      URL.revokeObjectURL(url);
+      exportMsg = `GIF animado descargado (${(blob.size / 1024 / 1024).toFixed(1)} MB).`;
+    } catch (e) {
+      exportMsg = `Error al generar el GIF: ${String(e)}`;
+    } finally {
+      exporting = false;
+      setTimeout(() => (exportMsg = ""), 4000);
+    }
+  }
+
   async function copySessionImage() {
     if (!current || exporting) return;
     exporting = true;
@@ -116,12 +138,9 @@
 
   async function postToDiscord() {
     if (!current || exporting) return;
-    if (!config.value.discord?.webhookUrl) {
-      exportMsg = "⚠️ Configura primero tu Webhook de Discord en la pestaña Ajustes.";
-      return;
-    }
+    // No custom webhook = the official MDT channel (resolved in the Rust backend), like the auto-export.
     exporting = true;
-    exportMsg = "Generando PNG con nombre del piloto y enviando a Discord...";
+    exportMsg = "Generando la tarjeta de la sesión y enviando a Discord...";
     try {
       const res = await sendSessionToDiscord(current, laps);
       if (res.ok) {
@@ -204,6 +223,9 @@
           </button>
           <button class="btn" disabled={exporting} onclick={downloadSessionImage} title="Descargar tarjeta PNG con logos de MDT">
             ⬇ Exportar PNG MDT
+          </button>
+          <button class="btn" disabled={exporting} onclick={downloadSessionGif} title="Descargar la tarjeta animada (GIF) que se envía a Discord">
+            🎞️ Exportar GIF animado
           </button>
           <button class="btn bg-[#5865F2]/20 border border-[#5865F2]/40 text-fg hover:bg-[#5865F2]/30" disabled={exporting} onclick={postToDiscord} title="Generar PNG con nombre del piloto y enviar directamente a tu canal de Discord">
             💬 Enviar a Discord

@@ -1,6 +1,11 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { api, isNativeTauri } from "./api";
 import { aiEngineer } from "./aiEngineer.svelte";
 import { applyCompleteOverlayTheme, config, cycleNextProfile, DEFAULT_ONBOARD_FX, saveConfig, type PresetThemeId } from "./config.svelte";
+import { electronics } from "./electronics.svelte";
+import { fuelPage } from "./fuelPage.svelte";
+import { pitMenu, type PitNav } from "./pitMenu.svelte";
 import { toasts } from "./toasts.svelte";
 import type { Snapshot } from "./types";
 
@@ -11,7 +16,21 @@ export type WheelGlobalAction =
   | "markLapNote"
   | "aiEngineerReport"
   | "aiEngineerPtt"
-  | "toggleFx";
+  | "toggleFx"
+  | "mfdUp"
+  | "mfdDown"
+  | "mfdLeft"
+  | "mfdRight";
+
+/** MFD panel navigation (pit menu): held buttons repeat, like LMU's own pit menu buttons. */
+const MFD_NAV: Partial<Record<WheelGlobalAction, PitNav>> = {
+  mfdUp: "up",
+  mfdDown: "down",
+  mfdLeft: "left",
+  mfdRight: "right",
+};
+const REPEAT_DELAY_MS = 380;
+const REPEAT_EVERY_MS = 95;
 
 export type MfdPageId =
   | "dashboard"
@@ -29,6 +48,9 @@ export type MfdPageId =
   | "trackmap"
   | "inputs"
   | "stintplanner"
+  | "pitmenu"
+  | "elecctl"
+  | "carburante"
   | "customdash";
 
 export interface MfdPageDef {
@@ -146,6 +168,27 @@ export const ALL_MOBILE_PAGES: MfdPageDef[] = [
     description: "Paradas necesarias, repostaje exacto por parada, splash final y ahorro.",
   },
   {
+    id: "pitmenu",
+    short: "Parada en boxes",
+    shortTitle: "PARADA EN BOXES",
+    title: "Parada en Boxes (menú de LMU)",
+    description: "Energía, neumáticos, presiones, alerón y frenos de la próxima parada, cambiados desde el volante.",
+  },
+  {
+    id: "elecctl",
+    short: "Electrónica (ajustes)",
+    shortTitle: "ELECTRÓNICA",
+    title: "Electrónica (ajustes desde el volante)",
+    description: "TC, ABS, mapa motor, reparto y migración de frenada, regeneración y barras, cambiados desde el volante.",
+  },
+  {
+    id: "carburante",
+    short: "Carburante",
+    shortTitle: "CARBURANTE",
+    title: "Carburante y energía para acabar",
+    description: "Consumo por vuelta, vueltas que te quedan y la energía justa para terminar, que puedes poner en la parada desde el volante.",
+  },
+  {
     id: "customdash",
     short: "Dash Studio",
     shortTitle: "MDT DASH STUDIO",
@@ -175,6 +218,34 @@ export interface WheelButtonBind {
   gamepadId?: string;
   key?: string;
   label: string;
+}
+
+/** A wheel or button box read through Windows Raw Input (src-tauri/src/wheel_input.rs). */
+interface NativeWheelDevice {
+  id: string;
+  index: number;
+  buttons: number;
+  hats: number;
+}
+
+/** Raw Input devices get indexes from here, apart from the Gamepad API's 0–3. */
+const NATIVE_INDEX_BASE = 100;
+/** Hat/D-pad directions come as buttons from this index: up, right, down, left. */
+const HAT_BASE = 200;
+
+export function buttonName(bi: number): string {
+  return bi >= HAT_BASE && bi < HAT_BASE + 4 ? `Cruceta ${["▲", "▶", "▼", "◀"][bi - HAT_BASE]}` : `Botón ${bi + 1}`;
+}
+
+const shortName = (id: string, index: number) => id.replace(/\s*\([^)]*\)\s*/g, "").trim() || `Volante/Mando #${index + 1}`;
+
+/** Same physical device: equal ids, or the same "Vendor: xxxx Product: yyyy" in both. */
+function sameDevice(a: string | undefined, b: string): boolean {
+  if (!a) return false;
+  if (a === b) return true;
+  const key = (id: string) => id.match(/Vendor:\s*([0-9a-f]+)\s*Product:\s*([0-9a-f]+)/i)?.slice(1).join(":").toLowerCase();
+  const ka = key(a);
+  return !!ka && ka === key(b);
 }
 
 const STORAGE_KEY = "mdt_wheel_mfd_v3";
@@ -209,7 +280,15 @@ class WheelController {
     aiEngineerReport: null,
     aiEngineerPtt: null,
     toggleFx: null,
+    mfdUp: null,
+    mfdDown: null,
+    mfdLeft: null,
+    mfdRight: null,
   });
+  /** Hide LMU's own MFD while the MDT MFD panel is on screen. */
+  hideLmuMfd = $state(false);
+  private holdStart = new Map<string, number>();
+  private lastRepeat = new Map<string, number>();
   telemetryMarks = $state<{ time: string; label: string }[]>([]);
   connectedGamepads = $state<string[]>([]);
   mobileUrl = $state(
@@ -231,6 +310,8 @@ class WheelController {
   private channel: BroadcastChannel | null = null;
   private prevPressed = new Map<string, boolean>();
   private baselinePressed = new Set<string>();
+  private nativeDevices: NativeWheelDevice[] = [];
+  private nativeDown = new Map<string, { gi: number; id: string; bi: number }>();
   private lastSyncSent = 0;
   private lastKnownSeq = 0;
   private lastKnownConfigSeq = 0;
@@ -299,6 +380,7 @@ class WheelController {
       if (parsed.actionBinds && typeof parsed.actionBinds === "object") {
         this.actionBinds = { ...this.actionBinds, ...parsed.actionBinds };
       }
+      if (typeof parsed.hideLmuMfd === "boolean") this.hideLmuMfd = parsed.hideLmuMfd;
       if (Array.isArray(parsed.telemetryMarks)) {
         this.telemetryMarks = parsed.telemetryMarks.slice(0, 30);
       }
@@ -319,6 +401,7 @@ class WheelController {
           nextBind: this.nextBind,
           prevBind: this.prevBind,
           actionBinds: this.actionBinds,
+          hideLmuMfd: this.hideLmuMfd,
           telemetryMarks: this.telemetryMarks.slice(0, 30),
         }),
       );
@@ -478,6 +561,9 @@ class WheelController {
         if ("actionBinds" in (ev.data ?? {})) {
           this.actionBinds = { ...this.actionBinds, ...ev.data.actionBinds };
         }
+        if (typeof ev.data?.hideLmuMfd === "boolean") {
+          this.hideLmuMfd = ev.data.hideLmuMfd;
+        }
       };
     }
 
@@ -498,9 +584,17 @@ class WheelController {
         const nowMs = Date.now();
         const k = `mdt_wheel_act_${action}`;
         const lastMs = Number(localStorage.getItem(k) || "0");
-        if (nowMs - lastMs < 350) return;
+        if (nowMs - lastMs < (MFD_NAV[action] ? 60 : 350)) return;
         localStorage.setItem(k, String(nowMs));
       } catch {}
+      const navDir = MFD_NAV[action];
+      if (navDir) {
+        // Only the page on screen acts (each controller ignores presses while it is not shown).
+        pitMenu.nav(navDir);
+        electronics.nav(navDir);
+        fuelPage.nav(navDir);
+        return;
+      }
       if (action === "toggleOverlay") {
         void api.getStatus().then((st) => api.setOverlayVisible(!st.overlayVisible)).catch(() => {});
         toasts.push("Overlay alternado desde volante", { kind: "info", durationMs: 2000 });
@@ -602,81 +696,121 @@ class WheelController {
         });
       }
 
-      // Poll gamepads via setInterval (50ms) in BOTH Companion and always-on-top Overlay window
-      // so steering wheel buttons work reliably even while LMU is fullscreen and Companion is minimized!
-      const pollGamepads = () => {
-        if (typeof navigator !== "undefined" && "getGamepads" in navigator) {
-          const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-          const names: string[] = [];
-          for (let gi = 0; gi < pads.length; gi++) {
-            const pad = pads[gi];
-            if (!pad) continue;
-            const shortPadName = pad.id.replace(/\s*\([^)]*\)\s*/g, "").trim() || `Volante/Mando #${gi + 1}`;
-            names.push(shortPadName);
+      const matches = (b: WheelButtonBind | null | undefined, gi: number, padId: string, bi: number) =>
+        b?.kind === "gamepad" && b.buttonIndex === bi && (b.gamepadIndex === gi || sameDevice(b.gamepadId, padId));
 
-            for (let bi = 0; bi < pad.buttons.length; bi++) {
-              const k = `${gi}:${bi}`;
-              const isDown = pad.buttons[bi]?.pressed ?? false;
-              const wasDown = this.prevPressed.get(k) ?? false;
-              this.prevPressed.set(k, isDown);
+      // The same wheel can reach us twice: through Windows Raw Input and through the browser's
+      // Gamepad API (whose device name may not match). A press of the same button number from the
+      // other path within this window is the same press, and is ignored with its repeats.
+      const DUPLICATE_MS = 300;
+      const lastDown = { native: new Map<number, number>(), pad: new Map<number, number>() };
+      const duplicates = new Set<string>();
 
-              if (isDown && !wasDown && !this.baselinePressed.has(k)) {
-                this.lastPressedInfo = `${shortPadName} · Botón ${bi + 1}`;
-
-                if (!isOverlayWindow && this.learning) {
-                  const bind: WheelButtonBind = {
-                    kind: "gamepad",
-                    gamepadIndex: gi,
-                    buttonIndex: bi,
-                    gamepadId: pad.id,
-                    label: `${shortPadName} · Botón ${bi + 1}`,
-                  };
-                  assignLearnedBind(bind);
-                  continue;
-                }
-
-                if (
-                  this.nextBind?.kind === "gamepad" &&
-                  this.nextBind.buttonIndex === bi &&
-                  (this.nextBind.gamepadIndex === gi || this.nextBind.gamepadId === pad.id)
-                ) {
-                  triggerWheelPage(1);
-                } else if (
-                  this.prevBind?.kind === "gamepad" &&
-                  this.prevBind.buttonIndex === bi &&
-                  (this.prevBind.gamepadIndex === gi || this.prevBind.gamepadId === pad.id)
-                ) {
-                  triggerWheelPage(-1);
-                } else {
-                  for (const [act, b] of Object.entries(this.actionBinds) as [WheelGlobalAction, WheelButtonBind | null][]) {
-                    if (
-                      b?.kind === "gamepad" &&
-                      b.buttonIndex === bi &&
-                      (b.gamepadIndex === gi || b.gamepadId === pad.id)
-                    ) {
-                      triggerGlobalAction(act);
-                      break;
-                    }
-                  }
-                }
-              } else if (!isDown) {
-                if (wasDown) {
-                  const pttBind = this.actionBinds.aiEngineerPtt;
-                  if (
-                    pttBind?.kind === "gamepad" &&
-                    pttBind.buttonIndex === bi &&
-                    (pttBind.gamepadIndex === gi || pttBind.gamepadId === pad.id)
-                  ) {
-                    void aiEngineer.endPushToTalk();
-                  }
-                }
-                this.baselinePressed.delete(k);
-              }
+      // One button changing state, from the Gamepad API or from Windows Raw Input (wheel_input.rs).
+      const onButton = (gi: number, padId: string, padName: string, bi: number, isDown: boolean, source: "native" | "pad") => {
+        const k = `${gi}:${bi}`;
+        if ((this.prevPressed.get(k) ?? false) === isDown) return;
+        this.prevPressed.set(k, isDown);
+        if (!isDown) {
+          duplicates.delete(k);
+          if (matches(this.actionBinds.aiEngineerPtt, gi, padId, bi)) void aiEngineer.endPushToTalk();
+          this.baselinePressed.delete(k);
+          return;
+        }
+        const now = performance.now();
+        this.holdStart.set(k, now);
+        lastDown[source].set(bi, now);
+        const other = lastDown[source === "native" ? "pad" : "native"].get(bi);
+        if (other != null && now - other < DUPLICATE_MS) {
+          duplicates.add(k);
+          return;
+        }
+        if (this.baselinePressed.has(k)) return;
+        const label = `${padName} · ${buttonName(bi)}`;
+        this.lastPressedInfo = label;
+        if (!isOverlayWindow && this.learning) {
+          assignLearnedBind({ kind: "gamepad", gamepadIndex: gi, buttonIndex: bi, gamepadId: padId, label });
+          return;
+        }
+        if (matches(this.nextBind, gi, padId, bi)) triggerWheelPage(1);
+        else if (matches(this.prevBind, gi, padId, bi)) triggerWheelPage(-1);
+        else {
+          for (const [act, b] of Object.entries(this.actionBinds) as [WheelGlobalAction, WheelButtonBind | null][]) {
+            if (matches(b, gi, padId, bi)) {
+              triggerGlobalAction(act);
+              break;
             }
           }
-          if (!isOverlayWindow) {
-            this.connectedGamepads = names;
+        }
+      };
+
+      // A button still held: MFD navigation repeats, like LMU's own pit menu buttons.
+      const onHeld = (gi: number, padId: string, bi: number) => {
+        const k = `${gi}:${bi}`;
+        if (this.learning || duplicates.has(k)) return;
+        const now = performance.now();
+        const start = this.holdStart.get(k) ?? now;
+        if (now - start <= REPEAT_DELAY_MS || now - (this.lastRepeat.get(k) ?? 0) <= REPEAT_EVERY_MS) return;
+        for (const [act, b] of Object.entries(this.actionBinds) as [WheelGlobalAction, WheelButtonBind | null][]) {
+          if (MFD_NAV[act] && matches(b, gi, padId, bi)) {
+            this.lastRepeat.set(k, now);
+            triggerGlobalAction(act);
+            break;
           }
+        }
+      };
+
+      // Windows Raw Input: every report of the wheel (hat/D-pad, short encoder pulses, all buttons),
+      // also with the app in the background. Devices it covers are skipped in the Gamepad API.
+      // Only the main window acts on it: listen() hears an event whatever window it was sent to,
+      // so the overlay acting too (directly, and again when the main window relayed the press)
+      // moved the pit menu two rows/steps per press.
+      if (isNativeTauri() && !isOverlayWindow) {
+        const loadDevices = (list: NativeWheelDevice[]) => {
+          this.nativeDevices = list.filter((d) => d.buttons > 0 || d.hats > 0);
+        };
+        const reload = () => void invoke<NativeWheelDevice[]>("wheel_input_devices").then(loadDevices).catch(() => {});
+        reload();
+        // The reader may not have listed the devices yet when this window starts.
+        const retry = setInterval(() => (this.nativeDevices.length ? clearInterval(retry) : reload()), 3000);
+        void listen<NativeWheelDevice[]>("wheel-devices", (e) => loadDevices(e.payload));
+        void listen<{ id: string; index: number; button: number; down: boolean }>("wheel-input", (e) => {
+          const { id, index, button, down } = e.payload;
+          const gi = NATIVE_INDEX_BASE + index;
+          const k = `${gi}:${button}`;
+          if (down) this.nativeDown.set(k, { gi, id, bi: button });
+          else this.nativeDown.delete(k);
+          if (!this.nativeDevices.some((d) => d.id === id)) {
+            void invoke<NativeWheelDevice[]>("wheel_input_devices").then(loadDevices).catch(() => {});
+          }
+          onButton(gi, id, shortName(id, index), button, down, "native");
+        });
+      }
+
+      // Poll gamepads every 50 ms. In the desktop app only the main window reads input (the wheel
+      // comes through Raw Input there, also with the window hidden): the overlay acting on the same
+      // press as well made every pit menu step count twice.
+      const pollGamepads = () => {
+        if (isOverlayWindow && isNativeTauri()) return;
+        const names = this.nativeDevices.map((d) => shortName(d.id, d.index));
+        for (const { gi, id, bi } of this.nativeDown.values()) onHeld(gi, id, bi);
+        if (typeof navigator !== "undefined" && "getGamepads" in navigator) {
+          const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+          for (let gi = 0; gi < pads.length; gi++) {
+            const pad = pads[gi];
+            if (!pad || this.nativeDevices.some((d) => sameDevice(d.id, pad.id))) continue;
+            const padName = shortName(pad.id, gi);
+            names.push(padName);
+            for (let bi = 0; bi < pad.buttons.length; bi++) {
+              const isDown = pad.buttons[bi]?.pressed ?? false;
+              const wasDown = this.prevPressed.get(`${gi}:${bi}`) ?? false;
+              onButton(gi, pad.id, padName, bi, isDown, "pad");
+              if (isDown && wasDown) onHeld(gi, pad.id, bi);
+            }
+          }
+        }
+        if (!isOverlayWindow) {
+          this.connectedGamepads = names;
         }
       };
       setInterval(pollGamepads, 50);
@@ -789,6 +923,7 @@ class WheelController {
         }
       }
     }
+    for (const k of this.nativeDown.keys()) this.baselinePressed.add(k);
     this.learning = target;
   }
 
@@ -796,6 +931,38 @@ class WheelController {
     this.actionBinds = { ...this.actionBinds, [action]: null };
     this.saveStored();
     this.channel?.postMessage({ actionBinds: $state.snapshot(this.actionBinds) });
+  }
+
+  setHideLmuMfd(val: boolean) {
+    this.hideLmuMfd = val;
+    this.saveStored();
+    this.channel?.postMessage({ hideLmuMfd: val });
+  }
+
+  /** LMU actions bound to wheel buttons that also drive MDT's pit menu panel (each press then counts twice). */
+  lmuPitBinds = $state<{ action: string; device: string; id: number; clash: boolean }[]>([]);
+
+  /** Reads LMU's control assignments and flags its own pit menu buttons, and those MDT also uses. */
+  async checkLmuPitBinds() {
+    if (!isNativeTauri()) return;
+    try {
+      const controls = await invoke<any>("lmu_controls");
+      const input: Record<string, unknown> = controls?.allControls?.directInput?.Input ?? {};
+      const ours = (["mfdUp", "mfdDown", "mfdLeft", "mfdRight"] as const)
+        .map((a) => this.actionBinds[a])
+        .filter((b): b is WheelButtonBind => b?.kind === "gamepad");
+      this.lmuPitBinds = Object.entries(input)
+        .filter(([action, v]) => /^Pit Menu/i.test(action) && v && typeof v === "object")
+        .map(([action, v]) => {
+          const { device = "", id = -1 } = v as { device?: string; id?: number };
+          const dev = device.replace(/-[0-9A-F]{8,}$/i, "");
+          // LMU numbers DirectInput buttons from 0, like the Gamepad API index.
+          const clash = ours.some((b) => b.buttonIndex === id && shortName(b.gamepadId ?? "", 0) === dev);
+          return { action, device: dev, id, clash };
+        });
+    } catch {
+      this.lmuPitBinds = [];
+    }
   }
 
   cancelLearning() {

@@ -218,7 +218,7 @@
   <div
     transition:scale={animate ? { start: 0.9, duration: 240 } : { duration: 0 }}
     class={[
-      "hud relative flex flex-col overflow-hidden rounded-xl border border-white/20 bg-[#06101e]/95 p-3 shadow-2xl backdrop-blur-md select-none min-w-[340px] max-w-[420px]",
+      "mdt-battle hud relative flex flex-col overflow-hidden rounded-xl border border-white/20 bg-[#06101e]/95 p-3 shadow-2xl backdrop-blur-md select-none min-w-[340px] max-w-[420px]",
       animate && "mdt-shimmer-overlay",
       animate && isTight && "mdt-anim-battle-tight",
     ]}
@@ -289,7 +289,7 @@
       </div>
       <div class="h-1.5 w-full overflow-hidden rounded-full bg-white/10 mx-auto px-1">
         <div
-          class="h-full rounded-full transition-all duration-300 bg-gradient-to-r from-yellow-400 via-orange-500 to-red-500"
+          class="mdt-battle-bar h-full rounded-full transition-all duration-300 bg-gradient-to-r from-yellow-400 via-orange-500 to-red-500"
           style:width="{tensionPct}%"
         ></div>
       </div>

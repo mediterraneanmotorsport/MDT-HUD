@@ -2,15 +2,20 @@
   import { config, type Units } from "../../lib/config.svelte";
   import { useLive } from "../../lib/live.svelte";
   import type { Snapshot } from "../../lib/types";
+  import { invoke } from "@tauri-apps/api/core";
+  import { isNativeTauri } from "../../lib/api";
   import { wheelControl, type MfdPageId } from "../../lib/wheelControl.svelte";
   import Damage from "./Damage.svelte";
   import Dashboard from "./Dashboard.svelte";
   import Electronics from "./Electronics.svelte";
+  import ElectronicsControl from "./ElectronicsControl.svelte";
+  import FuelPlan from "./FuelPlan.svelte";
   import Fuel from "./Fuel.svelte";
   import Inputs from "./Inputs.svelte";
   import LapTiming from "./LapTiming.svelte";
   import LiftCoast from "./LiftCoast.svelte";
   import PaceCatch from "./PaceCatch.svelte";
+  import PitMenu from "./PitMenu.svelte";
   import Radar from "./Radar.svelte";
   import Relative from "./Relative.svelte";
   import Standings from "./Standings.svelte";
@@ -71,6 +76,19 @@
     checkAutoPopups(live.snap);
   });
 
+  // Optionally hide LMU's own MFD while this panel is on screen. Re-checked every few seconds
+  // (a session change can bring it back) and shown again when the panel goes away.
+  $effect(() => {
+    if (!wheelControl.hideLmuMfd || edit || !isNativeTauri()) return;
+    const hide = () => void invoke("lmu_hud_set", { component: "mfd", visible: false }).catch(() => {});
+    hide();
+    const timer = setInterval(hide, 8000);
+    return () => {
+      clearInterval(timer);
+      void invoke("lmu_hud_set", { component: "mfd", visible: true }).catch(() => {});
+    };
+  });
+
   const activePages = $derived(wheelControl.activePages);
   const currentIdx = $derived(wheelControl.pageIndex % activePages.length);
   const currentPage = $derived(activePages[currentIdx] ?? activePages[0]);
@@ -120,6 +138,12 @@
     <TrackMap opts={wCfg.trackmap?.options ?? {}} {units} {edit} />
   {:else if effectivePageId === "inputs"}
     <Inputs opts={wCfg.inputs?.options ?? {}} {units} {edit} />
+  {:else if effectivePageId === "pitmenu"}
+    <PitMenu opts={{}} {units} {edit} />
+  {:else if effectivePageId === "elecctl"}
+    <ElectronicsControl opts={{}} {units} {edit} />
+  {:else if effectivePageId === "carburante"}
+    <FuelPlan opts={{}} {units} {edit} />
   {:else if effectivePageId === "stintplanner"}
     <StintPlanner opts={wCfg.stintplanner?.options ?? {}} {units} {edit} />
   {/if}

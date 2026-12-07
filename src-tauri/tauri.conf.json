@@ -40,7 +40,11 @@
       "../public/Perfil/**/*",
       "../Perfil/**/*",
       "../public/Sound/**/*",
-      "../Sound/**/*"
+      "../Sound/**/*",
+      "../VocesONNX/**/*",
+      "../AiDepth/**/*",
+      "../NeuralFX/**/*",
+      "D3D12/D3D12Core.dll"
     ],
     "targets": ["nsis", "appimage", "deb"],
     "createUpdaterArtifacts": true,

@@ -111,9 +111,10 @@
                   : "#ef4444"}
           <div class="flex flex-1 flex-col items-center gap-1 h-full justify-end" title="V{item.lap}: {lapTime(item.time)} (+{deltaFromBest.toFixed(2)}s)">
             <div
-              class="w-full rounded-t transition-all duration-300"
+              class="mdt-stint-bar w-full rounded-t transition-all duration-300"
               style:height="{hPct}%"
               style:background={barColor}
+              style:--bar={barColor}
             ></div>
             <span class="font-mono text-[9px] text-muted">V{item.lap}</span>
           </div>

@@ -3,7 +3,7 @@ import { api, isNativeTauri } from "./api";
 import { createTemplateDashboard, type CustomDashboard } from "./dashStudio.svelte";
 
 export type Units = "metric" | "imperial";
-export type HudTheme = "mdt-aura" | "mdt-f1" | "mdt-hy" | "mdt-gt3" | "mdt-lmp2" | "custom";
+export type HudTheme = "mdt-aura" | "mdt-f1" | "mdt-hy" | "mdt-gt3" | "mdt-lmp2" | "apex" | "quantum" | "aura" | "custom";
 export type PresetThemeId = Exclude<HudTheme, "custom">;
 
 export type OptionDef =
@@ -205,11 +205,73 @@ export interface OnboardFxConfig {
   dpxFilm?: number;
   /** Analog Broadcast RF / VHS Chroma Bleed & Interlace (VHS_RA.fx, 0..1) */
   vhsRf?: number;
+  /** FilmicPass.fx Photographic Bleach Bypass (0..1) */
+  filmicBleach?: number;
+  /** Sepia.fx / RetroTint.fx Broadcast Color Tint (0..1 + RGB) */
+  sepiaStrength?: number;
+  sepiaR?: number;
+  sepiaG?: number;
+  sepiaB?: number;
+  /** qUINT_lightroom.fx Per-Channel HSL Grading (-1..+1) */
+  lrRedSat?: number;
+  lrRedExp?: number;
+  lrGreenSat?: number;
+  lrGreenExp?: number;
+  lrBlueSat?: number;
+  lrBlueExp?: number;
+  lrYellowSat?: number;
+  lrYellowExp?: number;
+  lrAquaHue?: number;
+  lrBlackLevel?: number;
+  /** Realismo IA (own texture + light network, realism_fx.rs): 0 = off .. 2 */
+  realismAi?: number;
+  /** Realismo IA light field (contact shadows, volume) 0..2, default 1 */
+  realismLight?: number;
+  /** Realismo IA texture / structure (detail residual) 0..2, default 1 */
+  realismTexture?: number;
+  /** Legacy (internal-resolution presets), ignored by the engine */
+  realismQuality?: number;
+  /** Realismo IA render scale, fraction of the screen 0.15..1; 0 / unset = Auto (the models' training scale, 30 % at 1440p) */
+  realismScale?: number;
+  /** Realismo IA controls matching the DLSS 5 card: local tone / global lighting / neural colour
+   *  (0..2, v2), passes (1..4, extrapolation), anti-halo (0..1, v2), black restore (0 off, 1 near
+   *  black, 2 smooth, 3 deep), upsample (0 guided by edges, 1 bilinear). */
+  realismLocalTone?: number;
+  realismGlobalTone?: number;
+  realismNeuralColour?: number;
+  realismPasses?: number;
+  realismHalo?: number;
+  realismBlack?: number;
+  realismUpsample?: number;
+  /** v3: strength of the learned material reflections (0..2, default 1). */
+  realismReflect?: number;
+  /** v4: strength of the direct sun + contact shadows (0..2, default 1). */
+  realismSun?: number;
+  /** Realismo IA advanced controls (see realism_fx.rs RealismSettings) */
+  realismStability?: number;
+  realismSmooth?: number;
+  realismShadows?: number;
+  realismHighlights?: number;
+  realismGloss?: number;
+  realismMicro?: number;
+  realismColor?: number;
+  realismSky?: number;
+  realismSkyBlue?: number;
+  realismRolloff?: number;
+  realismVeil?: number;
+  realismHaze?: number;
+  /** Last applied Realismo IA preset ("" = custom). */
+  realismPreset?: string;
+  /** Realismo IA network: 0 = v1 (texture + light), 1 = v2 (colour of light, beta), 2 = v1 + v2 (v2 light + v1 texture), 3 = v3 PhotoNet (one model). */
+  realismModel?: number;
   /** Persisted file path when lutPreset === 6 (Custom .cube LUT) */
   customLutPath?: string;
   /** User-saved custom FX presets (1-click apply, rename, delete) */
   userPresets?: UserFxPreset[];
   toggleKey?: string;
+  /** Sections switched OFF in FX Studio: section id -> the values to restore when switched ON
+   *  (while OFF those fields hold their neutral value, so the engine skips their GPU passes). */
+  sectionOff?: Record<string, Record<string, number | boolean>>;
 }
 
 export interface UserFxPreset {
@@ -283,6 +345,21 @@ export const CLEAN_FX_SLIDERS: Partial<Omit<OnboardFxConfig, "enabled" | "onlyOn
   surfaceBlur: 0,
   dpxFilm: 0,
   vhsRf: 0,
+  filmicBleach: 0,
+  sepiaStrength: 0,
+  sepiaR: 1,
+  sepiaG: 1,
+  sepiaB: 1,
+  lrRedSat: 0,
+  lrRedExp: 0,
+  lrGreenSat: 0,
+  lrGreenExp: 0,
+  lrBlueSat: 0,
+  lrBlueExp: 0,
+  lrYellowSat: 0,
+  lrYellowExp: 0,
+  lrAquaHue: 0,
+  lrBlackLevel: 0,
 };
 
 export const DEFAULT_ONBOARD_FX: OnboardFxConfig = {
@@ -817,6 +894,84 @@ export const SOUND_FX_PRESETS: Record<
   },
 };
 
+export interface DlssNrConfig {
+  enabled: boolean;
+  model: "CC_SMALL_FP8" | "CC_SMALL_FP8_OPTIMIZED" | "CC_SILVER_AARDWOLD" | "CC_SILVER_AARDWOLD_OPTIMIZED";
+  optimizedLayers: number;
+  intensity: number;
+  style: number;
+  localTone: number;
+  localStructure: number;
+  resolutionScale: number;
+  lookUpsample: number;
+  passes: number;
+  osd: "switch" | "always" | "cost" | "off";
+  turboBypass: boolean;
+  showPerfHud: boolean;
+  foveated219: boolean;
+  fastPasses: boolean;
+  fastPassesStrength: number;
+  fastPassesFine: number;
+  fastPassesHaloLimit: boolean;
+  lookMode: boolean;
+  lookDetail: number;
+  lookTone: number;
+  lookColour: number;
+  lookShadows: number;
+  lookHighlights: number;
+  lookHalo: number;
+  sdrBlackRestore: number;
+  noiseEveryFrame: boolean;
+  fgMultiplier: number;
+  latencyBoost: boolean;
+  baseFpsCap: number;
+  fgEngine: number;
+  amfProfile: number;
+  amfPerfSearch: boolean;
+  amfHudProtect: number;
+  srMode: number;
+  srSharpness: number;
+}
+
+export const DEFAULT_DLSS_NR: DlssNrConfig = {
+  enabled: false,
+  model: "CC_SMALL_FP8_OPTIMIZED",
+  optimizedLayers: 3,
+  intensity: 1.0,
+  style: 0,
+  localTone: 1.0,
+  localStructure: 1.0,
+  resolutionScale: 0.58,
+  lookUpsample: 3,
+  passes: 1,
+  osd: "switch",
+  turboBypass: true,
+  showPerfHud: true,
+  foveated219: false,
+  fastPasses: false,
+  fastPassesStrength: 2.2,
+  fastPassesFine: 0.35,
+  fastPassesHaloLimit: true,
+  lookMode: false,
+  lookDetail: 1.0,
+  lookTone: 1.0,
+  lookColour: 1.0,
+  lookShadows: 1.0,
+  lookHighlights: 1.0,
+  lookHalo: 0.0,
+  sdrBlackRestore: 0,
+  noiseEveryFrame: true,
+  fgMultiplier: 1,
+  latencyBoost: true,
+  baseFpsCap: 0,
+  fgEngine: 0,
+  amfProfile: 2,
+  amfPerfSearch: false,
+  amfHudProtect: 0.55,
+  srMode: 0,
+  srSharpness: 0.50,
+};
+
 export interface Audio3DConfig {
   enabled: boolean;
   /** 0 = Binaural HRTF, 1 = 7.1 Virtual Surround, 2 = 8D Dinámico, 3 = 5.1 Cockpit */
@@ -933,6 +1088,8 @@ export interface CustomPersonalityDef {
 export interface AppConfig {
   version: 1;
   general: {
+    /** Let the pit wall (phone/tablet) change the pit menu and electronics (default off). */
+    remoteControl?: boolean;
     units: Units;
     updateHz: number;
     /** Hide widgets while in menus/garage (always shown in edit mode). */
@@ -997,6 +1154,8 @@ export interface AppConfig {
     soundFx?: SoundFxConfig;
     /** Motor nativo WASAPI Process-Loopback Binaural / 7.1 / 8D para LMU (MDT-Audio3D) */
     audio3d?: Audio3DConfig;
+    /** DLSS 5 Neural Rendering en AMD RDNA4/RDNA3 vía Vulkan ACO (externo en MDT-FX) */
+    dlssNr?: DlssNrConfig;
     /** Personalización visual global en vivo (#11): radio, grosor, desenfoque y textura */
     hudRadius?: number;
     hudBorderWidth?: number;
@@ -1057,6 +1216,8 @@ export interface AppConfig {
     webhookUrl: string;
     botName: string;
     autoExport: boolean;
+    /** Send the session card as an animated GIF (default) instead of a still PNG. */
+    animatedCard?: boolean;
   };
   /** Retransmisión pública de telemetría en vivo con la comunidad y el equipo */
   broadcast: {
@@ -1066,6 +1227,16 @@ export interface AppConfig {
     rateHz: number;
   };
   /** Ingeniero de Pista IA Local + Voces Clonadas (.onnx / Piper TTS) */
+  /** How much the spotter and the engineer talk (see lib/radioPolicy.svelte.ts). */
+  radio?: {
+    level: "silent" | "essential" | "normal" | "full";
+    /** Per-topic switch over the level (absent = what the level says). */
+    topics?: Partial<Record<string, boolean>>;
+    /** Minimum seconds between non-urgent messages (default 15). */
+    minGapSec?: number;
+    /** Level to go back to after "silencio". */
+    beforeSilence?: "silent" | "essential" | "normal" | "full";
+  };
   aiEngineer?: {
     enabled: boolean;
     brainMode: "local_rules" | "ollama" | "lmstudio";
@@ -1081,6 +1252,8 @@ export interface AppConfig {
     qwen3Profile?: string;
     qwen3Device?: "auto" | "cuda" | "rocm" | "cpu";
     qwen3Dtype?: "fp16" | "bf16" | "fp32";
+    /** Play Qwen3-TTS phrases while they are generated (default on). */
+    qwen3Streaming?: boolean;
     qwen3PythonPath?: string;
     qwen3Endpoint?: string;
     /** Auto-start MDT-QWEN GPU server silently when opening MDT-HUD */
@@ -1095,6 +1268,10 @@ export interface AppConfig {
     volume: number;
     proactiveEnabled: boolean;
     proactiveEveryLaps: number;
+    /** Extra laps of energy on top of what the race needs, for "energía para acabar" (default 0.5). */
+    fuelMarginLaps?: number;
+    /** Saved electronics settings ("Seco", "Lluvia"…), value per adjustment. */
+    elecProfiles?: Record<string, Record<string, number>>;
   };
   widgets: Record<string, WidgetConfig>;
   /** Id of the profile mirrored by `general.scale/opacity` and `widgets`. */
@@ -1113,6 +1290,12 @@ export interface Profile {
   screenWidth?: number;
   screenHeight?: number;
   widgets: Record<string, WidgetConfig>;
+}
+
+/** Themes that ship their own widget layouts (dashboard + main race widgets). */
+export type ThemeVariant = "apex" | "quantum" | "aura";
+export function themeVariant(theme: string | undefined): ThemeVariant | null {
+  return theme === "apex" || theme === "quantum" || theme === "aura" ? theme : null;
 }
 
 export interface HudThemeMeta {
@@ -1182,6 +1365,39 @@ export const HUD_THEMES: Record<PresetThemeId, HudThemeMeta> = {
     borderOpacity: 0.65,
     dashboardStyle: "ddu",
     rpmStyle: "leds",
+  },
+  apex: {
+    label: "APEX",
+    subtitle: "Carbono & Lima Ácido · Chaflanes de Vértice · Condensada Cursiva de Pista",
+    fontName: "Barlow Condensed Italic",
+    accent: "#c8ff00",
+    secondary: "#ffffff",
+    bg: "#060708",
+    borderOpacity: 0.3,
+    dashboardStyle: "compact",
+    rpmStyle: "bar",
+  },
+  quantum: {
+    label: "QUANTUM",
+    subtitle: "Holograma Índigo · Borde de Fase Violeta → Cian · Rejilla de Datos",
+    fontName: "Bahnschrift Tech",
+    accent: "#a855f7",
+    secondary: "#22d3ee",
+    bg: "#05031a",
+    borderOpacity: 0.55,
+    dashboardStyle: "radial",
+    rpmStyle: "leds",
+  },
+  aura: {
+    label: "AURA",
+    subtitle: "Aurora Boreal sobre Cristal Esmerilado · Esmeralda, Violeta y Azul Glaciar",
+    fontName: "Segoe UI Variable",
+    accent: "#34d399",
+    secondary: "#a78bfa",
+    bg: "#03100e",
+    borderOpacity: 0.35,
+    dashboardStyle: "wec",
+    rpmStyle: "center",
   },
 };
 
@@ -1303,9 +1519,11 @@ export const WIDGETS: WidgetMeta[] = [
       { key: "showFfb", label: "Medidor de fuerza FFB", type: "boolean" },
       { key: "showSettings", label: "Fila de TC / ABS / Mapa / Reparto de frenada (BB)", type: "boolean" },
       { key: "transparentIcons", label: "Quitar fondo a los iconos (iconos transparentes)", type: "boolean" },
+      { key: "themeDesign", label: "Usar el diseño propio del tema (APEX / QUANTUM / AURA)", type: "boolean" },
     ],
     optionDefaults: {
       style: "wec",
+      themeDesign: true,
       rpmStyle: "leds",
       showMdtLogo: true,
       showPedals: true,
@@ -2014,6 +2232,7 @@ function defaults(): AppConfig {
       onboardFx: { ...DEFAULT_ONBOARD_FX },
       soundFx: { ...DEFAULT_SOUND_FX },
       audio3d: { ...DEFAULT_AUDIO3D },
+      dlssNr: { ...DEFAULT_DLSS_NR },
       hudRadius: 10,
       hudBorderWidth: 1,
       hudBlur: 0,
@@ -2104,6 +2323,7 @@ function merge(stored: any): AppConfig {
     onboardFx: { ...DEFAULT_ONBOARD_FX, ...(stored.general?.onboardFx ?? {}) },
     soundFx: { ...DEFAULT_SOUND_FX, ...(stored.general?.soundFx ?? {}) },
     audio3d: { ...DEFAULT_AUDIO3D, ...(stored.general?.audio3d ?? {}) },
+    dlssNr: { ...DEFAULT_DLSS_NR, ...(stored.general?.dlssNr ?? {}) },
   };
   if (general.theme !== "custom" && !(general.theme in HUD_THEMES)) {
     general.theme = "mdt-aura";

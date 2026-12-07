@@ -358,12 +358,40 @@ export async function install() {
     fx = buildFallbackFixtures();
   }
   const params = new URLSearchParams(location.search);
+  // ?nopopup also skips the first-run wizard (screenshots)
+  if (params.has("nopopup")) localStorage.setItem("mdt_onboarding_done_v1", "true");
   let config: unknown = {
     general: {
       ...(params.has("seen") && { lastSeenVersion: params.get("seen") }),
       ...(params.has("launches") && { launches: Number(params.get("launches")) }),
+      // ?theme=apex|quantum|aura|mdt-f1... previews an overlay theme in the browser
+      ...(params.has("theme") && { theme: params.get("theme") }),
+      // ?nopopup hides the TC/ABS change popup (the demo changes them constantly) for screenshots
+      ...(params.has("nopopup") && { animations: { electronicsPopupAnim: false } }),
     },
+    // ?show=id@x,y;id@x,y enables extra widgets at given positions (theme screenshots)
+    ...(params.has("show") && {
+      widgets: Object.fromEntries(
+        (params.get("show") ?? "").split(";").filter(Boolean).map((e) => {
+          const [id, pos = "0,0"] = e.split("@");
+          const [x, y] = pos.split(",").map(Number);
+          return [id, { enabled: true, x, y, size: 1, alpha: 1 }];
+        }),
+      ),
+    }),
   };
+  // Browser mode reads the app config from /__mobile_state (the running app); with ?theme=
+  // answer it here so a theme can be previewed without the app.
+  if (params.has("theme")) {
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/__mobile_state") && (!init || !init.method || init.method === "GET")) {
+        return Promise.resolve(new Response(JSON.stringify({ appConfig: config }), { status: 200, headers: { "Content-Type": "application/json" } }));
+      }
+      return realFetch(input, init);
+    };
+  }
   let editMode = location.hash.includes("edit");
   const isRemoteMobileClient =
     location.hash.startsWith("#mobile") ||

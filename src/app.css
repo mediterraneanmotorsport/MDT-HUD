@@ -443,6 +443,853 @@
   letter-spacing: 0.1em;
 }
 
+/* -------------------------------------------------------------------------
+   6. APEX: Carbono y Lima Ácido · Chaflanes de Vértice · Condensada Cursiva de Pista
+   ------------------------------------------------------------------------- */
+[data-hud-theme="apex"] {
+  --font-sans: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Barlow Condensed", "Barlow", sans-serif;
+  --color-bg: #060708;
+  --color-surface: #0d0f10;
+  --color-surface-2: #141719;
+  --color-surface-3: #1d2124;
+  --color-line: rgb(200 255 0 / 0.3);
+  --color-fg: #f6f8f0;
+  --color-muted: #a1a993;
+}
+[data-hud-theme="apex"] body.companion {
+  background:
+    linear-gradient(115deg, transparent 0 62%, rgb(200 255 0 / 0.05) 62% 63%, transparent 63% 66%, rgb(200 255 0 / 0.04) 66% 66.6%, transparent 66.6%),
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.014) 0 2px, transparent 2px 4px),
+    repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.014) 0 2px, transparent 2px 4px),
+    radial-gradient(70% 50% at 100% 0%, rgb(200 255 0 / 0.08) 0%, transparent 70%),
+    #060708;
+}
+[data-hud-theme="apex"] .card {
+  border-radius: 0;
+  border: 1px solid rgb(200 255 0 / 0.22);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  background:
+    linear-gradient(90deg, #c8ff00 0, #c8ff00 34%, transparent 34%) top left / 100% 2px no-repeat,
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.016) 0 2px, transparent 2px 4px),
+    repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.016) 0 2px, transparent 2px 4px),
+    linear-gradient(180deg, #111416 0%, #0a0c0d 100%);
+}
+[data-hud-theme="apex"] .page-title,
+[data-hud-theme="apex"] .section-title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #c8ff00;
+}
+[data-hud-theme="apex"] .page-title {
+  color: #ffffff;
+  text-shadow: 3px 0 0 rgb(200 255 0 / 0.55);
+}
+[data-hud-theme="apex"] .btn {
+  border-radius: 0;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+[data-hud-theme="apex"] .btn-primary {
+  background: #c8ff00;
+  color: #0a0c0d;
+}
+[data-hud-theme="apex"] .hud {
+  border-radius: 0;
+  border: 1px solid rgb(200 255 0 / 0.28);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  background:
+    linear-gradient(115deg, transparent 0 70%, rgb(200 255 0 / 0.07) 70% 71.5%, transparent 71.5% 75%, rgb(200 255 0 / 0.05) 75% 76%, transparent 76%),
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.022) 0 2px, transparent 2px 4px),
+    repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.022) 0 2px, transparent 2px 4px),
+    linear-gradient(180deg, rgb(15 17 19 / 0.95) 0%, rgb(6 7 8 / 0.97) 100%);
+  box-shadow: none;
+}
+/* Apex stroke: lime bar along the top edge, fading out, plus a hairline on the chamfer. */
+[data-hud-theme="apex"] .hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, #c8ff00 0, #c8ff00 22%, rgb(200 255 0 / 0) 46%) top left / 100% 2.5px no-repeat,
+    linear-gradient(135deg, #c8ff00 0 8px, transparent 8.6px) top left / 13px 13px no-repeat,
+    linear-gradient(315deg, rgb(200 255 0 / 0.7) 0 8px, transparent 8.6px) bottom right / 13px 13px no-repeat;
+}
+[data-hud-theme="apex"] .hud-title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: #c8ff00;
+}
+[data-hud-theme="apex"] .hud-value {
+  font-style: italic;
+}
+[data-hud-theme="apex"] .hud-tile {
+  border-radius: 0;
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  border-left: 2px solid #c8ff00;
+  background: linear-gradient(90deg, rgb(200 255 0 / 0.08) 0%, rgb(200 255 0 / 0.015) 60%);
+}
+
+/* -------------------------------------------------------------------------
+   7. QUANTUM: Holograma Índigo · Borde de Fase Violeta→Cian · Rejilla de Datos
+   ------------------------------------------------------------------------- */
+@keyframes quantum-phase {
+  0% {
+    background-position: 0 0, 0 0, 0 0, 0% 50%;
+  }
+  100% {
+    background-position: 0 0, 0 0, 0 0, 100% 50%;
+  }
+}
+[data-hud-theme="quantum"] {
+  --font-sans: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift SemiCondensed", "Bahnschrift", "Barlow Condensed", sans-serif;
+  --color-bg: #05031a;
+  --color-surface: #0b0826;
+  --color-surface-2: #120e36;
+  --color-surface-3: #1b154a;
+  --color-line: rgb(168 85 247 / 0.32);
+  --color-fg: #eef0ff;
+  --color-muted: #a6a2d8;
+}
+[data-hud-theme="quantum"] body.companion {
+  background:
+    radial-gradient(circle, rgb(167 139 250 / 0.1) 1px, transparent 1.3px) 0 0 / 18px 18px,
+    radial-gradient(60% 45% at 15% 0%, rgb(168 85 247 / 0.18) 0%, transparent 70%),
+    radial-gradient(55% 45% at 90% 100%, rgb(34 211 238 / 0.12) 0%, transparent 70%),
+    #05031a;
+}
+[data-hud-theme="quantum"] .card {
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(180deg, rgb(13 10 40 / 0.97), rgb(7 5 26 / 0.98)) padding-box,
+    linear-gradient(120deg, #a855f7, #22d3ee 50%, #e879f9) border-box;
+  box-shadow: 0 0 24px rgb(168 85 247 / 0.18);
+}
+[data-hud-theme="quantum"] .page-title,
+[data-hud-theme="quantum"] .section-title {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  background: linear-gradient(90deg, #22d3ee, #a855f7 60%, #e879f9);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+[data-hud-theme="quantum"] .btn {
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+[data-hud-theme="quantum"] .btn-primary {
+  background: linear-gradient(120deg, #7c3aed, #0891b2);
+  box-shadow: 0 0 16px rgb(168 85 247 / 0.45);
+}
+[data-hud-theme="quantum"] .hud {
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.028) 0 1px, transparent 1px 3px) padding-box,
+    radial-gradient(circle, rgb(167 139 250 / 0.16) 1px, transparent 1.3px) 0 0 / 10px 10px padding-box,
+    linear-gradient(180deg, rgb(12 9 38 / 0.94) 0%, rgb(5 3 22 / 0.96) 100%) padding-box,
+    linear-gradient(110deg, #a855f7, #22d3ee 30%, #e879f9 55%, #22d3ee 80%, #a855f7) border-box;
+  background-size: auto, 10px 10px, auto, 300% 100%;
+  animation: quantum-phase 9s ease-in-out infinite alternate;
+  box-shadow:
+    0 0 20px rgb(168 85 247 / 0.32),
+    0 0 2px rgb(34 211 238 / 0.6);
+}
+/* Data-frame corner brackets. */
+[data-hud-theme="quantum"] .hud::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(#22d3ee, #22d3ee) top left / 10px 1.5px no-repeat,
+    linear-gradient(#22d3ee, #22d3ee) top left / 1.5px 10px no-repeat,
+    linear-gradient(#22d3ee, #22d3ee) top right / 10px 1.5px no-repeat,
+    linear-gradient(#22d3ee, #22d3ee) top right / 1.5px 10px no-repeat,
+    linear-gradient(#e879f9, #e879f9) bottom left / 10px 1.5px no-repeat,
+    linear-gradient(#e879f9, #e879f9) bottom left / 1.5px 10px no-repeat,
+    linear-gradient(#e879f9, #e879f9) bottom right / 10px 1.5px no-repeat,
+    linear-gradient(#e879f9, #e879f9) bottom right / 1.5px 10px no-repeat;
+  opacity: 0.85;
+}
+[data-hud-theme="quantum"] .hud-title {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  background: linear-gradient(90deg, #67e8f9, #c084fc);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+[data-hud-theme="quantum"] .hud-tile {
+  border-radius: 4px;
+  border: 1px solid rgb(34 211 238 / 0.22);
+  background: linear-gradient(180deg, rgb(168 85 247 / 0.1), rgb(34 211 238 / 0.04));
+  box-shadow: inset 0 0 10px rgb(168 85 247 / 0.12);
+}
+
+/* -------------------------------------------------------------------------
+   8. AURA: Aurora Boreal sobre Cristal Esmerilado · Esmeralda, Violeta y Azul Glaciar
+   (distinto de MDT-AURA, que es neón cian)
+   ------------------------------------------------------------------------- */
+@keyframes aura-drift {
+  0% {
+    background-position: 0% 0%, 100% 0%, 50% 100%;
+  }
+  50% {
+    background-position: 30% 20%, 70% 10%, 40% 80%;
+  }
+  100% {
+    background-position: 10% 30%, 90% 25%, 65% 90%;
+  }
+}
+[data-hud-theme="aura"] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Barlow", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", "Barlow", sans-serif;
+  --color-bg: #03100e;
+  --color-surface: #071a17;
+  --color-surface-2: #0c2521;
+  --color-surface-3: #12322d;
+  --color-line: rgb(255 255 255 / 0.12);
+  --color-fg: #effff9;
+  --color-muted: #9fcabb;
+}
+[data-hud-theme="aura"] body.companion {
+  background:
+    radial-gradient(70% 45% at 10% 0%, rgb(52 211 153 / 0.2) 0%, transparent 70%),
+    radial-gradient(60% 45% at 85% 5%, rgb(167 139 250 / 0.17) 0%, transparent 70%),
+    radial-gradient(70% 50% at 50% 110%, rgb(56 189 248 / 0.12) 0%, transparent 70%),
+    #03100e;
+}
+[data-hud-theme="aura"] .card {
+  border-radius: 20px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgb(52 211 153 / 0.12) 0%, transparent 60%),
+    radial-gradient(100% 80% at 100% 0%, rgb(167 139 250 / 0.1) 0%, transparent 60%),
+    linear-gradient(180deg, rgb(10 30 27 / 0.82) 0%, rgb(5 18 16 / 0.9) 100%);
+  backdrop-filter: blur(14px) saturate(140%);
+  box-shadow:
+    0 14px 40px rgb(0 0 0 / 0.4),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+}
+[data-hud-theme="aura"] .page-title,
+[data-hud-theme="aura"] .section-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: #c7f9e4;
+  text-shadow: 0 0 16px rgb(52 211 153 / 0.4);
+}
+[data-hud-theme="aura"] .btn {
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+}
+[data-hud-theme="aura"] .btn-primary {
+  background: linear-gradient(120deg, #10b981, #38bdf8 55%, #8b5cf6);
+  box-shadow: 0 0 18px rgb(52 211 153 / 0.35);
+}
+[data-hud-theme="aura"] .hud {
+  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 0.13);
+  background: linear-gradient(180deg, rgb(7 22 22 / 0.88) 0%, rgb(4 13 14 / 0.93) 100%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.42),
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    inset 0 0 0 1px rgb(52 211 153 / 0.06);
+}
+/* Slowly drifting aurora behind the content. */
+[data-hud-theme="aura"] .hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 70% at 0% 0%, rgb(52 211 153 / 0.26) 0%, transparent 70%),
+    radial-gradient(55% 70% at 100% 0%, rgb(167 139 250 / 0.22) 0%, transparent 70%),
+    radial-gradient(70% 60% at 50% 100%, rgb(56 189 248 / 0.16) 0%, transparent 70%);
+  background-size: 160% 160%, 160% 160%, 160% 160%;
+  background-repeat: no-repeat;
+  animation: aura-drift 16s ease-in-out infinite alternate;
+}
+[data-hud-theme="aura"] .hud-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: #a7f3d0;
+  text-shadow: 0 0 12px rgb(52 211 153 / 0.45);
+}
+[data-hud-theme="aura"] .hud-tile {
+  border-radius: 12px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  background: rgb(255 255 255 / 0.04);
+}
+
+/* ---- Widget pieces per theme (rows, badges, class groups, bars, labels) ----
+   hud-row / hud-row-me / hud-badge / hud-group are set in Standings and Relative; bars are the
+   `overflow-hidden rounded-full` tracks every widget uses (their fill colours keep their meaning). */
+
+/* APEX */
+[data-hud-theme="apex"] .hud-row {
+  border-radius: 0;
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+}
+[data-hud-theme="apex"] .hud-row-me {
+  background: #c8ff00 !important;
+  color: #0a0c0d !important;
+  box-shadow: none !important;
+  font-style: italic;
+}
+[data-hud-theme="apex"] .hud-row-me .truncate {
+  color: #0a0c0d !important;
+}
+[data-hud-theme="apex"] .hud-badge {
+  border-radius: 0;
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  font-style: italic;
+}
+[data-hud-theme="apex"] .hud-group {
+  margin: 2px 6px 0;
+  border-left: 3px solid var(--badge, #c8ff00);
+  background: linear-gradient(90deg, rgb(200 255 0 / 0.1), transparent 70%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+[data-hud-theme="apex"] .hud .overflow-hidden.rounded-full {
+  border-radius: 0;
+  background-image: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.07) 0 5px, transparent 5px 7px);
+}
+[data-hud-theme="apex"] .hud .overflow-hidden.rounded-full > div {
+  border-radius: 0;
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+}
+[data-hud-theme="apex"] [data-widget-frame="inputs"] .overflow-hidden.rounded-full > div {
+  -webkit-mask-image: repeating-linear-gradient(0deg, #000 0 5px, transparent 5px 7px);
+  mask-image: repeating-linear-gradient(0deg, #000 0 5px, transparent 5px 7px);
+}
+[data-hud-theme="apex"] .hud-label {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgb(200 255 0 / 0.75);
+}
+
+/* QUANTUM */
+[data-hud-theme="quantum"] .hud-row {
+  border-radius: 2px;
+  background-image: linear-gradient(90deg, rgb(168 85 247 / 0.07), transparent 75%);
+  box-shadow: inset 0 -1px 0 rgb(167 139 250 / 0.12);
+  font-variant-numeric: tabular-nums;
+}
+[data-hud-theme="quantum"] .hud-row-me {
+  background: linear-gradient(90deg, rgb(168 85 247 / 0.6), rgb(34 211 238 / 0.32)) !important;
+  box-shadow:
+    0 0 14px rgb(168 85 247 / 0.55),
+    inset 0 0 0 1px rgb(34 211 238 / 0.65) !important;
+}
+[data-hud-theme="quantum"] .hud-badge {
+  border-radius: 3px;
+  background: rgb(5 3 26 / 0.75) !important;
+  color: var(--badge, #22d3ee) !important;
+  box-shadow:
+    inset 0 0 0 1px var(--badge, #22d3ee),
+    0 0 6px var(--badge, #22d3ee) !important;
+  font-family: var(--font-mono);
+}
+[data-hud-theme="quantum"] .hud-group {
+  margin: 2px 6px 0;
+  box-shadow: inset 0 -1px 0 rgb(34 211 238 / 0.35);
+  background: linear-gradient(90deg, rgb(34 211 238 / 0.08), transparent 60%);
+}
+[data-hud-theme="quantum"] .hud .overflow-hidden.rounded-full {
+  border-radius: 1px;
+  background-image: radial-gradient(circle, rgb(167 139 250 / 0.35) 0.8px, transparent 1.1px);
+  background-size: 4px 4px;
+}
+[data-hud-theme="quantum"] .hud .overflow-hidden.rounded-full > div {
+  border-radius: 1px;
+  filter: drop-shadow(0 0 3px rgb(168 85 247 / 0.9));
+}
+[data-hud-theme="quantum"] .hud-label {
+  font-family: var(--font-mono);
+  letter-spacing: 0.2em;
+  color: rgb(103 232 249 / 0.8);
+}
+
+/* AURA */
+[data-hud-theme="aura"] .hud-row {
+  border-radius: 999px;
+}
+[data-hud-theme="aura"] .hud-row-me {
+  background: linear-gradient(90deg, rgb(52 211 153 / 0.5), rgb(56 189 248 / 0.35) 55%, rgb(167 139 250 / 0.4)) !important;
+  box-shadow:
+    0 0 16px rgb(52 211 153 / 0.35),
+    inset 0 1px 0 rgb(255 255 255 / 0.3) !important;
+}
+[data-hud-theme="aura"] .hud-badge {
+  border-radius: 999px;
+  box-shadow: 0 0 8px var(--badge, transparent);
+}
+[data-hud-theme="aura"] .hud-group {
+  margin: 4px 10px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+}
+[data-hud-theme="aura"] .hud .overflow-hidden.rounded-full {
+  background-color: rgb(255 255 255 / 0.07);
+}
+[data-hud-theme="aura"] .hud .overflow-hidden.rounded-full > div {
+  border-radius: 999px;
+  box-shadow: 0 0 8px rgb(52 211 153 / 0.55);
+}
+[data-hud-theme="aura"] .hud-label {
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: rgb(167 243 208 / 0.72);
+}
+
+
+/* ---- Theme language for every other widget (2026-12-05) ----
+   Widgets without their own APEX/QUANTUM/AURA markup inherit the theme through the pieces they
+   all share: chips and panels (rounded*), muted uppercase labels, numbers (font-mono / font-black),
+   dividers and accent text. Widgets with bespoke designs are excluded so nothing is styled twice. */
+/* APEX */
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-md,
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-lg,
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-xl {
+  border-radius: 0;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded:not(.rounded-full) {
+  border-radius: 0;
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .uppercase.text-muted {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgb(200 255 0 / 0.75);
+}
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .font-mono,
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .font-black,
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .tabular-nums {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-white\/10,
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-b,
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-t {
+  border-color: rgb(200 255 0 / 0.2);
+}
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .text-accent {
+  color: #c8ff00;
+}
+[data-hud-theme="apex"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .hud-tile {
+  border-left: 2px solid #c8ff00;
+}
+/* QUANTUM */
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-md,
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-lg,
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-xl {
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgb(168 85 247 / 0.28);
+}
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded:not(.rounded-full) {
+  border-radius: 2px;
+}
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .uppercase.text-muted {
+  font-family: var(--font-mono);
+  letter-spacing: 0.2em;
+  color: rgb(103 232 249 / 0.8);
+}
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .font-mono,
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .font-black,
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .tabular-nums {
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 8px rgb(168 85 247 / 0.55);
+}
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-white\/10,
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-b,
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-t {
+  border-color: rgb(168 85 247 / 0.3);
+}
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .text-accent {
+  color: #22d3ee;
+  text-shadow: 0 0 8px rgb(34 211 238 / 0.6);
+}
+[data-hud-theme="quantum"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .hud-tile {
+  box-shadow: inset 0 0 0 1px rgb(34 211 238 / 0.25), 0 0 10px rgb(168 85 247 / 0.2);
+}
+/* AURA */
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-md,
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-lg,
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded-xl {
+  border-radius: 14px;
+}
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .rounded:not(.rounded-full) {
+  border-radius: 999px;
+}
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .uppercase.text-muted {
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: rgb(167 243 208 / 0.72);
+}
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .font-mono,
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .font-black,
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .tabular-nums {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 12px rgb(52 211 153 / 0.3);
+}
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-white\/10,
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-b,
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .border-t {
+  border-color: rgb(255 255 255 / 0.08);
+}
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .text-accent {
+  color: #6ee7b7;
+}
+[data-hud-theme="aura"] [data-widget-frame]:not(:is([data-widget-frame="dashboard"],[data-widget-frame="inputs"],[data-widget-frame="delta"],[data-widget-frame="laptiming"],[data-widget-frame="standings"],[data-widget-frame="relative"],[data-widget-frame="radar"],[data-widget-frame="fuel"],[data-widget-frame="tyres"])) .hud-tile {
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgb(52 211 153 / 0.1), rgb(56 189 248 / 0.05) 60%, rgb(167 139 250 / 0.08));
+}
+
+/* ---- Flags & shift lights per theme (2026-12-05): same logic/animations, themed shapes ---- */
+/* APEX: chamfered parallelogram banners with a dark stripe edge, skewed blade LEDs, lime gear */
+[data-hud-theme="apex"] .mdt-flag {
+  border-radius: 0 !important;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  box-shadow: inset 6px 0 0 rgb(0 0 0 / 0.35) !important;
+}
+[data-hud-theme="apex"] .mdt-flag-text {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+[data-hud-theme="apex"] .mdt-flag-sub {
+  font-family: var(--font-display);
+  font-style: italic;
+  text-transform: uppercase;
+}
+[data-hud-theme="apex"] .mdt-start-light {
+  border-radius: 0 !important;
+  transform: skewX(-14deg);
+  width: 1.5rem;
+}
+[data-hud-theme="apex"] .mdt-led {
+  border-radius: 0 !important;
+  transform: skewX(-18deg);
+}
+[data-hud-theme="apex"] .mdt-led.lit {
+  box-shadow: none !important;
+}
+[data-hud-theme="apex"] .mdt-shift-gear {
+  border: 0 !important;
+  border-radius: 0 !important;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  background: #c8ff00 !important;
+  color: #0a0c0d !important;
+  font-style: italic;
+  padding: 0 0.9rem;
+}
+
+/* QUANTUM: dark glass banners lit by the flag colour, glowing thin LED bars, phase-ring gear */
+[data-hud-theme="quantum"] .mdt-flag:not(.checkered) {
+  border-radius: 3px !important;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--flag) 26%, transparent), rgb(5 3 26 / 0.88) 70%) !important;
+  color: #eef0ff !important;
+  box-shadow:
+    inset 0 0 0 1px var(--flag),
+    0 0 18px color-mix(in srgb, var(--flag) 55%, transparent) !important;
+}
+[data-hud-theme="quantum"] .mdt-flag-text {
+  font-family: var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 0 10px var(--flag);
+}
+[data-hud-theme="quantum"] .mdt-flag-sub {
+  font-family: var(--font-mono);
+  color: var(--flag);
+  opacity: 1 !important;
+}
+[data-hud-theme="quantum"] .mdt-start-light {
+  background: transparent !important;
+  box-shadow: inset 0 0 0 2px rgb(167 139 250 / 0.35);
+}
+[data-hud-theme="quantum"] .mdt-start-light.lit {
+  background: radial-gradient(circle, #ff4d5e 0 35%, transparent 70%) !important;
+  box-shadow:
+    inset 0 0 0 2px #ff4d5e,
+    0 0 16px #ff4d5e;
+}
+[data-hud-theme="quantum"] .mdt-led {
+  height: 0.6rem;
+  border-radius: 1px !important;
+}
+[data-hud-theme="quantum"] .mdt-led:not(.lit) {
+  background: radial-gradient(circle, rgb(167 139 250 / 0.35) 0.8px, transparent 1.1px) 0 0 / 4px 4px !important;
+}
+[data-hud-theme="quantum"] .mdt-led.lit {
+  box-shadow: 0 0 12px var(--led), 0 0 2px #fff !important;
+}
+[data-hud-theme="quantum"] .mdt-shift-gear {
+  border-radius: 999px !important;
+  border-color: #22d3ee !important;
+  background: rgb(5 3 26 / 0.8) !important;
+  box-shadow:
+    0 0 14px rgb(168 85 247 / 0.6),
+    inset 0 0 10px rgb(34 211 238 / 0.35);
+  font-family: var(--font-mono);
+  min-width: 2.6rem;
+}
+
+/* AURA: soft glowing pills, round LED dots, orb gear */
+[data-hud-theme="aura"] .mdt-flag {
+  border-radius: 999px !important;
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--flag, #34d399) 55%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.35) !important;
+}
+[data-hud-theme="aura"] .mdt-flag-text {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+[data-hud-theme="aura"] .mdt-start-light.lit {
+  box-shadow: 0 0 18px #ff4d5e;
+}
+[data-hud-theme="aura"] .mdt-led {
+  flex: 0 0 auto !important;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 999px !important;
+  margin: 0 auto;
+}
+[data-hud-theme="aura"] .mdt-led.lit {
+  box-shadow: 0 0 14px var(--led) !important;
+}
+[data-hud-theme="aura"] .mdt-shift-gear {
+  border-radius: 999px !important;
+  border: 0 !important;
+  background: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 0.35), rgb(52 211 153 / 0.35) 45%, rgb(56 189 248 / 0.25)) !important;
+  box-shadow: 0 0 18px rgb(52 211 153 / 0.45);
+  min-width: 2.6rem;
+  font-weight: 600;
+}
+
+/* ---- Stint pace, pit box meter, multiclass traffic, damage per theme (2026-12-05) ---- */
+/* APEX */
+[data-hud-theme="apex"] .mdt-stint-bar {
+  border-radius: 0 !important;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+  -webkit-mask-image: repeating-linear-gradient(0deg, #000 0 4px, transparent 4px 6px);
+  mask-image: repeating-linear-gradient(0deg, #000 0 4px, transparent 4px 6px);
+}
+[data-hud-theme="apex"] .mdt-pitbox {
+  border-width: 0 0 0 4px !important;
+}
+[data-hud-theme="apex"] .mdt-pitbox-track {
+  border-radius: 0 !important;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+[data-hud-theme="apex"] .mdt-pitbox-fill {
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
+}
+[data-hud-theme="apex"] .mdt-traffic {
+  border-left-width: 0 !important;
+  padding-left: 1.4rem !important;
+}
+[data-hud-theme="apex"] .mdt-traffic::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  background: var(--tc);
+  clip-path: polygon(0 0, 100% 0, 40% 100%, 0 100%);
+}
+[data-hud-theme="apex"] .damage-widget .readout {
+  border-left: 2px solid #c8ff00;
+  padding-left: 6px;
+  font-family: var(--font-display);
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+[data-hud-theme="apex"] .damage-widget .readout strong {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 13px;
+}
+
+/* QUANTUM */
+[data-hud-theme="quantum"] .mdt-stint-bar {
+  border-radius: 1px !important;
+  background: linear-gradient(180deg, var(--bar), color-mix(in srgb, var(--bar) 25%, transparent)) !important;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--bar) 70%, transparent), inset 0 2px 0 rgb(255 255 255 / 0.7);
+}
+[data-hud-theme="quantum"] .mdt-pitbox {
+  border-width: 1px !important;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--stage) 16%, transparent), rgb(5 3 26 / 0.9) 60%) !important;
+}
+[data-hud-theme="quantum"] .mdt-pitbox-track {
+  border-radius: 1px !important;
+  background: radial-gradient(circle, rgb(167 139 250 / 0.4) 0.8px, transparent 1.1px) 0 0 / 4px 4px, rgb(5 3 26 / 0.8) !important;
+}
+[data-hud-theme="quantum"] .mdt-pitbox-fill {
+  box-shadow: 0 0 12px var(--stage);
+}
+[data-hud-theme="quantum"] .mdt-traffic {
+  border-left-width: 2px !important;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tc) 22%, transparent), rgb(5 3 26 / 0.9) 55%) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 60%, transparent), 0 0 18px color-mix(in srgb, var(--tc) 45%, transparent) !important;
+}
+[data-hud-theme="quantum"] .damage-widget .readout {
+  font-family: var(--font-mono);
+  letter-spacing: 0.06em;
+  background-image: radial-gradient(circle, rgb(167 139 250 / 0.45) 0.7px, transparent 1px);
+  background-size: 4px 4px;
+  background-position: 0 70%;
+  background-repeat: repeat-x;
+}
+[data-hud-theme="quantum"] .damage-widget .readout span,
+[data-hud-theme="quantum"] .damage-widget .readout strong {
+  background: rgb(11 8 38);
+  padding: 0 3px;
+}
+[data-hud-theme="quantum"] .damage-widget .readout strong {
+  text-shadow: 0 0 8px currentColor;
+}
+
+/* AURA */
+[data-hud-theme="aura"] .mdt-stint-bar {
+  border-radius: 999px !important;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--bar) 55%, transparent);
+  opacity: 0.92;
+}
+[data-hud-theme="aura"] .mdt-pitbox {
+  border-width: 0 !important;
+  border-radius: 22px !important;
+  box-shadow: 0 0 26px color-mix(in srgb, var(--stage) 45%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--stage) 55%, transparent) !important;
+}
+[data-hud-theme="aura"] .mdt-pitbox-fill {
+  border-radius: 999px;
+  box-shadow: 0 0 12px var(--stage);
+}
+[data-hud-theme="aura"] .mdt-traffic {
+  border-left-width: 0 !important;
+  border-radius: 999px !important;
+  padding-left: 1.1rem !important;
+  box-shadow: 0 0 22px color-mix(in srgb, var(--tc) 45%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--tc) 50%, transparent) !important;
+}
+[data-hud-theme="aura"] .damage-widget .readout {
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  padding: 3px 9px;
+}
+[data-hud-theme="aura"] .damage-widget .readouts {
+  gap: 6px;
+}
+[data-hud-theme="aura"] .damage-widget .readout strong {
+  text-shadow: 0 0 10px currentColor;
+}
+
+/* ---- Battle for position, broadcast ticker, spotter radio per theme (2026-12-05) ----
+   These widgets hard-code a navy panel (bg-[#06101e] etc.); per theme it becomes the theme's panel. */
+[data-hud-theme="apex"] :is(.mdt-battle, .mdt-ticker) {
+  border-radius: 0 !important;
+  border-color: rgb(200 255 0 / 0.3) !important;
+  background:
+    linear-gradient(90deg, #c8ff00 0, #c8ff00 18%, transparent 40%) top left / 100% 2px no-repeat,
+    linear-gradient(180deg, rgb(15 17 19 / 0.96), rgb(6 7 8 / 0.97)) !important;
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+}
+[data-hud-theme="apex"] .mdt-radio {
+  border-radius: 0 !important;
+  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+  padding-left: 1.4rem !important;
+  padding-right: 1.4rem !important;
+}
+[data-hud-theme="apex"] .mdt-battle-bar {
+  border-radius: 0 !important;
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+}
+[data-hud-theme="quantum"] :is(.mdt-battle, .mdt-ticker) {
+  border-radius: 4px !important;
+  border-color: rgb(168 85 247 / 0.45) !important;
+  background:
+    radial-gradient(circle, rgb(167 139 250 / 0.12) 0.8px, transparent 1.1px) 0 0 / 6px 6px,
+    linear-gradient(135deg, rgb(18 14 54 / 0.95), rgb(5 3 26 / 0.96)) !important;
+  box-shadow: 0 0 22px rgb(168 85 247 / 0.3), inset 0 0 0 1px rgb(34 211 238 / 0.18) !important;
+}
+[data-hud-theme="quantum"] .mdt-radio {
+  border-color: rgb(34 211 238 / 0.55) !important;
+  box-shadow: 0 0 18px rgb(168 85 247 / 0.45) !important;
+}
+[data-hud-theme="quantum"] .mdt-battle-bar {
+  border-radius: 1px !important;
+  box-shadow: 0 0 10px rgb(249 115 22 / 0.8);
+}
+[data-hud-theme="aura"] :is(.mdt-battle, .mdt-ticker) {
+  border-radius: 22px !important;
+  border-color: rgb(255 255 255 / 0.12) !important;
+  background: linear-gradient(135deg, rgb(12 37 33 / 0.92), rgb(7 26 23 / 0.94) 60%, rgb(30 27 75 / 0.9)) !important;
+  box-shadow: 0 0 26px rgb(52 211 153 / 0.22) !important;
+}
+[data-hud-theme="aura"] .mdt-ticker {
+  border-radius: 999px !important;
+}
+[data-hud-theme="aura"] .mdt-radio {
+  box-shadow: 0 0 22px rgb(52 211 153 / 0.35) !important;
+}
+[data-hud-theme="aura"] .mdt-battle-bar {
+  box-shadow: 0 0 12px rgb(249 115 22 / 0.6);
+}
+
+/* QUANTUM radar sweep */
+@keyframes mdt-q-sweep-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.mdt-q-sweep {
+  transform-origin: 0 0;
+  animation: mdt-q-sweep-spin 3.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hud-theme="quantum"] .hud,
+  [data-hud-theme="aura"] .hud::before {
+    animation: none;
+  }
+}
+
 /* =========================================================================
    BORDE PERIFÉRICO DELTA (VERDE SI MEJORAS, ROJO SI PIERDES) & DESTELLO BATERÍA 100%
    ========================================================================= */
@@ -1579,4 +2426,407 @@ body.companion .field {
 [data-day-phase="night"] .hud {
   transition: box-shadow 1.8s ease, border-color 1.8s ease, filter 1.8s ease;
   box-shadow: 0 6px 26px rgb(56 189 248 / 0.16), var(--hud-shadow, 0 6px 20px rgb(0 0 0 / 0.45));
+}
+
+/* =========================================================================
+   LIVE HERO (redesign 2026-12-05): studio stage, car on a reflective floor, circuit drawn in light.
+   Colours follow the theme accent (--color-accent) and the car class (--cls on .mdt-hero).
+   ========================================================================= */
+.mdt-hero {
+  --cls: var(--color-accent);
+  isolation: isolate;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, rgb(255 255 255 / 0.08));
+  border-radius: 6px;
+  background: #07090d;
+  box-shadow:
+    0 18px 50px rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.mdt-hero::after {
+  /* top accent line that fades out, plus a soft inner vignette */
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, var(--color-accent), var(--cls) 45%, transparent 85%) top / 100% 2px no-repeat,
+    radial-gradient(130% 120% at 50% 40%, transparent 55%, rgb(0 0 0 / 0.55) 100%);
+}
+.mdt-hero-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(42% 75% at 49% 58%, color-mix(in srgb, var(--cls) 30%, transparent) 0%, transparent 70%),
+    radial-gradient(35% 60% at 12% 20%, color-mix(in srgb, var(--color-accent) 16%, transparent) 0%, transparent 70%),
+    radial-gradient(30% 70% at 92% 50%, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 70%),
+    linear-gradient(180deg, #10141c 0%, #07090d 70%);
+}
+@keyframes mdt-hero-rays-spin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+.mdt-hero-rays {
+  position: absolute;
+  left: 49%;
+  top: 60%;
+  width: 1400px;
+  height: 1400px;
+  z-index: 0;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--cls) 9%, transparent) 0deg 4deg, transparent 4deg 18deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, transparent 45%);
+  mask-image: radial-gradient(circle, #000 0%, transparent 45%);
+  animation: mdt-hero-rays-spin 90s linear infinite;
+  opacity: 0.8;
+}
+.mdt-hero-floor {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  bottom: -40%;
+  height: 85%;
+  z-index: 0;
+  transform: perspective(420px) rotateX(62deg);
+  transform-origin: 50% 0%;
+  background:
+    linear-gradient(color-mix(in srgb, var(--color-accent) 22%, transparent) 1px, transparent 1px) 0 0 / 46px 46px,
+    linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 22%, transparent) 1px, transparent 1px) 0 0 / 46px 46px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 60%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 60%, transparent 100%);
+  opacity: 0.5;
+}
+@keyframes mdt-hero-sweep-kf {
+  0% {
+    transform: translateX(-60%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+.mdt-hero-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.045) 45%, rgb(255 255 255 / 0.08) 50%, rgb(255 255 255 / 0.045) 55%, transparent);
+  animation: mdt-hero-sweep-kf 9s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+.mdt-hero-watermark {
+  z-index: 1;
+  opacity: 0.05;
+  filter: blur(0.5px);
+}
+/* giant circuit in light */
+.mdt-hero-bigtrack {
+  position: absolute;
+  right: 17%;
+  top: -6%;
+  width: 40%;
+  height: 112%;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.26;
+  -webkit-mask-image: radial-gradient(60% 60% at 50% 50%, #000 40%, transparent 100%);
+  mask-image: radial-gradient(60% 60% at 50% 50%, #000 40%, transparent 100%);
+}
+.mdt-hero-bigtrack > svg {
+  position: absolute;
+  inset: 0;
+}
+.mdt-hero-bigtrack-base {
+  color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+  filter: blur(0.3px);
+}
+.mdt-hero-bigtrack-base path {
+  stroke-width: 2.5;
+}
+@keyframes mdt-hero-comet-kf {
+  from {
+    stroke-dashoffset: 1000;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.mdt-hero-comet {
+  color: var(--color-accent-hi, var(--color-accent));
+  filter: drop-shadow(0 0 6px var(--color-accent)) drop-shadow(0 0 14px var(--color-accent));
+}
+.mdt-hero-comet path {
+  stroke-width: 5;
+  stroke-dasharray: 70 930;
+  animation: mdt-hero-comet-kf 14s linear infinite;
+}
+.mdt-hero-comet.is-fast path {
+  stroke-width: 7;
+  stroke-dasharray: 90 910;
+  animation-duration: 7s;
+}
+/* identity */
+.mdt-hero-emblem {
+  position: relative;
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.015));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.12),
+    0 0 0 1px color-mix(in srgb, var(--cls) 60%, transparent),
+    0 0 26px color-mix(in srgb, var(--cls) 35%, transparent);
+  backdrop-filter: blur(6px);
+}
+@keyframes mdt-hero-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--st);
+  }
+  60% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+.mdt-hero-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 3px 10px 3px 8px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #fff;
+  background: color-mix(in srgb, var(--st) 22%, rgb(0 0 0 / 0.5));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st) 70%, transparent);
+}
+.mdt-hero-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--st);
+  animation: mdt-hero-pulse 1.8s ease-out infinite;
+}
+.mdt-hero-chip {
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent);
+}
+.mdt-hero-number {
+  font-family: var(--font-display);
+  font-size: 54px;
+  line-height: 0.82;
+  font-weight: 900;
+  font-style: italic;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--cls);
+  text-shadow: 0 0 24px color-mix(in srgb, var(--cls) 45%, transparent);
+  letter-spacing: -0.02em;
+}
+.mdt-hero-title {
+  font-family: var(--font-display);
+  font-size: 38px;
+  line-height: 0.95;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #ffffff 0%, #ffffff 55%, color-mix(in srgb, var(--color-accent) 45%, #cfd6e0) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 10px rgb(0 0 0 / 0.6));
+}
+.mdt-hero-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-fg);
+}
+.mdt-hero-track svg {
+  color: var(--color-accent);
+}
+.mdt-hero-stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 70px;
+  border-radius: 8px;
+  padding: 4px 10px 5px;
+  background: rgb(255 255 255 / 0.045);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  backdrop-filter: blur(6px);
+}
+.mdt-hero-stat span {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.mdt-hero-stat b {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.mdt-hero-stat.is-best b {
+  color: #c084fc;
+}
+/* action deck: one segmented glass bar */
+.mdt-hero-deck {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.35);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  backdrop-filter: blur(8px);
+}
+.mdt-hero-btn {
+  cursor: pointer;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+.mdt-hero-btn:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.07);
+}
+.mdt-hero-btn:active {
+  transform: translateY(1px);
+}
+.mdt-hero-btn.is-primary {
+  color: #0a0c0d;
+  background: linear-gradient(180deg, var(--color-accent-hi, var(--color-accent)), var(--color-accent));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+.mdt-hero-btn.is-warn {
+  background: var(--color-warn);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--color-warn) 45%, transparent);
+}
+.mdt-hero-btn.is-on {
+  color: #fde68a;
+  background: rgb(245 158 11 / 0.18);
+  box-shadow: inset 0 0 0 1px rgb(245 158 11 / 0.6);
+}
+/* car on the studio floor */
+.mdt-hero-backlight {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 78%;
+  height: 70%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--cls) 55%, transparent), transparent);
+  filter: blur(18px);
+  opacity: 0.75;
+}
+.mdt-hero-car {
+  filter: drop-shadow(0 18px 18px rgb(0 0 0 / 0.75)) drop-shadow(0 0 30px color-mix(in srgb, var(--cls) 25%, transparent));
+  -webkit-box-reflect: below -6px linear-gradient(transparent 62%, rgb(255 255 255 / 0.22));
+}
+/* standby: signal radar around the MDT logo */
+.mdt-hero-standby {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+@keyframes mdt-hero-ring {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+.mdt-hero-radar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 92px;
+}
+.mdt-hero-radar span {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  animation: mdt-hero-ring 2.7s ease-out infinite;
+}
+.mdt-hero-radar span:nth-child(2) {
+  animation-delay: 0.9s;
+}
+.mdt-hero-radar span:nth-child(3) {
+  animation-delay: 1.8s;
+}
+.mdt-hero-radar img {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--color-accent) 70%, transparent));
+}
+/* circuit card */
+.mdt-hero-trackcard {
+  flex-direction: column;
+  align-items: stretch;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0.015));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  backdrop-filter: blur(8px);
+}
+.mdt-hero-minitrack {
+  color: rgb(255 255 255 / 0.85);
+  filter: drop-shadow(0 0 6px rgb(255 255 255 / 0.25));
+}
+.mdt-hero-gauge {
+  margin-top: 4px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.08);
+}
+.mdt-hero-gauge > div {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #22c55e 40%, #f59e0b 70%, #ef4444);
+  background-size: 300px 100%;
+  box-shadow: 0 0 10px rgb(245 158 11 / 0.45);
+  transition: width 0.6s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mdt-hero-rays,
+  .mdt-hero-sweep,
+  .mdt-hero-comet path,
+  .mdt-hero-radar span,
+  .mdt-hero-status i {
+    animation: none;
+  }
 }

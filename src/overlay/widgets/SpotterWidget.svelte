@@ -275,7 +275,7 @@
   {:else if style === "compact"}
     <div
       class={[
-        "hud select-none transition-all duration-300 flex items-center gap-3 rounded-full border px-4 py-2 shadow-xl backdrop-blur-md",
+        "mdt-radio hud select-none transition-all duration-300 flex items-center gap-3 rounded-full border px-4 py-2 shadow-xl backdrop-blur-md",
         isDriver ? "border-amber-400/60 bg-[#1a1004]/95" : "border-white/20 bg-black/90",
         colors.glow,
         isTransmitting

@@ -9,7 +9,15 @@
   let { opts, units }: { opts: Record<string, any>; units: Units; edit: boolean } = $props();
 
   const p = $derived(live.snap?.player);
-  const style = $derived((opts.style ?? "wec") as "wec" | "ddu" | "radial" | "compact" | "classic");
+  type DashStyle = "wec" | "ddu" | "radial" | "compact" | "classic" | "apex" | "quantum" | "aura";
+  // The APEX / QUANTUM / AURA themes bring their own dashboard design (option "themeDesign", on
+  // by default); every other theme uses the style picked in the widget options.
+  const THEME_DASH: Record<string, DashStyle> = { apex: "apex", quantum: "quantum", aura: "aura" };
+  const style = $derived.by((): DashStyle => {
+    const own = THEME_DASH[config.value.general.theme];
+    if (own && (opts.themeDesign ?? true)) return own;
+    return (opts.style ?? "wec") as DashStyle;
+  });
   const rpmStyle = $derived((opts.rpmStyle ?? "leds") as "leds" | "center" | "bar");
   const showMdtLogo = $derived(opts.showMdtLogo ?? true);
   const showPedals = $derived(opts.showPedals ?? true);
@@ -202,6 +210,33 @@
   const steerDeg = $derived((p?.steering ?? 0) * 180);
   const throttlePct = $derived(Math.round((p?.throttle ?? 0) * 100));
   const brakePct = $derived(Math.round((p?.brake ?? 0) * 100));
+
+  // Shared by the APEX / QUANTUM / AURA designs.
+  const deltaText = $derived(deltaVal == null ? "±0.000" : `${deltaVal > 0 ? "+" : deltaVal < 0 ? "−" : "±"}${Math.abs(deltaVal).toFixed(3)}`);
+  const deltaColor = $derived(deltaVal == null ? "var(--color-muted)" : deltaVal < -0.005 ? "#22c55e" : deltaVal > 0.005 ? "#ff4646" : "var(--color-fg)");
+  const shiftNow = $derived(flash);
+
+  // APEX: 20 slanted blades rising like a ramp.
+  const APEX_BLADES = 20;
+  function apexBladeColor(i: number): string {
+    const f = (i + 1) / APEX_BLADES;
+    return f > 0.85 ? "#ff3b30" : f > 0.65 ? "#ffb300" : "#c8ff00";
+  }
+
+  // QUANTUM: 270° arc gauge (SVG), angles in degrees from 12 o'clock, clockwise.
+  const Q_R = 64;
+  const Q_START = -135;
+  const Q_SWEEP = 270;
+  function qPoint(deg: number, r: number): [number, number] {
+    const a = ((deg - 90) * Math.PI) / 180;
+    return [80 + r * Math.cos(a), 80 + r * Math.sin(a)];
+  }
+  function qArc(fromDeg: number, toDeg: number, r: number): string {
+    const [x0, y0] = qPoint(fromDeg, r);
+    const [x1, y1] = qPoint(toDeg, r);
+    const large = toDeg - fromDeg > 180 ? 1 : 0;
+    return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
 
   const LED_COUNT = 15;
   function ledColor(index: number, total: number): string {
@@ -871,6 +906,220 @@
         {@render chip("BB", bbText, false, "#ef4444")}
       </div>
     {/if}
+  </div>
+
+<!-- =========================================================================
+     MODE APEX (tema APEX): rampa de cuchillas, marcha en cursiva con chaflán
+     ========================================================================= -->
+{:else if style === "apex"}
+  <div class={["hud relative w-[384px] px-3.5 pt-3 pb-3", hudAlertClass]}>
+    {@render bigRotaryOverlay()}
+    {@render batteryFullBanner()}
+    {@render pitLimiterBanner()}
+
+    <!-- RPM blade ramp -->
+    <div class="flex h-[26px] items-end gap-[3px] px-1" class:animate-pulse={shiftNow}>
+      {#each { length: APEX_BLADES } as _, i}
+        {@const threshold = 0.5 + (i / APEX_BLADES) * 0.47}
+        {@const lit = rpmFrac >= threshold}
+        {@const c = shiftNow ? "#ffffff" : apexBladeColor(i)}
+        <div
+          class="flex-1 transition-colors duration-75"
+          style:height="{38 + (i / (APEX_BLADES - 1)) * 62}%"
+          style:transform="skewX(-22deg)"
+          style:background={lit ? c : "rgb(255 255 255 / 0.07)"}
+          style:box-shadow={lit ? `0 0 7px ${c}` : "none"}
+        ></div>
+      {/each}
+    </div>
+
+    <div class="mt-2.5 flex items-stretch gap-3">
+      <!-- Gear block -->
+      <div
+        class="relative grid h-[92px] w-[86px] shrink-0 place-items-center"
+        style:clip-path="polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px)"
+        style:background={shiftNow ? "#c8ff00" : isPitLimiter ? "#ffb300" : "linear-gradient(160deg, rgb(200 255 0 / 0.22), rgb(0 0 0 / 0.55))"}
+      >
+        <span class="absolute top-1 left-3.5 font-display text-[9px] font-bold tracking-[0.2em] uppercase" style:color={shiftNow || isPitLimiter ? "#0a0c0d" : "#c8ff00"}>GEAR</span>
+        <span class="hud-value font-display text-[78px] leading-none font-black italic" style:color={shiftNow || isPitLimiter ? "#0a0c0d" : "#ffffff"}>{gear}</span>
+      </div>
+
+      <!-- Speed + delta -->
+      <div class="flex min-w-0 flex-1 flex-col justify-between">
+        <div class="flex items-baseline gap-1.5">
+          <span class="hud-value font-display text-[50px] leading-none font-black italic">{spdText}</span>
+          <span class="font-display text-[12px] font-bold tracking-widest text-[#c8ff00] uppercase italic">{speedUnit(units)}</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <div
+            class="px-2 py-0.5 font-display text-[18px] font-black italic tabular-nums"
+            style:clip-path="polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%)"
+            style:background="rgb(255 255 255 / 0.06)"
+            style:color={deltaColor}
+          >
+            Δ {deltaText}
+          </div>
+          <span class="font-mono text-[12px] font-bold text-white/70 tabular-nums">{rpmText}<span class="ml-0.5 text-[9px] text-[#c8ff00]">RPM</span></span>
+        </div>
+      </div>
+
+      {#if showPedals}
+        <!-- Pedal blades -->
+        <div class="flex items-end gap-1.5">
+          {#each [{ v: p?.brake ?? 0, c: p?.absActive ? "#ffb300" : "#ff3b30", l: "B" }, { v: p?.throttle ?? 0, c: "#c8ff00", l: "T" }] as ped (ped.l)}
+            <div class="flex flex-col items-center gap-0.5">
+              <div class="relative h-[78px] w-3 overflow-hidden" style:transform="skewX(-12deg)" style:background="rgb(255 255 255 / 0.07)">
+                <div class="absolute inset-x-0 bottom-0 transition-[height] duration-75" style:height="{ped.v * 100}%" style:background={ped.c}></div>
+              </div>
+              <span class="font-display text-[9px] font-black italic" style:color={ped.c}>{ped.l}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    {@render extraRows()}
+  </div>
+
+<!-- =========================================================================
+     MODE QUANTUM (tema QUANTUM): medidor holográfico de 270°
+     ========================================================================= -->
+{:else if style === "quantum"}
+  <div class={["hud relative w-[350px] p-3", hudAlertClass]}>
+    {@render bigRotaryOverlay()}
+    {@render batteryFullBanner()}
+    {@render pitLimiterBanner()}
+
+    <div class="flex items-center gap-3">
+      <div class="relative h-[160px] w-[160px] shrink-0" class:animate-pulse={shiftNow}>
+        <svg viewBox="0 0 160 160" class="absolute inset-0">
+          <defs>
+            <linearGradient id="q-rpm" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0%" stop-color="#a855f7" />
+              <stop offset="60%" stop-color="#22d3ee" />
+              <stop offset="100%" stop-color="#e879f9" />
+            </linearGradient>
+          </defs>
+          <!-- track + RPM arc (segmented) -->
+          <path d={qArc(Q_START, Q_START + Q_SWEEP, Q_R)} fill="none" stroke="rgb(255 255 255 / 0.08)" stroke-width="9" stroke-dasharray="4 2.2" />
+          {#if rpmFrac > 0.001}
+            <path
+              d={qArc(Q_START, Q_START + Q_SWEEP * rpmFrac, Q_R)}
+              fill="none"
+              stroke={shiftNow ? "#ffffff" : "url(#q-rpm)"}
+              stroke-width="9"
+              stroke-dasharray="4 2.2"
+              style:filter="drop-shadow(0 0 4px {shiftNow ? '#ffffff' : '#a855f7'})"
+            />
+          {/if}
+          <!-- throttle (left inner) / brake (right inner) arcs -->
+          <path d={qArc(-125, -15, 50)} fill="none" stroke="rgb(34 211 238 / 0.12)" stroke-width="3.5" />
+          {#if (p?.throttle ?? 0) > 0.01}
+            <path d={qArc(-125, -125 + 110 * (p?.throttle ?? 0), 50)} fill="none" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round" />
+          {/if}
+          <path d={qArc(15, 125, 50)} fill="none" stroke="rgb(232 121 249 / 0.12)" stroke-width="3.5" />
+          {#if (p?.brake ?? 0) > 0.01}
+            <path d={qArc(125 - 110 * (p?.brake ?? 0), 125, 50)} fill="none" stroke={p?.absActive ? "#ffb300" : "#e879f9"} stroke-width="3.5" stroke-linecap="round" />
+          {/if}
+          <!-- tick marks -->
+          {#each { length: 10 } as _, i}
+            {@const deg = Q_START + (Q_SWEEP * i) / 9}
+            {@const a = qPoint(deg, 74)}
+            {@const b = qPoint(deg, 78)}
+            <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="rgb(167 139 250 / 0.55)" stroke-width="1.2" />
+          {/each}
+        </svg>
+        <div class="absolute inset-0 flex flex-col items-center justify-center">
+          <span class="font-mono text-[8px] tracking-[0.3em] text-cyan-300/80">GEAR</span>
+          <span
+            class="hud-value font-display text-[64px] leading-none font-bold"
+            style:color={isPitLimiter ? "#ffb300" : "#ffffff"}
+            style:text-shadow="0 0 18px rgb(168 85 247 / 0.9), 0 0 4px rgb(34 211 238 / 0.8)"
+          >{gear}</span>
+          <span class="font-mono text-[10px] text-white/70 tabular-nums">{rpmText}</span>
+        </div>
+      </div>
+
+      <div class="flex min-w-0 flex-1 flex-col gap-2 font-mono">
+        <div class="hud-tile px-2 py-1.5">
+          <div class="text-[9px] tracking-[0.25em] text-cyan-300/80">SPD · {speedUnit(units).toUpperCase()}</div>
+          <div class="hud-value text-[36px] leading-none font-bold text-white">{spdText}</div>
+        </div>
+        <div class="hud-tile px-2 py-1.5">
+          <div class="text-[9px] tracking-[0.25em] text-fuchsia-300/80">Δ BEST</div>
+          <div class="text-[20px] leading-none font-bold tabular-nums" style:color={deltaColor}>{deltaText}</div>
+        </div>
+        <div class="grid grid-cols-2 gap-1 text-[10px]">
+          <div class="flex justify-between rounded px-1.5 py-0.5" style:background="rgb(34 211 238 / 0.08)"><span class="text-cyan-300/80">THR</span><b class="tabular-nums">{throttlePct}</b></div>
+          <div class="flex justify-between rounded px-1.5 py-0.5" style:background="rgb(232 121 249 / 0.08)"><span class="text-fuchsia-300/80">BRK</span><b class="tabular-nums">{brakePct}</b></div>
+        </div>
+      </div>
+    </div>
+
+    {@render extraRows()}
+  </div>
+
+<!-- =========================================================================
+     MODE AURA (tema AURA): orbe de luz, línea de RPM luminosa, tipografía fina
+     ========================================================================= -->
+{:else if style === "aura"}
+  <div class={["hud relative w-[360px] px-4 pt-3.5 pb-3.5", hudAlertClass]}>
+    {@render bigRotaryOverlay()}
+    {@render batteryFullBanner()}
+    {@render pitLimiterBanner()}
+
+    <!-- Luminous RPM line -->
+    <div class="relative h-[5px] overflow-hidden rounded-full" style:background="rgb(255 255 255 / 0.08)">
+      <div
+        class="h-full rounded-full transition-[width] duration-75"
+        style:width="{rpmFrac * 100}%"
+        style:background={shiftNow ? "#ffffff" : "linear-gradient(90deg, #34d399, #38bdf8 55%, #a78bfa 85%, #f472b6)"}
+        style:box-shadow={shiftNow ? "0 0 16px #ffffff" : "0 0 12px rgb(52 211 153 / 0.7)"}
+      ></div>
+    </div>
+
+    <div class="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+      <div class="flex flex-col">
+        <span class="hud-value text-[44px] leading-none font-light tracking-tight">{spdText}</span>
+        <span class="mt-1 text-[10px] font-semibold tracking-[0.28em] text-emerald-200/70 uppercase">{speedUnit(units)}</span>
+      </div>
+
+      <!-- Gear orb -->
+      <div
+        class="relative grid h-[88px] w-[88px] place-items-center rounded-full"
+        style:background={isPitLimiter
+          ? "radial-gradient(circle at 50% 40%, rgb(255 179 0 / 0.5), rgb(255 179 0 / 0.08) 70%)"
+          : "radial-gradient(circle at 50% 35%, rgb(52 211 153 / 0.42), rgb(56 189 248 / 0.14) 55%, rgb(167 139 250 / 0.06) 75%, transparent 76%)"}
+        style:box-shadow={shiftNow ? "0 0 30px #ffffff, inset 0 0 18px #ffffff" : "0 0 26px rgb(52 211 153 / 0.35), inset 0 0 0 1px rgb(255 255 255 / 0.16)"}
+      >
+        <span class="hud-value text-[60px] leading-none font-semibold text-white" style:text-shadow="0 0 14px rgb(167 243 208 / 0.8)">{gear}</span>
+      </div>
+
+      <div class="flex flex-col items-end gap-1.5">
+        <span
+          class="rounded-full px-2.5 py-0.5 text-[15px] font-semibold tabular-nums"
+          style:background="rgb(255 255 255 / 0.06)"
+          style:box-shadow="inset 0 0 0 1px rgb(255 255 255 / 0.1)"
+          style:color={deltaColor}
+        >{deltaText}</span>
+        <span class="text-[12px] font-light text-white/75 tabular-nums">{rpmText} <span class="text-[9px] tracking-[0.2em] text-violet-200/70">RPM</span></span>
+      </div>
+    </div>
+
+    {#if showPedals}
+      <div class="mt-3 grid grid-cols-2 gap-3">
+        {#each [{ v: p?.throttle ?? 0, c: "#34d399", l: "ACELERADOR" }, { v: p?.brake ?? 0, c: p?.absActive ? "#fbbf24" : "#f472b6", l: "FRENO" }] as ped (ped.l)}
+          <div class="flex flex-col gap-1">
+            <div class="h-[3px] overflow-hidden rounded-full" style:background="rgb(255 255 255 / 0.08)">
+              <div class="h-full rounded-full transition-[width] duration-75" style:width="{ped.v * 100}%" style:background={ped.c} style:box-shadow="0 0 8px {ped.c}"></div>
+            </div>
+            <span class="text-[8px] font-semibold tracking-[0.3em] text-white/50">{ped.l}</span>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {@render extraRows()}
   </div>
 
 <!-- =========================================================================

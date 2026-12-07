@@ -506,6 +506,10 @@ fn handle_client(
         return send_response(&mut stream, "200 OK", "application/json", body);
     }
 
+    if clean_path.starts_with("/__remote/") {
+        return handle_remote(&mut stream, app, clean_path, &header_str, &body_bytes);
+    }
+
     if clean_path == "/__streamer_cmd" {
         let state = app.state::<AppState>();
         let mut action = String::new();
@@ -1060,6 +1064,100 @@ fn handle_client(
     }
 
     send_response(&mut stream, "404 Not Found", "text/plain", b"Not Found")
+}
+
+// ---------------------------------------------------------------- remote pit wall control
+//
+// A phone or tablet on the pit wall view can change LMU's pit menu and the car's electronics. Off
+// until the driver turns it on in MDT, and every call needs the secret code that only the pit wall
+// link shown in MDT carries (this server answers any web page, so a page in a browser on the same
+// network must not be able to change the stop).
+
+/// The driver allowed remote control (set from the main window, see `set_remote_control`).
+pub static REMOTE_CONTROL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Secret code of the pit wall link, kept in the data folder so a phone keeps working after restarts.
+pub fn remote_token(data_dir: &std::path::Path) -> String {
+    let path = data_dir.join("remote_token.txt");
+    if let Ok(t) = std::fs::read_to_string(&path) {
+        let t = t.trim().to_string();
+        if t.len() >= 16 {
+            return t;
+        }
+    }
+    let mut bytes = [0u8; 12];
+    let _ = getrandom::fill(&mut bytes);
+    let t: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let _ = std::fs::write(&path, &t);
+    t
+}
+
+#[tauri::command]
+pub fn set_remote_control(enabled: bool) {
+    REMOTE_CONTROL.store(enabled, Ordering::Release);
+}
+
+#[tauri::command]
+pub fn remote_control_token(state: tauri::State<AppState>) -> String {
+    remote_token(&state.data_dir)
+}
+
+fn handle_remote(stream: &mut TcpStream, app: &AppHandle, path: &str, headers: &str, body: &[u8]) -> std::io::Result<()> {
+    let reply = |stream: &mut TcpStream, status: &str, v: Value| send_response(stream, status, "application/json", &serde_json::to_vec(&v).unwrap_or_default());
+    let enabled = REMOTE_CONTROL.load(Ordering::Acquire);
+    if path == "/__remote/status" {
+        return reply(stream, "200 OK", json!({ "enabled": enabled }));
+    }
+    if !enabled {
+        return reply(stream, "403 Forbidden", json!({ "ok": false, "error": "El control desde el pit wall está desactivado en MDT (Ajustes → Volante)." }));
+    }
+    let state = app.state::<AppState>();
+    let token = remote_token(&state.data_dir);
+    let sent = headers
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("x-mdt-token")).map(|(_, v)| v.trim().to_string()))
+        .unwrap_or_default();
+    if sent != token {
+        return reply(stream, "403 Forbidden", json!({ "ok": false, "error": "Código del pit wall no válido: abre el enlace o QR que muestra MDT." }));
+    }
+    let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let result: Result<Value, String> = match path {
+        "/__remote/pit" => tauri::async_runtime::block_on(async {
+            let menu = crate::lmu_pit::lmu_pit_menu().await?;
+            let estimate = crate::lmu_pit::lmu_pitstop_estimate().await.ok();
+            Ok(json!({ "menu": menu, "estimate": estimate }))
+        }),
+        "/__remote/pit_set" => {
+            let pmc = body.get("pmc").and_then(Value::as_i64).unwrap_or(-1);
+            let setting = body.get("setting").and_then(Value::as_i64);
+            let step = body.get("step").and_then(Value::as_i64);
+            tauri::async_runtime::block_on(crate::lmu_pit::lmu_pit_menu_set(pmc, setting, step)).map(|menu| {
+                // The driver hears what the pit wall changed (main window, lib/remoteControl).
+                let _ = app.emit_to("main", "remote-pit-changed", pmc);
+                json!({ "menu": menu })
+            })
+        }
+        "/__remote/engineer" => {
+            let _ = app.emit_to("main", "remote-engineer", body.clone());
+            Ok(json!({ "queued": true }))
+        }
+        "/__remote/profiles" => {
+            let names: Vec<String> = std::fs::read_to_string(&state.config_path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|c| c.pointer("/aiEngineer/elecProfiles").and_then(Value::as_object).map(|o| o.keys().cloned().collect()))
+                .unwrap_or_default();
+            Ok(json!({ "profiles": names }))
+        }
+        _ => Err("Ruta desconocida".into()),
+    };
+    match result {
+        Ok(mut v) => {
+            v["ok"] = Value::Bool(true);
+            reply(stream, "200 OK", v)
+        }
+        Err(e) => reply(stream, "200 OK", json!({ "ok": false, "error": e })),
+    }
 }
 
 fn send_response(

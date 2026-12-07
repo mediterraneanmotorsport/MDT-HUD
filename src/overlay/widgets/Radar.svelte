@@ -1,6 +1,6 @@
 <script lang="ts">
   import { scale } from "svelte/transition";
-  import type { Units } from "../../lib/config.svelte";
+  import { config, themeVariant, type Units } from "../../lib/config.svelte";
   import { classColor } from "../../lib/format";
   import { useLive } from "../../lib/live.svelte";
 
@@ -9,6 +9,8 @@
   let { opts, edit }: { opts: Record<string, any>; units: Units; edit: boolean } = $props();
 
   const range = $derived(opts.range ?? 14);
+  const tv = $derived(themeVariant(config.value.general.theme));
+  const alertCol = (lvl: number, warm: string, hot: string) => (lvl === 2 ? hot : lvl === 1 ? warm : "transparent");
   const autoHide = $derived(opts.autoHide ?? false);
   const showBackground = $derived(opts.showBackground ?? true);
   const showRings = $derived(opts.showRings ?? true);
@@ -166,6 +168,90 @@
     style:width="{SIZE}px"
     style:height="{SIZE}px"
   >
+    {#if tv === "apex"}
+      <svg width={SIZE - 16} height={SIZE - 16} viewBox="-{HALF} -{HALF} {SIZE} {SIZE}" class="overflow-visible">
+        {#if showRings}
+          {#each [-0.5, 0, 0.5] as k}
+            <line x1="-{HALF - 10}" y1={k * (HALF - 10)} x2={HALF - 10} y2={k * (HALF - 10)} stroke="rgb(200 255 0 / 0.1)" stroke-width="1" />
+          {/each}
+          <line x1="0" y1="-{HALF - 10}" x2="0" y2={HALF - 10} stroke="rgb(200 255 0 / 0.1)" stroke-width="1" />
+        {/if}
+        <!-- side alert blade stacks -->
+        {#each [-1, 1] as side}
+          {@const lvl = side < 0 ? state.leftAlert : state.rightAlert}
+          {#each { length: 5 } as _, k}
+            <rect x={side * (HALF - 12) - 3} y={-30 + k * 13} width="6" height="10" transform="skewY({side * -20})" fill={lvl > 0 && k >= 2 - lvl && k <= 2 + lvl ? alertCol(lvl, "#ffb300", "#ff3b30") : "rgb(255 255 255 / 0.08)"} />
+          {/each}
+        {/each}
+        <!-- player: lime arrowhead -->
+        <path d="M 0 -16 L 9 12 L 0 6 L -9 12 Z" fill="#c8ff00" stroke="#0a0c0d" stroke-width="1.2" />
+        {#each smoothBlips as b (b.id)}
+          {@const cx = b.lat * pxPerMeter}
+          {@const cy = -b.lon * pxPerMeter}
+          {@const overlap = Math.abs(b.lon) <= 3.2 && Math.abs(b.lat) <= 6.5}
+          <path d="M -5 -13 L 7 -13 L 5 13 L -7 13 Z" transform="translate({cx.toFixed(2)}, {cy.toFixed(2)})" fill={overlap ? "#ff3b30" : b.color} stroke={overlap ? "#ffffff" : "#0a0c0d"} stroke-width={overlap ? 1.6 : 1} />
+        {/each}
+      </svg>
+    {:else if tv === "quantum"}
+      <svg width={SIZE - 16} height={SIZE - 16} viewBox="-{HALF} -{HALF} {SIZE} {SIZE}" class="overflow-visible">
+        <defs>
+          <linearGradient id="q-sweep" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="rgb(34 211 238 / 0)" />
+            <stop offset="100%" stop-color="rgb(34 211 238 / 0.35)" />
+          </linearGradient>
+        </defs>
+        {#if showRings}
+          {#each [1, 0.66, 0.33] as k}
+            <circle cx="0" cy="0" r={(HALF - 8) * k} fill="none" stroke="rgb(167 139 250 / 0.35)" stroke-width="1" stroke-dasharray="1 4" />
+          {/each}
+          {#each { length: 24 } as _, k}
+            {@const ang = (k / 24) * Math.PI * 2}
+            <line x1={Math.cos(ang) * (HALF - 8)} y1={Math.sin(ang) * (HALF - 8)} x2={Math.cos(ang) * (HALF - 13)} y2={Math.sin(ang) * (HALF - 13)} stroke="rgb(34 211 238 / 0.4)" stroke-width="1" />
+          {/each}
+          <!-- rotating sweep -->
+          <g class="mdt-q-sweep">
+            <path d="M 0 0 L {HALF - 8} 0 A {HALF - 8} {HALF - 8} 0 0 0 {(HALF - 8) * Math.cos(-0.6)} {(HALF - 8) * Math.sin(-0.6)} Z" fill="url(#q-sweep)" />
+          </g>
+        {/if}
+        {#each [-1, 1] as side}
+          {@const lvl = side < 0 ? state.leftAlert : state.rightAlert}
+          {#if lvl > 0}
+            <path d={side < 0 ? "M -54 -42 A 68 68 0 0 0 -54 42" : "M 54 -42 A 68 68 0 0 1 54 42"} fill="none" stroke={lvl === 2 ? "#e879f9" : "#a855f7"} stroke-width={lvl === 2 ? 5 : 3} stroke-dasharray="6 3" style:filter="drop-shadow(0 0 5px {lvl === 2 ? '#e879f9' : '#a855f7'})" />
+          {/if}
+        {/each}
+        <rect x="-7" y="-14" width="14" height="28" rx="2" fill="rgb(5 3 26 / 0.8)" stroke="#22d3ee" stroke-width="1.6" style:filter="drop-shadow(0 0 4px #22d3ee)" />
+        <path d="M -4 -9 L 0 -12 L 4 -9" fill="none" stroke="#22d3ee" stroke-width="1.2" />
+        {#each smoothBlips as b (b.id)}
+          {@const cx = b.lat * pxPerMeter}
+          {@const cy = -b.lon * pxPerMeter}
+          {@const overlap = Math.abs(b.lon) <= 3.2 && Math.abs(b.lat) <= 6.5}
+          <rect x="-6.5" y="-13" width="13" height="26" rx="2" transform="translate({cx.toFixed(2)}, {cy.toFixed(2)})" fill="rgb(5 3 26 / 0.6)" stroke={overlap ? "#e879f9" : b.color} stroke-width={overlap ? 2.2 : 1.4} style:filter="drop-shadow(0 0 4px {overlap ? '#e879f9' : b.color})" />
+        {/each}
+      </svg>
+    {:else if tv === "aura"}
+      <svg width={SIZE - 16} height={SIZE - 16} viewBox="-{HALF} -{HALF} {SIZE} {SIZE}" class="overflow-visible">
+        <defs>
+          <radialGradient id="aura-l"><stop offset="0%" stop-color="currentColor" stop-opacity="0.75" /><stop offset="100%" stop-color="currentColor" stop-opacity="0" /></radialGradient>
+        </defs>
+        {#if showRings}
+          <circle cx="0" cy="0" r={HALF - 8} fill="none" stroke="rgb(255 255 255 / 0.08)" stroke-width="1" />
+          <circle cx="0" cy="0" r={(HALF - 8) * 0.5} fill="none" stroke="rgb(255 255 255 / 0.06)" stroke-width="1" />
+        {/if}
+        {#each [-1, 1] as side}
+          {@const lvl = side < 0 ? state.leftAlert : state.rightAlert}
+          {#if lvl > 0}
+            <ellipse cx={side * (HALF - 14)} cy="0" rx="22" ry="50" fill="url(#aura-l)" style:color={lvl === 2 ? "#f472b6" : "#fbbf24"} />
+          {/if}
+        {/each}
+        <rect x="-7" y="-14" width="14" height="28" rx="7" fill="#34d399" style:filter="drop-shadow(0 0 6px #34d399)" />
+        {#each smoothBlips as b (b.id)}
+          {@const cx = b.lat * pxPerMeter}
+          {@const cy = -b.lon * pxPerMeter}
+          {@const overlap = Math.abs(b.lon) <= 3.2 && Math.abs(b.lat) <= 6.5}
+          <rect x="-6.5" y="-13" width="13" height="26" rx="6.5" transform="translate({cx.toFixed(2)}, {cy.toFixed(2)})" fill={overlap ? "#f472b6" : b.color} opacity="0.9" style:filter="drop-shadow(0 0 6px {overlap ? '#f472b6' : b.color})" />
+        {/each}
+      </svg>
+    {:else}
     <svg width={SIZE - 16} height={SIZE - 16} viewBox="-{HALF} -{HALF} {SIZE} {SIZE}" class="overflow-visible">
       {#if showRings}
         <circle cx="0" cy="0" r={HALF - 8} fill="none" stroke="rgb(255 255 255 / 0.08)" stroke-width="1" />
@@ -229,5 +315,6 @@
         />
       {/each}
     </svg>
+    {/if}
   </div>
 {/if}

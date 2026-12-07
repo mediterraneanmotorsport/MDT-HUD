@@ -12,8 +12,11 @@ export interface RankedLap {
 
 export type Page = "live" | "livestream" | "overlays" | "dashstudio" | "fx" | "sessions" | "analysis" | "records" | "rankings" | "schedule" | "settings";
 
+// Dev browser preview: `?page=fx` opens that page directly (screenshots).
+const devPage = import.meta.env.DEV ? (new URLSearchParams(location.search).get("page") as Page | null) : null;
+
 class Nav {
-  page = $state<Page>("live");
+  page = $state<Page>(devPage ?? "live");
   /** Session opened in the Sessions page. */
   sessionId = $state<number | null>(null);
   /** Laps loaded in the Analysis page. */

@@ -97,6 +97,11 @@
         fg: "#fff",
       });
     }
+    // Edit mode / app preview with no live flag: show real-looking sample banners, not a placeholder.
+    if (edit && !banners.length && !lights) {
+      banners.push({ id: "demo-yel", text: "Bandera amarilla", sub: "S2", bg: "#ffd400", fg: "#111", shimmer: true });
+      banners.push({ id: "demo-blue", text: "Bandera azul", sub: "Cede el paso", bg: "#1d6cf2", fg: "#fff", shimmer: true });
+    }
     return { banners, lights };
   });
 </script>
@@ -109,7 +114,7 @@
         class="hud flex justify-center gap-2 p-2.5"
       >
         {#each Array(view.lights.total) as _, i}
-          <div class="h-7 w-7 rounded-full transition-colors duration-75" style:background={i < view.lights.lit ? "#e3101f" : "rgb(255 255 255 / 0.1)"}></div>
+          <div class="mdt-start-light h-7 w-7 rounded-full transition-colors duration-75" class:lit={i < view.lights.lit} style:background={i < view.lights.lit ? "#e3101f" : "rgb(255 255 255 / 0.1)"}></div>
         {/each}
       </div>
     {/if}
@@ -118,7 +123,7 @@
         <div
           transition:scale={animate ? { start: 0.85, duration: 220 } : { duration: 0 }}
           class={[
-            "flex items-center justify-between rounded-[10px] px-2 py-1.5 shadow-lg",
+            "mdt-flag flex items-center justify-between rounded-[10px] px-2 py-1.5 shadow-lg",
             b.pattern,
             animate && "mdt-anim-flag-expand",
           ]}
@@ -131,20 +136,18 @@
         <div
           transition:scale={animate ? { start: 0.85, duration: 220 } : { duration: 0 }}
           class={[
-            "relative overflow-hidden flex items-baseline justify-between rounded-[10px] px-4 py-2 shadow-lg",
+            "mdt-flag relative overflow-hidden flex items-baseline justify-between rounded-[10px] px-4 py-2 shadow-lg",
             animate && "mdt-anim-flag-expand",
             animate && b.shimmer && "mdt-shimmer-loop",
           ]}
           style:background={b.bg}
           style:color={b.fg}
+          style:--flag={b.bg}
         >
-          <span class="text-[17px] font-bold">{b.text}</span>
-          {#if b.sub}<span class="text-sm font-semibold opacity-75">{b.sub}</span>{/if}
+          <span class="mdt-flag-text text-[17px] font-bold">{b.text}</span>
+          {#if b.sub}<span class="mdt-flag-sub text-sm font-semibold opacity-75">{b.sub}</span>{/if}
         </div>
       {/if}
     {/each}
-    {#if edit && !view.banners.length && !view.lights}
-      <div class="hud px-4 py-2 text-[17px] font-bold text-muted">Banderas</div>
-    {/if}
   </div>
 {/if}

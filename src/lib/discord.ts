@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isNativeTauri } from "./api";
-import { renderSessionSummaryBlob } from "./exportSessionImage";
+import { renderSessionSummaryBlob, renderSessionSummaryGif } from "./exportSessionImage";
 import { config } from "./config.svelte";
 import type { LapRecord, SessionSummary } from "./types";
 import { dateTime, lapTime } from "./format";
@@ -11,6 +11,9 @@ export interface DiscordPostResult {
 }
 
 export const DEFAULT_BOT_NAME = "Ingeniera MDT";
+
+/** Discord's attachment limit for webhooks is 10 MB; keep a margin. */
+const MAX_UPLOAD_BYTES = 9.5 * 1024 * 1024;
 
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -55,7 +58,22 @@ export async function sendSessionToDiscord(
       `📅 **Fecha:** ${dateTime(session.startedAt)}`;
 
     const botName = config.value.discord?.botName?.trim() || DEFAULT_BOT_NAME;
-    const blob = await renderSessionSummaryBlob(session, laps, config.value.general.units);
+    // Animated card (GIF, Discord autoplays it) unless disabled; the PNG still is the fallback.
+    let blob: Blob | null = null;
+    let ext = "png";
+    if (config.value.discord?.animatedCard !== false) {
+      try {
+        const gif = await renderSessionSummaryGif(session, laps, config.value.general.units);
+        if (gif.size < MAX_UPLOAD_BYTES) {
+          blob = gif;
+          ext = "gif";
+        }
+      } catch (e) {
+        console.warn("[Discord] GIF animado no disponible, se envía PNG:", e);
+      }
+    }
+    if (!blob) blob = await renderSessionSummaryBlob(session, laps, config.value.general.units);
+    const filename = `mdt-session-${session.id}.${ext}`;
 
     if (isNativeTauri()) {
       const imagePngBase64 = await blobToBase64(blob);
@@ -64,7 +82,7 @@ export async function sendSessionToDiscord(
         username: botName,
         content,
         imagePngBase64,
-        filename: `mdt-session-${session.id}.png`,
+        filename,
       });
       return { ok: true };
     }
@@ -75,7 +93,7 @@ export async function sendSessionToDiscord(
     const formData = new FormData();
     formData.append("username", botName);
     formData.append("content", content);
-    formData.append("file", blob, `mdt-session-${session.id}.png`);
+    formData.append("file", blob, filename);
     const res = await fetch(customUrl, { method: "POST", body: formData });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");

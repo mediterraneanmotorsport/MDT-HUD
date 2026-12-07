@@ -82,11 +82,12 @@
 {#if visible}
   <div
     class={[
-      "hud w-[310px] border-2 p-3 shadow-2xl transition-all",
+      "mdt-pitbox hud w-[310px] border-2 p-3 shadow-2xl transition-all",
       stageInfo.pulse && "animate-pulse",
     ]}
     style:border-color={stageInfo.color}
     style:box-shadow="0 0 22px {stageInfo.color}44"
+    style:--stage={stageInfo.color}
   >
     <div class="flex items-center justify-between">
       <span class="font-display text-xs font-black tracking-wider uppercase" style:color={stageInfo.color}>
@@ -98,9 +99,9 @@
     </div>
 
     <!-- Visual approach / stop bar -->
-    <div class="relative mt-2 h-3.5 w-full overflow-hidden rounded-full bg-black/60 ring-1 ring-white/15">
+    <div class="mdt-pitbox-track relative mt-2 h-3.5 w-full overflow-hidden rounded-full bg-black/60 ring-1 ring-white/15">
       <div
-        class="h-full transition-all duration-100"
+        class="mdt-pitbox-fill h-full transition-all duration-100"
         style:width="{stageInfo.pct}%"
         style:background={stageInfo.color}
       ></div>

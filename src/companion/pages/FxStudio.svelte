@@ -21,7 +21,9 @@
   } from "../../lib/config.svelte";
   import { soundFx, type SoundFxTestKind } from "../../lib/soundFx.svelte";
   import { wheelControl } from "../../lib/wheelControl.svelte";
+  import DlssNrCard from "../components/DlssNrCard.svelte";
   import LutGeneratorCard from "../components/LutGeneratorCard.svelte";
+  import FxSection from "../components/FxSection.svelte";
   import Toggle from "../components/Toggle.svelte";
 
   let activeTab = $state<"visual" | "audio3d" | "sound">("visual");
@@ -140,6 +142,7 @@
     lutName: string;
     lutSize: number;
     lastError: string;
+    realismNet?: string;
   }>({ running: false, fps: 0, lutName: "", lutSize: 0, lastError: "" });
 
   let statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -152,6 +155,8 @@
   }
 
   const fx = $derived(config.value.general.onboardFx ?? DEFAULT_ONBOARD_FX);
+  // Realismo IA render scale: 0 / unset = Auto (training scale of the models).
+  const realismAuto = $derived(!(Number(fx.realismScale ?? 0) >= 0.01));
 
   function pushNativeFx(f: OnboardFxConfig) {
     if (!isNativeTauri()) return;
@@ -229,6 +234,48 @@
         surfaceBlur: f.surfaceBlur ?? 0.0,
         dpxFilm: f.dpxFilm ?? 0.0,
         vhsRf: f.vhsRf ?? 0.0,
+        filmicBleach: f.filmicBleach ?? 0.0,
+        sepiaStrength: f.sepiaStrength ?? 0.0,
+        sepiaR: f.sepiaR ?? 1.0,
+        sepiaG: f.sepiaG ?? 1.0,
+        sepiaB: f.sepiaB ?? 1.0,
+        lrRedSat: f.lrRedSat ?? 0.0,
+        lrRedExp: f.lrRedExp ?? 0.0,
+        lrGreenSat: f.lrGreenSat ?? 0.0,
+        lrGreenExp: f.lrGreenExp ?? 0.0,
+        lrBlueSat: f.lrBlueSat ?? 0.0,
+        lrBlueExp: f.lrBlueExp ?? 0.0,
+        lrYellowSat: f.lrYellowSat ?? 0.0,
+        lrYellowExp: f.lrYellowExp ?? 0.0,
+        lrAquaHue: f.lrAquaHue ?? 0.0,
+        lrBlackLevel: f.lrBlackLevel ?? 0.0,
+        realismAi: f.realismAi ?? 0.0,
+        realismLight: f.realismLight ?? 1.0,
+        realismTexture: f.realismTexture ?? 1.0,
+        realismQuality: f.realismQuality ?? 0,
+        realismScale: f.realismScale ?? 0,
+        realismStability: f.realismStability ?? 0.85,
+        realismSmooth: f.realismSmooth ?? 2,
+        realismShadows: f.realismShadows ?? 1.0,
+        realismHighlights: f.realismHighlights ?? 1.0,
+        realismGloss: f.realismGloss ?? 0.0,
+        realismMicro: f.realismMicro ?? 0.0,
+        realismColor: f.realismColor ?? 0.0,
+        realismSky: f.realismSky ?? 1.0,
+        realismSkyBlue: f.realismSkyBlue ?? 0.0,
+        realismRolloff: f.realismRolloff ?? 0.0,
+        realismVeil: f.realismVeil ?? 0.0,
+        realismHaze: f.realismHaze ?? 0.0,
+        realismModel: f.realismModel ?? 0,
+        realismLocalTone: f.realismLocalTone ?? 1,
+        realismGlobalTone: f.realismGlobalTone ?? 1,
+        realismNeuralColour: f.realismNeuralColour ?? 1,
+        realismPasses: f.realismPasses ?? 1,
+        realismHalo: f.realismHalo ?? 0,
+        realismBlack: f.realismBlack ?? 1,
+        realismUpsample: f.realismUpsample ?? 0,
+        realismReflect: f.realismReflect ?? 1,
+        realismSun: f.realismSun ?? 1,
       },
     }).catch(() => {});
   }
@@ -244,56 +291,89 @@
   }
 
   let cubeLuts = $state<{ name: string; path: string }[]>([]);
-  let libraryPresets = $state<{ name: string; category: string; path: string }[]>([]);
-  let libSearch = $state("");
-  let libCategory = $state("ALL");
-  let activeLibraryPreset = $state("");
   let newPresetName = $state("");
   let renamingPresetId = $state<string | null>(null);
   let renamingText = $state("");
 
-  async function refreshLibraryPresets() {
-    if (!isNativeTauri()) return;
-    try {
-      libraryPresets = await invoke<{ name: string; category: string; path: string }[]>("list_fx_preset_files");
-    } catch {}
+  // ---- Per-section ON/OFF (FxSection.svelte) ----
+  // Each section lists its fields and their neutral value. OFF = remember the current values in
+  // fx.sectionOff[id] and set the neutral ones (the engine skips a pass whose value is 0); ON =
+  // restore them. So the FPS of each block can be compared by switching it.
+  type Neutral = Record<string, number | boolean>;
+  const neutralOf = (keys: string[], extra: Neutral = {}): Neutral =>
+    Object.fromEntries(
+      keys.map((k) => [k, k in extra ? extra[k] : ((CLEAN_FX_SLIDERS as Record<string, number | boolean>)[k] ?? 0)]),
+    );
+  const NEXTGEN_KEYS = ["lumenGi", "lumenSkyBounce", "broadcastSensor", "dirtyLens", "starburst", "wetReflections", "deband", "surfaceBlur", "dpxFilm", "vhsRf", "fxaaAntialias", "taaAntialias", "pyramidalBloom", "grassRealism", "skyRealism", "sunGodRays", "film35mm", "heatHaze", "longExposure", "temporalMotionBlur", "cinematicDof"];
+  const LIGHTING_KEYS = ["agxTonemap", "giBounce", "proMist", "localHdr", "highlightRolloff", "splitShadowCool", "splitHighlightWarm", "shadowDepth"];
+  const GRADING_KEYS = ["acesTonemap", "dehaze", "exposure", "lift", "gamma", "gain", "contrast", "vibrance", "saturation", "brightness", "warmth", "tint"];
+  const OPTICS_KEYS = ["casSharpen", "clarity", "bloom", "halation", "anamorphicFlare", "lensDistortion", "chromaticAberration", "speedBlur", "vignette", "filmGrain", "visorDirt", "scanlines"];
+  const DYNAMIC_KEYS = ["autoWeatherTimeFx", "autoExposure", "gforceShift", "rpmVibration", "speedVignette", "cameraShake", "gForceVignette", "visorFrame", "rainDrops", "recBadge"];
+  const SECTION_NEUTRAL: Record<string, Neutral> = {
+    compare: { splitScreen: 0 },
+    color: { linearColorSpace: false, colorSpace: 0 },
+    lut: { lutStrength: 0 },
+    nextgen: neutralOf(NEXTGEN_KEYS),
+    lighting: neutralOf(LIGHTING_KEYS),
+    realism: { realismAi: 0 },
+    grading: neutralOf(GRADING_KEYS),
+    optics: neutralOf(OPTICS_KEYS),
+    dynamic: Object.fromEntries(DYNAMIC_KEYS.map((k) => [k, false])),
+  };
+
+  const sectionOn = (id: string) => !fx.sectionOff?.[id];
+
+  /** Effects of the section that are doing something (value differs from neutral). */
+  function sectionActive(id: string): number {
+    const cur = fx as unknown as Record<string, unknown>;
+    return Object.entries(SECTION_NEUTRAL[id]).filter(([k, v]) => {
+      const c = cur[k];
+      if (typeof v === "boolean") return Boolean(c) !== v;
+      return Math.abs(Number(c ?? v) - v) > 0.001;
+    }).length;
   }
 
-  async function applyLibraryPreset(entry: { name: string; category: string; path: string }) {
-    if (!isNativeTauri()) return;
-    try {
-      const text = await invoke<string>("read_fx_preset_file", { path: entry.path });
-      const parsed = JSON.parse(text);
-      const data = parsed?.fx ?? parsed;
-      if (!data || typeof data !== "object") throw new Error("Formato no válido");
-      const target = ensureFx();
-      Object.assign(target, CLEAN_FX_SLIDERS, data);
-      target.preset = "custom";
-      target.enabled = true;
-      activeLibraryPreset = entry.name;
-      saveConfig();
-      pushNativeFx(target);
-      ioStatus = `✓ Aplicado ${entry.name}`;
-      setTimeout(() => (ioStatus = ""), 2500);
-    } catch (err) {
-      ioStatus = `✗ ${String(err)}`;
-      setTimeout(() => (ioStatus = ""), 3500);
+  function setSection(id: string, on: boolean) {
+    const target = ensureFx();
+    const cur = target as unknown as Record<string, number | boolean>;
+    const offMap = { ...(target.sectionOff ?? {}) };
+    if (on) {
+      Object.assign(cur, offMap[id] ?? {});
+      delete offMap[id];
+    } else {
+      if (offMap[id]) return;
+      const neutral = SECTION_NEUTRAL[id];
+      offMap[id] = Object.fromEntries(Object.keys(neutral).map((k) => [k, cur[k] ?? neutral[k]]));
+      Object.assign(cur, neutral);
+    }
+    target.sectionOff = offMap;
+    saveConfig();
+    pushNativeFx(target);
+  }
+
+  /** Presets replace the values: every section is ON again with the preset's look. */
+  function clearSectionsOff(target: OnboardFxConfig, ids?: string[]) {
+    if (!target.sectionOff) return;
+    if (!ids) {
+      target.sectionOff = {};
+      return;
+    }
+    const offMap = { ...target.sectionOff };
+    for (const id of ids) delete offMap[id];
+    target.sectionOff = offMap;
+  }
+
+  /** DLSS 5 NR keeps its own config: its section switch drives dlssNr.enabled directly. */
+  function setDlssEnabled(on: boolean) {
+    const d = config.value.general.dlssNr;
+    if (!d) return;
+    d.enabled = on;
+    if (on && !fx.enabled) updateField("enabled", true);
+    saveConfig();
+    if (isNativeTauri()) {
+      void invoke("update_dlssnr_config", { config: { ...d } }).catch(() => {});
     }
   }
-
-  const libCategories = $derived([
-    "ALL",
-    ...Array.from(new Set(libraryPresets.map((p) => p.category))).sort(),
-  ]);
-
-  const filteredLibraryPresets = $derived(
-    libraryPresets.filter((p) => {
-      if (libCategory !== "ALL" && p.category !== libCategory) return false;
-      const q = libSearch.trim().toLowerCase();
-      if (!q) return true;
-      return p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
-    }),
-  );
 
   async function refreshCubeLuts() {
     if (!isNativeTauri()) return;
@@ -340,6 +420,7 @@
     delete copy.preset;
     delete copy.toggleKey;
     delete copy.userPresets;
+    delete copy.sectionOff;
     return copy as UserFxPreset["values"];
   }
 
@@ -367,6 +448,7 @@
   function applyUserPreset(preset: UserFxPreset) {
     const target = ensureFx();
     Object.assign(target, CLEAN_FX_SLIDERS, preset.values);
+    clearSectionsOff(target);
     target.preset = "custom";
     target.enabled = true;
     saveConfig();
@@ -404,7 +486,6 @@
     pushAudio3D(a3d);
     void refreshStatus();
     void refreshCubeLuts();
-    void refreshLibraryPresets();
     statusTimer = setInterval(() => void refreshStatus(), 1000);
   });
 
@@ -416,8 +497,32 @@
     const target = ensureFx();
     // Reset all optional additive shaders first so presets NEVER inherit leftover white-out glow!
     Object.assign(target, CLEAN_FX_SLIDERS, ONBOARD_FX_PRESETS[id].values);
+    clearSectionsOff(target);
     target.preset = id;
     target.enabled = true;
+    saveConfig();
+    pushNativeFx(target);
+  }
+
+  // Realismo IA presets: whole looks for the realism pass (intensity + advanced + camera looks).
+  const REALISM_PRESETS: { id: string; label: string; tip: string; v: Partial<OnboardFxConfig> }[] = [
+    { id: "natural", label: "Natural", tip: "Lo más fiel al juego: algo más de volumen y textura, sin tocar el color.",
+      v: { realismAi: 0.8, realismLight: 1, realismTexture: 0.8, realismStability: 0.9, realismSmooth: 2, realismShadows: 1, realismHighlights: 0.9, realismGloss: 0, realismMicro: 0.15, realismColor: 0, realismSky: 0.8, realismSkyBlue: 0, realismRolloff: 0.3, realismVeil: 0, realismHaze: 0.15, realismLocalTone: 1, realismGlobalTone: 0.8, realismNeuralColour: 0.8, realismPasses: 1, realismHalo: 0.5, realismBlack: 1 } },
+    { id: "estandar", label: "Estándar", tip: "Equilibrado: luz, textura y reflejos moderados. Buen punto de partida.",
+      v: { realismAi: 1, realismLight: 1, realismTexture: 1, realismStability: 0.85, realismSmooth: 2, realismShadows: 1, realismHighlights: 1, realismGloss: 0.2, realismMicro: 0.25, realismColor: 0.2, realismSky: 1, realismSkyBlue: 0.2, realismRolloff: 0.35, realismVeil: 0.2, realismHaze: 0.25, realismLocalTone: 1.1, realismGlobalTone: 1, realismNeuralColour: 1, realismPasses: 1.3, realismHalo: 0.5, realismBlack: 1 } },
+    { id: "cinematico", label: "Cinemático", tip: "Luz más dramática: sombras profundas, altas luces suaves, color de la luz y bruma en la distancia.",
+      v: { realismAi: 1.3, realismLight: 1.4, realismTexture: 1, realismStability: 0.9, realismSmooth: 3, realismShadows: 1.3, realismHighlights: 0.8, realismGloss: 0.35, realismMicro: 0.2, realismColor: 0.6, realismSky: 0.9, realismSkyBlue: 0.4, realismRolloff: 0.7, realismVeil: 0.25, realismHaze: 0.45, realismLocalTone: 1.4, realismGlobalTone: 1.1, realismNeuralColour: 1.2, realismPasses: 1.6, realismHalo: 0.6, realismBlack: 3 } },
+    { id: "tv", label: "TV", tip: "Cámara de retransmisión: imagen nítida y con pegada, reflejos marcados, cielo limpio y poca bruma.",
+      v: { realismAi: 1.1, realismLight: 1.1, realismTexture: 1.3, realismStability: 0.85, realismSmooth: 2, realismShadows: 0.9, realismHighlights: 1.1, realismGloss: 0.45, realismMicro: 0.45, realismColor: 0.4, realismSky: 1, realismSkyBlue: 0.5, realismRolloff: 0.5, realismVeil: 0, realismHaze: 0.2, realismLocalTone: 1.2, realismGlobalTone: 1, realismNeuralColour: 1.1, realismPasses: 1.5, realismHalo: 0.7, realismBlack: 1 } },
+    { id: "onboard", label: "OnBoard", tip: "Como una cámara en el casco: interior neutro, exterior tras el parabrisas con velo, altas luces suaves y distancia con bruma.",
+      v: { realismAi: 1, realismLight: 1.2, realismTexture: 1.1, realismStability: 0.85, realismSmooth: 2, realismShadows: 1.2, realismHighlights: 0.9, realismGloss: 0.3, realismMicro: 0.35, realismColor: 0.1, realismSky: 0.8, realismSkyBlue: 0.1, realismRolloff: 0.55, realismVeil: 0.45, realismHaze: 0.35, realismLocalTone: 1.3, realismGlobalTone: 0.9, realismNeuralColour: 1, realismPasses: 1.4, realismHalo: 0.6, realismBlack: 2 } },
+  ];
+
+  function applyRealismPreset(p: (typeof REALISM_PRESETS)[number]) {
+    const target = ensureFx();
+    Object.assign(target, p.v);
+    clearSectionsOff(target, ["realism"]);
+    target.realismPreset = p.id;
     saveConfig();
     pushNativeFx(target);
   }
@@ -428,11 +533,16 @@
   ) {
     const target = ensureFx();
     target[key] = val;
+    // Moving any realism slider by hand leaves the preset ("Personalizado"); scale is not part of a look.
+    if (String(key).startsWith("realism") && key !== "realismPreset" && key !== "realismScale" && key !== "realismModel" && key !== "realismUpsample") {
+      target.realismPreset = "";
+    }
     if (
       key !== "enabled" &&
       key !== "onlyOnTrack" &&
       key !== "preset" &&
-      key !== "toggleKey"
+      key !== "toggleKey" &&
+      !String(key).startsWith("realism")
     ) {
       target.preset = "custom";
     }
@@ -811,19 +921,40 @@
       </div>
     {/if}
 
-    <!-- Live Split-Screen Antes / Después Comparator -->
-    <div
-      class="card flex flex-wrap items-center justify-between gap-4 px-4 py-3"
-    >
-      <div class="min-w-0">
-        <div class="text-xs font-bold uppercase tracking-wider text-fg">
-          🌓 Comparador Pantalla Partida en Vivo (Antes / Después)
-        </div>
-        <div class="text-[11px] text-muted">
-          Desliza para ver LMU original a la izquierda vs. MDT-FX a la derecha
-          en tiempo real (0% = pantalla completa FX).
-        </div>
+    {#if config.value.general.dlssNr?.enabled && (config.value.general.dlssNr?.turboBypass ?? true)}
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/45 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+      >
+        <span>
+          ⚡ <strong>Modo Turbo Bypass activo</strong> (DLSS 5 NR): los shaders de color/LUT/ReShade de MDT-FX están saltados temporalmente para máximo FPS.
+        </span>
+        <button
+          type="button"
+          class="btn border-amber-400/50 bg-amber-500/20 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/35 cursor-pointer"
+          onclick={() => {
+            if (config.value.general.dlssNr) {
+              config.value.general.dlssNr.turboBypass = false;
+              saveConfig();
+              if (isNativeTauri()) {
+                void invoke("update_dlssnr_config", { config: { ...config.value.general.dlssNr } }).catch(() => {});
+              }
+            }
+          }}
+        >
+          🎨 Desactivar Turbo Bypass (ver FX)
+        </button>
       </div>
+    {/if}
+
+    <!-- Live Split-Screen Antes / Después Comparator -->
+    <FxSection
+      id="compare"
+      title="🌓 Comparador Pantalla Partida en Vivo (Antes / Después)"
+      subtitle="LMU original a la izquierda vs. MDT-FX a la derecha en tiempo real"
+      enabled={(fx.splitScreen ?? 0) > 0.01}
+      onToggle={(v) => updateField("splitScreen", v ? 0.5 : 0)}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
       <div class="flex items-center gap-3">
         <input
           type="range"
@@ -848,10 +979,15 @@
           >
         {/if}
       </div>
-    </div>
+    </FxSection>
 
     <!-- 1-Click Presets + Export/Import -->
-    <div class="card p-4">
+    <FxSection
+      id="presets"
+      title="🎬 Presets Cinematográficos y Mis Presets"
+      subtitle="Looks de 1 clic, presets guardados y exportar / importar .mdtfx.json"
+    >
+    <div>
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <span
@@ -1012,20 +1148,23 @@
         {/if}
       </div>
     </div>
+    </FxSection>
 
     <!-- Color Management: Linear Color Space + Broadcast/Cinema Gamut Profiles -->
-    <div class="card flex flex-col gap-3.5 p-4">
+    <FxSection
+      id="color"
+      title="🌈 Gestión de Color Profesional"
+      subtitle="Espacio lineal y perfiles Rec.709 · BT.2020 · DCI-P3 · ACEScg"
+      enabled={sectionOn("color")}
+      onToggle={(v) => setSection("color", v)}
+      active={sectionActive("color")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="text-sm font-bold text-fg">
-            🌈 Gestión de Color Profesional (Linear Space · Rec.709 · BT.2020 ·
-            DCI-P3 · ACEScg)
-          </div>
-          <div class="text-xs text-muted">
-            Procesado físico en <strong
-              >espacio lineal (EOTF → Linear → OETF)</strong
-            > y matrices de color estándar de cine y retransmisión.
-          </div>
+        <div class="text-xs text-muted">
+          Procesado físico en <strong
+            >espacio lineal (EOTF → Linear → OETF)</strong
+          > y matrices de color estándar de cine y retransmisión.
         </div>
         <div
           class="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2"
@@ -1086,20 +1225,19 @@
           />
         </div>
       </div>
-    </div>
+    </FxSection>
 
     <!-- 3D LUT Studio (.cube loader + Built-in LUTs) -->
-    <div class="card flex flex-col gap-3 p-4">
+    <FxSection
+      id="lut"
+      title="🎨 Motor de LUTs 3D"
+      subtitle="LUTs integrados y archivos .cube de cine / DaVinci (17³, 33³, 65³)"
+      enabled={sectionOn("lut")}
+      onToggle={(v) => setSection("lut", v)}
+      active={sectionActive("lut")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="text-sm font-bold text-fg">
-            🎨 Motor de LUTs 3D (Integrados + Archivos .cube de Cine/DaVinci)
-          </div>
-          <div class="text-xs text-muted">
-            Carga cualquier LUT 3D estándar <code>.cube</code> (17³, 33³, 65³) directamente
-            en textura 3D de GPU por hardware.
-          </div>
-        </div>
         <div class="flex flex-wrap items-center gap-2">
           <select
             class="field py-1.5 text-xs font-semibold"
@@ -1208,9 +1346,31 @@
           </div>
         {/if}
       </div>
-    </div>
+    </FxSection>
+
+    <!-- DLSS 5 Neural Rendering (DLSSNR-AMD · Externo sobre MDT-FX DX11) -->
+    <FxSection
+      id="dlss"
+      title="🧠 DLSS 5 Neural Rendering · Generación de Fotogramas"
+      subtitle="Reescalado neuronal, MDT-FG (FSR / XeSS / AMF) y Low-Latency Boost"
+      enabled={Boolean(config.value.general.dlssNr?.enabled)}
+      onToggle={setDlssEnabled}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+      lockWhenOff={false}
+    >
+      <DlssNrCard
+        fxEnabled={fx.enabled}
+        onEnsureFxEnabled={() => updateField("enabled", true)}
+        onEnablePerformanceMode={() => updateField("performanceMode", true)}
+      />
+    </FxSection>
 
     <!-- 3D LUT Generator (LMU Screenshot -> Reference Real Photo) -->
+    <FxSection
+      id="lutgen"
+      title="🧪 Generador de LUT 3D"
+      subtitle="Crea un LUT a partir de una captura de LMU y una foto de referencia"
+    >
     <LutGeneratorCard
       onSaved={(res) => {
         const target = ensureFx();
@@ -1224,102 +1384,25 @@
         void refreshStatus();
       }}
     />
-
-    <!-- Biblioteca de Presets MDT-xxxx (Pack OnBoard ReShade Adaptado) -->
-    <div class="card flex flex-col gap-3 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div class="text-sm font-bold text-fg">
-            📚 Biblioteca de Presets OnBoard <code>MDT-xxxx</code> ({libraryPresets.length} presets)
-          </div>
-          <div class="text-xs text-muted">
-            Presets del pack OnBoard ReShade adaptados a MDT-FX (Surface Blur Bilateral, DPX, RF/VHS, PerfectPerspective, AmbientLight y Lightroom).
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            class="field w-48 py-1 text-xs"
-            placeholder="Buscar MDT-xxxx (ej. Visor, Night, F1, WEC)..."
-            bind:value={libSearch}
-          />
-          <button
-            type="button"
-            class="btn bg-surface-2 border border-line px-2 py-1 text-xs font-semibold text-fg hover:border-accent cursor-pointer"
-            onclick={refreshLibraryPresets}
-          >
-            🔄 Refrescar
-          </button>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap gap-1.5">
-        {#each libCategories as cat (cat)}
-          <button
-            type="button"
-            class={[
-              "rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer",
-              libCategory === cat
-                ? "border-accent bg-accent text-white"
-                : "border-line bg-surface-2/70 text-muted hover:text-fg",
-            ]}
-            onclick={() => (libCategory = cat)}
-          >
-            {cat === "ALL" ? `Todos (${libraryPresets.length})` : cat}
-          </button>
-        {/each}
-      </div>
-
-      {#if filteredLibraryPresets.length === 0}
-        <div class="text-xs text-muted">No hay presets que coincidan con "{libSearch}".</div>
-      {:else}
-        <div class="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
-          {#each filteredLibraryPresets as entry (entry.path)}
-            <button
-              type="button"
-              class={[
-                "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors cursor-pointer",
-                activeLibraryPreset === entry.name
-                  ? "border-accent bg-accent/20 text-accent"
-                  : "border-line bg-surface-2/60 text-fg hover:border-accent/60 hover:bg-surface-2",
-              ]}
-              onclick={() => applyLibraryPreset(entry)}
-              title={`${entry.category} · ${entry.name}`}
-            >
-              <span class="truncate">{entry.name}</span>
-              <span class="shrink-0 rounded bg-black/30 px-1.5 py-0.5 text-[9px] font-mono text-muted">
-                {entry.category.replace("MDT-", "")}
-              </span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    </FxSection>
 
     <!-- Next-Gen Multi-Pass & Temporal Shaders (#1, #2, #4, #7, #8, #10) -->
-    <div class="card flex flex-col gap-3.5 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <span
-            class="section-title text-xs font-bold tracking-widest uppercase"
-          >
-            🚀 Shaders Next-Gen Multi-Pasada y Temporales (DirectX 11 · 0% =
-            desactivado)
-          </span>
-          <div class="text-xs text-muted">
-            Lumen GI, Bloom Piramidal UE5/GT7, Realismo HSL de Hierba/Cielo,
-            Rayos de Sol Volumétricos, TAA, Película 35mm, Heat Haze y Motion
-            Blur Temporal.
-          </div>
-        </div>
-        {#if fx.performanceMode}
-          <span
-            class="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300"
-          >
-            ⚡ Modo Rendimiento activo (pausa multi-pasada)
-          </span>
-        {/if}
-      </div>
+    <FxSection
+      id="nextgen"
+      title="🚀 Shaders Next-Gen Multi-Pasada y Temporales"
+      subtitle="Lumen GI, Bloom Piramidal, HSL hierba/cielo, God-Rays, TAA, 35mm, Heat Haze, Motion Blur, DoF"
+      enabled={sectionOn("nextgen")}
+      onToggle={(v) => setSection("nextgen", v)}
+      active={sectionActive("nextgen")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
+      {#if fx.performanceMode}
+        <span
+          class="self-start rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300"
+        >
+          ⚡ Modo Rendimiento activo (pausa multi-pasada)
+        </span>
+      {/if}
       <div class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
         {#each [{ key: "lumenGi", label: "🌟 Lumen-Style GI · Irradiancia Multi-Escala + Oclusión", min: 0, max: 1, step: 0.01 }, { key: "lumenSkyBounce", label: "🌤️ Lumen-Style GI · Rebote Hemisférico de Cielo Vivo", min: 0, max: 1, step: 0.01 }, { key: "broadcastSensor", label: "📹 Sensor CMOS Broadcast Real (4:2:2 + Negros Mate + Knee)", min: 0, max: 1, step: 0.01 }, { key: "dirtyLens", label: "🧽 Parabrisas / Lente Reactiva a la Luz (Goma y Polvo)", min: 0, max: 1, step: 0.01 }, { key: "starburst", label: "✨ Destellos de Faros 6 Puntas (Aperture Starburst)", min: 0, max: 1, step: 0.01 }, { key: "wetReflections", label: "🌧️ Reflejos de Asfalto Mojado (Lluvia Real LMU)", min: 0, max: 1, step: 0.01 }, { key: "deband", label: "🌈 Debanding 10-Bit (Quita Bandas en Cielo / Noche)", min: 0, max: 1, step: 0.01 }, { key: "surfaceBlur", label: "🫧 Surface Blur Bilateral (Suaviza ruido 3D manteniendo bordes)", min: 0, max: 1, step: 0.01 }, { key: "dpxFilm", label: "🎞️ Película DPX / Tinte Broadcast (Curva RGB de cine)", min: 0, max: 1, step: 0.01 }, { key: "vhsRf", label: "📺 Señal Analógica RF / VHS (Onboards 90s / 2000s)", min: 0, max: 1, step: 0.01 }, { key: "fxaaAntialias", label: "🛡️ Anti-Aliasing FXAA 3.11 en GPU (Bordes finos sin ghosting)", min: 0, max: 1, step: 0.01 }, { key: "taaAntialias", label: "6. ✨ Anti-Aliasing Temporal Inteligente (TAA · Quita Shimmering)", min: 0, max: 1, step: 0.01 }, { key: "pyramidalBloom", label: "1. Bloom Piramidal Multi-Pasada (Dual-Kawase UE5)", min: 0, max: 1, step: 0.01 }, { key: "grassRealism", label: "2A. Realismo HSL · Naturalizar Hierba y Árboles", min: 0, max: 1, step: 0.01 }, { key: "skyRealism", label: "2B. Realismo HSL · Equilibrar Azul del Cielo", min: 0, max: 1, step: 0.01 }, { key: "sunGodRays", label: "4. Rayos Volumétricos de Sol (Sun God-Rays)", min: 0, max: 1, step: 0.01 }, { key: "film35mm", label: "7. Emulación Fotoquímica 35mm (Dye + Grano Sombras)", min: 0, max: 1, step: 0.01 }, { key: "heatHaze", label: "8. Distorsión Térmica de Asfalto (Heat Haze)", min: 0, max: 1, step: 0.01 }, { key: "longExposure", label: "📸 RealLongExposure / Obturador de Cámara (Estela continua GPU)", min: 0, max: 1, step: 0.01 }, { key: "temporalMotionBlur", label: "10. Estela Temporal de Velocidad (Motion Blur GPU)", min: 0, max: 1, step: 0.01 }, { key: "cinematicDof", label: "🎥 Profundidad de Campo Cinemática (Replay DoF / Bokeh)", min: 0, max: 1, step: 0.01 }, { key: "dofFocus", label: "🎯 Plano de Enfoque DoF (15% Horizonte · 50% Pista · 85% Volante)", min: 0.15, max: 0.85, step: 0.01 }] as s (s.key)}
           {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? 0)}
@@ -1342,24 +1425,18 @@
           </div>
         {/each}
       </div>
-    </div>
+    </FxSection>
 
     <!-- Realistic Lighting & Cinema Photorealism Panel (#1, #2, #4, #5, #7, #8, #9) -->
-    <div class="card flex flex-col gap-3.5 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <span
-            class="section-title text-xs font-bold tracking-widest text-amber-300 uppercase"
-          >
-            ☀️ Motor de Iluminación Realista y Cine (Todos opcionales · 0% =
-            desactivado)
-          </span>
-          <div class="text-xs text-muted">
-            AgX Filmic, Rebote Global GI, Black Pro-Mist 1/4, Local HDR de
-            cockpit, Highlight Roll-Off, Split Toning y Oclusión de Sombras.
-          </div>
-        </div>
-      </div>
+    <FxSection
+      id="lighting"
+      title="☀️ Motor de Iluminación Realista y Cine"
+      subtitle="AgX, rebote GI, Pro-Mist, Local HDR, Roll-Off, Split Toning y micro-sombras"
+      enabled={sectionOn("lighting")}
+      onToggle={(v) => setSection("lighting", v)}
+      active={sectionActive("lighting")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
       <div class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
         {#each [{ key: "agxTonemap", label: "1. AgX Filmic Tonemapping (Cine / Faros sin quemar)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "giBounce", label: "2. Rebote de Luz Global en Pantalla (GI Color Bounce)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "proMist", label: "4. Filtro Óptico Black Pro-Mist 1/4 (Difusión Cine)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "localHdr", label: "5. Local Tone Mapping / Fake HDR (Cockpit + Cielo)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "highlightRolloff", label: "7. Suavizado de Luces Altas (Highlight Roll-Off)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "splitShadowCool", label: "8A. Split Toning · Sombras Frías (Luz de Cielo)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "splitHighlightWarm", label: "8B. Split Toning · Luces Cálidas (Sol Directo)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "shadowDepth", label: "9. Profundidad de Micro-Sombras (Oclusión)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }] as s (s.key)}
           {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? 0)}
@@ -1382,17 +1459,236 @@
           </div>
         {/each}
       </div>
-    </div>
+    </FxSection>
 
-    <!-- Pro Shaders + Color Grading Grid -->
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <!-- Pro Color Grading HLSL -->
-      <div class="card flex flex-col gap-3.5 p-4">
-        <span
-          class="section-title text-xs font-bold tracking-widest text-muted uppercase"
-        >
-          Color Grading Profesional (HLSL GPU)
+    <!-- Realismo IA: own texture + light network (realism_fx.rs) -->
+    <FxSection
+      id="realism"
+      title="🤖 Realismo IA · Textura y Luz"
+      subtitle="Red neuronal propia (v1 – v5): textura, luz, reflejos y sombras de contacto"
+      enabled={sectionOn("realism")}
+      onToggle={(v) => setSection("realism", v)}
+      active={sectionActive("realism")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
+      <div class="flex items-center justify-end">
+        <span class="font-mono text-[11px] text-muted">
+          {(fx.realismAi ?? 0) > 0.001
+            ? engineStatus.realismNet || "Iniciando…"
+            : "Apagado"}
         </span>
+      </div>
+      <span class="text-[11px] leading-snug text-muted">
+        Red neuronal propia entrenada con vídeo y fotos reales: añade textura (asfalto,
+        vegetación, carbono) y sombras de contacto sin cambiar el color. Se aplica a la
+        resolución completa de la pantalla, antes del resto de efectos.
+      </span>
+      <div class="flex flex-col gap-1.5">
+        <span class="text-xs font-medium text-fg">Modelo</span>
+        <div class="flex flex-wrap gap-1.5">
+          {#each [{ v: 0, label: "v1 · Textura y luz", tip: "El modelo actual: textura y volumen sin cambiar el color." }, { v: 1, label: "v2 · Color de la luz (beta)", tip: "Modelo nuevo: trabaja el color de la luz por zonas (sol cálido, sombra fría) además de la textura. En pruebas." }, { v: 2, label: "v1 + v2 · Combinado", tip: "Luz y color de v2 y, encima, la textura de v1 (más marcada que la de v2). Ejecuta las dos redes: unos 4 ms en Auto a 1440p." }, { v: 3, label: "v3 · Fotorrealista", tip: "Modelo único: luz, color de la luz, textura y reflejos según el material (pintura, cristal y asfalto brillan; hierba y tela no), con visión de toda la escena para la iluminación global." }, { v: 4, label: "v5 · Completo", tip: "Todo en un modelo: luz y color de la luz, textura, reflejos según el material, luz directa del sol por superficie y sombras de contacto. Entrenado con DINOv2 como profesor para distinguir materiales (pintura, cristal, carbono, tela, hierba, asfalto), sin manchas de color y más estable entre fotogramas." }] as m (m.v)}
+            <button
+              type="button"
+              title={m.tip}
+              class="btn border px-2.5 py-1 text-[11px] {(fx.realismModel ?? 0) === m.v
+                ? 'border-accent bg-accent/15 text-accent'
+                : 'border-white/[0.12] bg-white/[0.04] text-muted hover:text-fg'}"
+              onclick={() => updateField("realismModel", m.v)}>{m.label}</button
+            >
+          {/each}
+        </div>
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <span class="text-xs font-medium text-fg">Preset</span>
+        <div class="flex flex-wrap gap-1.5">
+          {#each REALISM_PRESETS as p (p.id)}
+            <button
+              type="button"
+              title={p.tip}
+              class="btn border px-2.5 py-1 text-[11px] {fx.realismPreset === p.id
+                ? 'border-accent bg-accent/15 text-accent'
+                : 'border-white/[0.12] bg-white/[0.04] text-muted hover:text-fg'}"
+              onclick={() => applyRealismPreset(p)}>{p.label}</button
+            >
+          {/each}
+          {#if !fx.realismPreset}
+            <span class="self-center text-[11px] text-muted">Personalizado</span>
+          {/if}
+        </div>
+      </div>
+      {#each [{ key: "realismAi", label: "Intensidad del efecto", def: 0, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`) }, { key: "realismLight", label: "Luz y volumen (luz de la red)", def: 1, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "realismTexture", label: "Estructura local (textura de la red)", def: 1, fmt: (v: number) => `${Math.round(v * 100)}%` }] as s (s.key)}
+        {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? s.def)}
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium text-fg">{s.label}</span>
+            <span class="font-mono font-bold text-accent">{s.fmt(val)}</span>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="2"
+            step="0.05"
+            value={val}
+            oninput={(e) =>
+              updateField(s.key as any, parseFloat(e.currentTarget.value))}
+          />
+        </div>
+      {/each}
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-medium text-fg"
+            >Resolución de render (% de la pantalla)</span
+          >
+          <span class="font-mono font-bold text-accent"
+            >{realismAuto ? "Auto" : `${Math.round(Number(fx.realismScale) * 100)}%`}</span
+          >
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class={[
+              "shrink-0 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+              realismAuto
+                ? "border-accent/60 bg-accent/15 text-accent-hi"
+                : "border-white/10 text-muted hover:border-white/25 hover:text-fg",
+            ]}
+            title="La red trabaja a la escala con la que se entrenó (30 % en 1440p, 40 % en 1080p, 20 % en 4K) y un reescalado guiado por bordes lleva el resultado a pantalla completa. Es lo más ligero y el aspecto previsto."
+            onclick={() => updateField("realismScale", 0)}
+          >
+            Auto · recomendado
+          </button>
+          <input
+            type="range"
+            class="min-w-0 flex-1"
+            min="0.15"
+            max="1"
+            step="0.05"
+            value={realismAuto ? 0.3 : Number(fx.realismScale)}
+            title="Escala manual de la red. Más alto = más GPU, y la red ve la imagen a un tamaño distinto del de su entrenamiento."
+            oninput={(e) =>
+              updateField("realismScale", parseFloat(e.currentTarget.value))}
+          />
+        </div>
+        <span class="text-[11px] text-muted"
+          >Auto: la red trabaja a su escala de entrenamiento (unos 2 ms en 1440p) y se amplía a
+          pantalla completa respetando los bordes, como un FSR propio. Subirlo cuesta más GPU
+          y no da más detalle.</span
+        >
+      </div>
+      <!-- Same controls as the DLSS 5 card (DlssNrCard.svelte), on our own network -->
+      <div class="flex flex-col gap-3 rounded-lg border border-accent/25 bg-accent/[0.04] px-3 py-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-fg">Ajuste fino · como en DLSS 5</span>
+          <button
+            type="button"
+            class="btn border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[10px] text-muted hover:text-fg"
+            onclick={() => {
+              for (const [k, v] of [["realismLocalTone", 1], ["realismGlobalTone", 1], ["realismNeuralColour", 1], ["realismPasses", 1], ["realismHalo", 0], ["realismBlack", 1], ["realismUpsample", 0], ["realismReflect", 1], ["realismSun", 1]] as const)
+                updateField(k as any, v);
+            }}>Restablecer</button
+          >
+        </div>
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+          {#each [
+            { key: "realismLocalTone", label: "Tono local", def: 1, min: 0, max: 2, step: 0.05, v2: true, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Cuánto cambia la luz de una zona a otra (sol y sombra, interior y exterior). Más = luz más contrastada por zonas." },
+            { key: "realismGlobalTone", label: "Iluminación global (tono)", def: 1, min: 0, max: 2, step: 0.05, v2: true, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "El cambio de luz común a toda la imagen (más cálida, más fría, más clara). 0 = solo cambios por zonas." },
+            { key: "realismNeuralColour", label: "Color neural", def: 1, min: 0, max: 2, step: 0.05, v2: true, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Solo la parte de color del efecto (tono de la luz); el brillo no cambia. 0 = el efecto no toca el color." },
+            { key: "realismPasses", label: "Pasadas (Fast Passes)", def: 1, min: 1, max: 4, step: 0.1, v2: false, fmt: (v: number) => `${v.toFixed(1)}x`, tip: "Aspecto de varias pasadas de la red al coste de una: multiplica el cambio que calcula la red. Combínalo con Anti-halo si subes mucho." },
+            { key: "realismReflect", label: "Reflejos del material", def: 1, min: 0, max: 2, step: 0.05, v2: true, v3: true, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Brillo de los reflejos según el material, aprendido por la red: pintura, cristal y asfalto mojado reflejan; hierba, tela y carbono mate no." },
+            { key: "realismSun", label: "Sol y sombras de contacto", def: 1, min: 0, max: 2, step: 0.05, v2: true, v4: true, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Solo v5: fuerza de la luz directa del sol (lado iluminado / lado en sombra de cada superficie) y de las sombras de contacto bajo los coches y en los huecos." },
+            { key: "realismHalo", label: "Anti-halo (coches / pianos)", def: 0, min: 0, max: 1, step: 0.05, v2: true, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "Evita los bordes oscuros o claros alrededor de coches, pianos y el marco del parabrisas: cada lado del borde conserva su propia luz." },
+          ] as s (s.key)}
+            {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? s.def)}
+            {@const off = ("v4" in s && s.v4) ? (fx.realismModel ?? 0) !== 4 : ("v3" in s && s.v3) ? (fx.realismModel ?? 0) < 3 : s.v2 && (fx.realismModel ?? 0) < 1}
+            <div class="flex flex-col gap-1" class:opacity-40={off} title={off ? (("v4" in s && s.v4) ? "Solo con el modelo v4" : ("v3" in s && s.v3) ? "Solo con los modelos v3 y v4" : "Solo con v2, el combinado, v3 o v4") : s.tip}>
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-fg">{s.label}{#if "v4" in s && s.v4}<span class="ml-1 text-[9px] font-bold text-muted">v4</span>{:else if "v3" in s && s.v3}<span class="ml-1 text-[9px] font-bold text-muted">v3</span>{:else if s.v2}<span class="ml-1 text-[9px] font-bold text-muted">v2</span>{/if}</span>
+                <span class="font-mono font-bold text-accent">{s.fmt(val)}</span>
+              </div>
+              <input type="range" min={s.min} max={s.max} step={s.step} value={val} disabled={off}
+                oninput={(e) => updateField(s.key as any, parseFloat(e.currentTarget.value))} />
+            </div>
+          {/each}
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="font-medium text-fg" title="Que el efecto no aclare los negros (cockpit, neumáticos, sombras profundas).">Restauración de negros</span>
+          <div class="flex flex-wrap gap-1.5">
+            {#each [{ v: 0, l: "Desactivada" }, { v: 1, l: "Estándar" }, { v: 2, l: "Suave" }, { v: 3, l: "Negro profundo" }] as o (o.v)}
+              <button
+                type="button"
+                class="btn border px-2 py-0.5 text-[11px] {(fx.realismBlack ?? 1) === o.v
+                  ? 'border-accent bg-accent/15 text-accent'
+                  : 'border-white/[0.12] bg-white/[0.04] text-muted hover:text-fg'}"
+                onclick={() => updateField("realismBlack", o.v)}>{o.l}</button
+              >
+            {/each}
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="font-medium text-fg" title="Cómo se amplía el resultado de la red a pantalla completa.">Reescalado (upsample)</span>
+          <div class="flex flex-wrap gap-1.5">
+            {#each [{ v: 0, l: "Guiado por bordes (rec.)" }, { v: 1, l: "Bilineal (suave)" }] as o (o.v)}
+              <button
+                type="button"
+                class="btn border px-2 py-0.5 text-[11px] {(fx.realismUpsample ?? 0) === o.v
+                  ? 'border-accent bg-accent/15 text-accent'
+                  : 'border-white/[0.12] bg-white/[0.04] text-muted hover:text-fg'}"
+                onclick={() => updateField("realismUpsample", o.v)}>{o.l}</button
+              >
+            {/each}
+          </div>
+        </div>
+      </div>
+      <details class="group rounded-lg border border-white/[0.08] px-3 py-2">
+        <summary class="cursor-pointer text-xs font-semibold text-fg select-none">Ajustes avanzados</summary>
+        <div class="mt-2.5 flex flex-col gap-3">
+          {#each [
+            { key: "realismStability", label: "Estabilidad temporal (menos parpadeo)", def: 0.85, min: 0, max: 1, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Suaviza el efecto entre frames en las zonas quietas. Más = menos parpadeo, pero reacciona algo más lento a cambios de luz." },
+            { key: "realismSmooth", label: "Suavidad del efecto", def: 2, min: 1, max: 4, step: 1, fmt: (v: number) => ["", "Fina", "Normal", "Suave", "Muy suave"][Math.round(v)] ?? "", tip: "Tamaño de la zona que usa el filtro guiado. Más suave = menos 'hervor' al subir la intensidad, algo menos de detalle." },
+            { key: "realismShadows", label: "Sombras / Cockpit", def: 1, min: 0, max: 2, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Fuerza del efecto en zonas oscuras (sombras de contacto, interior del cockpit)." },
+            { key: "realismHighlights", label: "Luces altas / Cielo", def: 1, min: 0, max: 2, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Fuerza del efecto en zonas claras (asfalto al sol, carrocería iluminada)." },
+            { key: "realismGloss", label: "Brillos y reflejos", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "Realza el contraste fino en las superficies brillantes a resolución nativa: carrocería, cromados, cascos." },
+            { key: "realismMicro", label: "Micro-detalle (asfalto / carbono)", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "Textura fina a resolución completa (asfalto, volante, guantes). Estable entre frames." },
+            { key: "realismColor", label: "Color de la luz", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "Neutro" : `${Math.round(v * 100)}%`), tip: "0 = la luz cambia solo el brillo. Más = la luz conserva la saturación (sombras y luces con más color)." },
+            { key: "realismSky", label: "Efecto en el cielo", def: 1, min: 0, max: 1, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%`, tip: "Cuánto efecto recibe el cielo (detectado: zona alta, clara y azulada)." },
+            { key: "realismSkyBlue", label: "Cielo más azul", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "Profundiza el azul y la saturación del cielo." },
+            { key: "realismRolloff", label: "Luces altas suaves", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "Como una cámara real: el cielo y las zonas muy claras llegan al blanco poco a poco, sin cortes bruscos." },
+            { key: "realismVeil", label: "Velo del parabrisas", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "En vista cockpit, lo que se ve a través del cristal pierde algo de contraste y gana un leve reflejo, como en una onboard real." },
+            { key: "realismHaze", label: "Bruma de distancia", def: 0, min: 0, max: 1, step: 0.05, fmt: (v: number) => (v <= 0.001 ? "OFF" : `${Math.round(v * 100)}%`), tip: "Perspectiva aérea: árboles, colinas y gradas lejanas, algo más grises y azuladas." },
+          ] as s (s.key)}
+            {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? s.def)}
+            <div class="flex flex-col gap-1" title={s.tip}>
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-fg">{s.label}</span>
+                <span class="font-mono font-bold text-accent">{s.fmt(val)}</span>
+              </div>
+              <input type="range" min={s.min} max={s.max} step={s.step} value={val}
+                oninput={(e) => updateField(s.key as any, parseFloat(e.currentTarget.value))} />
+            </div>
+          {/each}
+          <button
+            type="button"
+            class="btn self-start border border-white/[0.12] bg-white/[0.04] px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+            onclick={() => {
+              for (const [k, v] of [["realismStability", 0.85], ["realismSmooth", 2], ["realismShadows", 1], ["realismHighlights", 1], ["realismGloss", 0], ["realismMicro", 0], ["realismColor", 0], ["realismSky", 1], ["realismSkyBlue", 0], ["realismRolloff", 0], ["realismVeil", 0], ["realismHaze", 0]] as const)
+                updateField(k as any, v);
+            }}
+          >Restablecer avanzados</button>
+        </div>
+      </details>
+    </FxSection>
+
+    <!-- Pro Color Grading HLSL -->
+    <FxSection
+      id="grading"
+      title="🎚️ Color Grading Profesional"
+      subtitle="ACES, Dehaze, exposición, Lift / Gamma / Gain, contraste, saturación y temperatura"
+      enabled={sectionOn("grading")}
+      onToggle={(v) => setSection("grading", v)}
+      active={sectionActive("grading")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
+      <div class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
         {#each [{ key: "acesTonemap", label: "ACES Filmic Tonemapping (Cine HDR)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "dehaze", label: "Dehaze (Eliminar Velo Grisáceo)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "exposure", label: "Exposición (EV)", min: -0.8, max: 0.8, step: 0.02, fmt: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} EV` }, { key: "lift", label: "Lift · Sombras (3-Vías)", min: -0.2, max: 0.2, step: 0.01, fmt: (v: number) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%` }, { key: "gamma", label: "Gamma · Medios (3-Vías)", min: 0.75, max: 1.35, step: 0.01, fmt: (v: number) => v.toFixed(2) }, { key: "gain", label: "Gain · Luces Altas (3-Vías)", min: 0.75, max: 1.35, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "contrast", label: "Contraste (Curva S)", min: 0.75, max: 1.45, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "vibrance", label: "Vibrance Inteligente", min: -0.5, max: 1.0, step: 0.02, fmt: (v: number) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%` }, { key: "saturation", label: "Saturación Global", min: 0.4, max: 1.6, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "brightness", label: "Brillo", min: 0.75, max: 1.25, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "warmth", label: "Temperatura (Frío ↔ Cálido)", min: -30, max: 30, step: 1, fmt: (v: number) => (v > 0 ? `+${v} Cálido` : v < 0 ? `${v} Frío` : "Neutro") }, { key: "tint", label: "Matiz (Magenta ↔ Verde)", min: -30, max: 30, step: 1, fmt: (v: number) => (v > 0 ? `+${v}` : `${v}`) }] as s (s.key)}
           {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? 0)}
           <div class="flex flex-col gap-1">
@@ -1412,14 +1708,19 @@
           </div>
         {/each}
       </div>
+    </FxSection>
 
-      <!-- Optics, Sharpening & Lens Shaders -->
-      <div class="card flex flex-col gap-3.5 p-4">
-        <span
-          class="section-title text-xs font-bold tracking-widest text-muted uppercase"
-        >
-          Nitidez, Óptica de Lente y Sensores Onboard
-        </span>
+    <!-- Optics, Sharpening & Lens Shaders -->
+    <FxSection
+      id="optics"
+      title="🔍 Nitidez, Óptica de Lente y Sensores Onboard"
+      subtitle="CAS, claridad, bloom, halation, destellos, distorsión, aberración, viñeta y grano"
+      enabled={sectionOn("optics")}
+      onToggle={(v) => setSection("optics", v)}
+      active={sectionActive("optics")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
+      <div class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
         {#each [{ key: "casSharpen", label: "AMD FidelityFX CAS Sharpening (Nitidez Real)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "clarity", label: "Claridad Local / Micro-Contraste (Asfalto)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "bloom", label: "Bloom Óptico (Faros, Frenos y Sol)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "halation", label: "Halation de Película (Halo Cálido en Luces)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "anamorphicFlare", label: "Destello Anamórfico Horizontal (Focos)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "lensDistortion", label: "Distorsión Gran Angular (GoPro / T-Cam)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "chromaticAberration", label: "Aberración Cromática Radial (Lente)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "speedBlur", label: "Desenfoque Radial de Velocidad (>165 km/h)", min: 0, max: 1, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "vignette", label: "Viñeta Óptica de Lente", min: 0, max: 0.85, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "filmGrain", label: "Grano Cinematográfico de Sensor", min: 0, max: 0.35, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "visorDirt", label: "Suciedad y Reflejos de Visera (Bordes)", min: 0, max: 0.65, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }, { key: "scanlines", label: "Líneas Broadcast / Retro", min: 0, max: 0.35, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)}%` }] as s (s.key)}
           {@const val = Number(fx[s.key as keyof OnboardFxConfig] ?? 0)}
           <div class="flex flex-col gap-1">
@@ -1439,11 +1740,20 @@
           </div>
         {/each}
       </div>
-    </div>
+    </FxSection>
 
     <!-- Dynamic Telemetry-Linked FX Toggles -->
+    <FxSection
+      id="dynamic"
+      title="🏎️ Efectos Dinámicos por Telemetría"
+      subtitle="Clima y hora, auto-exposición, fuerzas G, RPM, pianos, visera, lluvia y REC"
+      enabled={sectionOn("dynamic")}
+      onToggle={(v) => setSection("dynamic", v)}
+      active={sectionActive("dynamic")}
+      fps={engineStatus.running ? engineStatus.fps : undefined}
+    >
     <div
-      class="card grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:divide-y-0 sm:gap-px sm:bg-line"
+      class="grid grid-cols-1 divide-y divide-line overflow-hidden rounded-lg border border-line sm:grid-cols-2 sm:divide-y-0 sm:gap-px sm:bg-line"
     >
       {#each [{ key: "onlyOnTrack", title: "Activar solo cuando estás en pista", desc: "Apaga el motor DX11 en menús/garaje (0% GPU) y lo enciende al salir a pista." }, { key: "autoWeatherTimeFx", title: "Transición Automática Día → Atardecer → Noche → Lluvia", desc: "Adapta suavemente color, bloom, claridad y destellos según hora y clima de LMU." }, { key: "autoExposure", title: "Auto-Exposición Real de Sensor de Cámara", desc: "Analiza la escena en vivo y compensa sombras, túneles y faros automáticamente." }, { key: "gforceShift", title: "Inercia Óptica por Fuerzas G (Curvas y Frenada)", desc: "Micro-desplazamiento sutil de cámara por gLat/gLong (el HUD permanece fijo)." }, { key: "rpmVibration", title: "Vibración de Chasis por Altas RPM", desc: "Micro-vibración de alta frecuencia al acercarse al corte de revoluciones." }, { key: "speedVignette", title: "Efecto Túnel por Velocidad (>190 km/h)", desc: "Cierra sutilmente la viñeta en GPU al rodar a máxima velocidad." }, { key: "cameraShake", title: "Micro-vibración Real por Pianos y >280 km/h", desc: "Aplica micro-vibración real al vídeo de LMU al pisar pianos (el HUD queda fijo)." }, { key: "gForceVignette", title: "Pulso G-Force en Frenadas Fuertes", desc: "Sutil halo cálido en bordes al clavar frenos a alta velocidad." }, { key: "visorFrame", title: "Marco Curvo de Visera de Casco", desc: "Sombra superior e inferior estilo cámara dentro del casco." }, { key: "rainDrops", title: "Gotas de Lluvia Dinámicas", desc: "Aparecen en los bordes automáticamente cuando llueve en LMU." }, { key: "recBadge", title: "Indicador REC ● ONBOARD CAM", desc: "Marca discreta de cámara en la esquina superior izquierda." }] as t (t.key)}
         <div class="flex flex-col gap-2 bg-surface p-3.5">
@@ -1544,13 +1854,16 @@
         </div>
       {/each}
     </div>
+    </FxSection>
 
     <!-- Atajo Rápido ON/OFF al Vuelo (Teclado + Volante) -->
-    <div class="card flex flex-wrap items-center justify-between gap-4 p-4">
+    <FxSection
+      id="shortcut"
+      title="⚡ Atajo Rápido FX ON/OFF al Vuelo"
+      subtitle="Tecla, botón del volante o voz para encender / apagar el motor en pista"
+    >
+    <div class="flex flex-wrap items-center justify-between gap-4">
       <div class="min-w-0">
-        <div class="text-sm font-bold text-fg">
-          ⚡ Atajo Rápido FX ON/OFF al Vuelo (Teclado, Volante y Voz)
-        </div>
         <div class="text-xs text-muted">
           Activa o desactiva el motor GPU nativo en plena recta para comparar
           antes/después al instante (o di <em>"activa FX"</em> /
@@ -1602,6 +1915,7 @@
         </div>
       </div>
     </div>
+    </FxSection>
   {:else if activeTab === "audio3d"}
     <!-- ==================== MDT-AUDIO3D (WASAPI BINAURAL / 7.1 / 8D) ==================== -->
     <div class="card flex flex-col gap-4 border-accent/40 p-4">

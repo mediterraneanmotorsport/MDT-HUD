@@ -127,6 +127,9 @@
     "mdt-hy": "font-family: 'Bahnschrift', 'Consolas', monospace; letter-spacing: 0.14em;",
     "mdt-gt3": "font-family: 'Cascadia Mono', 'Consolas', monospace; letter-spacing: 0.04em;",
     "mdt-lmp2": "font-family: 'Franklin Gothic Medium', 'Georgia', serif; letter-spacing: 0.09em;",
+    apex: "font-family: 'Barlow Condensed', 'Barlow', sans-serif; font-style: italic; font-weight: 700; letter-spacing: 0.1em;",
+    quantum: "font-family: 'Bahnschrift SemiCondensed', 'Bahnschrift', sans-serif; letter-spacing: 0.16em;",
+    aura: "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-weight: 600; letter-spacing: 0.2em;",
   };
 
   const SPOTTER_ALERT_SOUNDS = [

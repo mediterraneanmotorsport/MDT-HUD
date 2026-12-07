@@ -1,0 +1,192 @@
+// Streamed Qwen3-TTS playback: the local server sends PCM while it generates (see
+// `stream_qwen3_tts` in commands.rs), so the spotter can start talking after the first
+// ~0.3-0.5 s instead of after the whole phrase.
+
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+type StreamEvent = { event: "start"; sampleRate: number } | { event: "pcm"; data: string } | { event: "end" };
+
+function decodePcm16(b64: string): Float32Array {
+  const bin = atob(b64);
+  const n = bin.length >> 1;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+    if (s >= 0x8000) s -= 0x10000;
+    out[i] = s / 32768;
+  }
+  return out;
+}
+
+/** One phrase arriving piece by piece. Pieces are kept, so a late listener can replay them. */
+export class QwenAudioStream {
+  sampleRate = 24000;
+  readonly pieces: Float32Array[] = [];
+  finished = false;
+  /** Resolves with the first audio piece; rejects if the stream fails before any audio. */
+  readonly firstAudio: Promise<void>;
+  /** Resolves when the whole phrase has arrived; rejects on failure. */
+  readonly done: Promise<void>;
+  private listeners = new Set<() => void>();
+
+  constructor(args: { text: string; profile: string; endpoint: string; language: string }) {
+    let gotFirst!: () => void;
+    let failFirst!: (e: unknown) => void;
+    this.firstAudio = new Promise<void>((res, rej) => {
+      gotFirst = res;
+      failFirst = rej;
+    });
+    let gotEnd!: () => void;
+    const ended = new Promise<void>((res) => (gotEnd = res));
+
+    const channel = new Channel<StreamEvent>();
+    channel.onmessage = (m) => {
+      if (m.event === "start") {
+        this.sampleRate = m.sampleRate;
+      } else if (m.event === "pcm") {
+        const piece = decodePcm16(m.data);
+        if (piece.length === 0) return;
+        this.pieces.push(piece);
+        gotFirst();
+        this.notify();
+      } else if (m.event === "end") {
+        gotEnd();
+      }
+    };
+
+    this.done = invoke<void>("stream_qwen3_tts", { ...args, onEvent: channel })
+      // Channel messages may still be in flight when the command returns: wait for "end".
+      .then(() => Promise.race([ended, new Promise<void>((r) => setTimeout(r, 3000))]))
+      .then(
+        () => {
+          this.finished = true;
+          if (this.pieces.length === 0) failFirst(new Error("Qwen3-TTS no devolvió audio."));
+          this.notify();
+        },
+        (e) => {
+          this.finished = true;
+          failFirst(e);
+          this.notify();
+          throw e;
+        },
+      );
+    this.done.catch(() => {});
+    this.firstAudio.catch(() => {});
+  }
+
+  /** Called on every new piece and once at the end. Returns the unsubscribe function. */
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private notify() {
+    for (const fn of this.listeners) fn();
+  }
+
+  /** The complete phrase as a WAV data URL, for the in-memory replay cache. */
+  toWavDataUrl(): string {
+    const total = this.pieces.reduce((a, p) => a + p.length, 0);
+    const buf = new ArrayBuffer(44 + total * 2);
+    const v = new DataView(buf);
+    const str = (o: number, s: string) => {
+      for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i));
+    };
+    str(0, "RIFF");
+    v.setUint32(4, 36 + total * 2, true);
+    str(8, "WAVE");
+    str(12, "fmt ");
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, this.sampleRate, true);
+    v.setUint32(28, this.sampleRate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    str(36, "data");
+    v.setUint32(40, total * 2, true);
+    let o = 44;
+    for (const p of this.pieces) {
+      for (let i = 0; i < p.length; i++, o += 2) {
+        v.setInt16(o, Math.max(-32768, Math.min(32767, Math.round(p[i] * 32768))), true);
+      }
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return `data:audio/wav;base64,${btoa(bin)}`;
+  }
+}
+
+/**
+ * Plays a QwenAudioStream gaplessly into `output`: each piece is scheduled right after the
+ * previous one. If generation falls behind playback (GPU busy with the game), the next piece
+ * starts as soon as it arrives, leaving a short pause instead of stopping.
+ */
+export class PcmStreamPlayer {
+  private sources = new Set<AudioBufferSourceNode>();
+  private unsubscribe: (() => void) | null = null;
+  private stopped = false;
+
+  constructor(
+    private ctx: AudioContext,
+    private output: AudioNode,
+  ) {}
+
+  /** Resolves when the whole phrase has been played (never, if stop() is called first). */
+  play(stream: QwenAudioStream): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let next = this.ctx.currentTime + 0.06;
+      let scheduled = 0;
+      const maybeDone = () => {
+        if (!this.stopped && stream.finished && scheduled === stream.pieces.length && this.sources.size === 0) {
+          this.unsubscribe?.();
+          this.unsubscribe = null;
+          resolve();
+        }
+      };
+      const pump = () => {
+        if (this.stopped) return;
+        while (scheduled < stream.pieces.length) {
+          const piece = stream.pieces[scheduled++];
+          const buffer = this.ctx.createBuffer(1, piece.length, stream.sampleRate);
+          buffer.getChannelData(0).set(piece);
+          const src = this.ctx.createBufferSource();
+          src.buffer = buffer;
+          src.connect(this.output);
+          const now = this.ctx.currentTime;
+          if (next < now + 0.01) next = now + 0.03; // underrun: resume as soon as possible
+          src.start(next);
+          next += buffer.duration;
+          this.sources.add(src);
+          src.onended = () => {
+            this.sources.delete(src);
+            try {
+              src.disconnect();
+            } catch {}
+            maybeDone();
+          };
+        }
+        maybeDone();
+      };
+      this.unsubscribe = stream.subscribe(pump);
+      pump();
+    });
+  }
+
+  stop() {
+    this.stopped = true;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    for (const src of this.sources) {
+      src.onended = null;
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {}
+    }
+    this.sources.clear();
+  }
+}

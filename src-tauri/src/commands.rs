@@ -107,12 +107,36 @@ pub fn save_config(app: AppHandle, state: State<AppState>, config: Value) -> Cmd
     if let Some(hz) = config.pointer("/general/updateHz").and_then(Value::as_u64) {
         state.shared.emit_hz.store(hz as u32, Ordering::Relaxed);
     }
-    if let Some(sc_val) = config.pointer("/general/shortcuts") {
-        if let Ok(parsed_sc) = serde_json::from_value::<crate::AppShortcuts>(sc_val.clone()) {
-            if let Ok(mut lock) = state.configured_shortcuts.lock() {
-                *lock = parsed_sc.clone();
+    {
+        let mut updated_sc = false;
+        let mut next_sc = state
+            .configured_shortcuts
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        if let Some(sc_val) = config.pointer("/general/shortcuts") {
+            if let Ok(mut parsed_sc) = serde_json::from_value::<crate::AppShortcuts>(sc_val.clone()) {
+                parsed_sc.fx_toggle = next_sc.fx_toggle.clone();
+                next_sc = parsed_sc;
+                updated_sc = true;
             }
-            crate::update_global_shortcuts(&app, &parsed_sc);
+        }
+        if let Some(tk) = config
+            .pointer("/general/onboardFx/toggleKey")
+            .and_then(Value::as_str)
+            .map(|s| s.trim())
+        {
+            let desired = if tk.is_empty() { "F9" } else { tk };
+            if next_sc.fx_toggle != desired {
+                next_sc.fx_toggle = desired.to_string();
+                updated_sc = true;
+            }
+        }
+        if updated_sc {
+            if let Ok(mut lock) = state.configured_shortcuts.lock() {
+                *lock = next_sc.clone();
+            }
+            crate::update_global_shortcuts(&app, &next_sc);
         }
     }
     let monitor = config.pointer("/general/monitor").and_then(Value::as_str).unwrap_or_default();
@@ -902,6 +926,8 @@ pub async fn send_discord_webhook(
             .decode(b64.trim())
             .map_err(|e| format!("Error decodificando imagen PNG: {e}"))?;
         let fname = filename.unwrap_or_else(|| "mdt-session.png".to_string());
+        // The session card can be a still PNG or an animated GIF (Discord autoplays GIFs).
+        let mime = if fname.to_ascii_lowercase().ends_with(".gif") { "image/gif" } else { "image/png" };
         let payload_json = serde_json::json!({
             "username": username,
             "content": content,
@@ -918,7 +944,7 @@ pub async fn send_discord_webhook(
         );
         body.extend_from_slice(
             format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"{fname}\"\r\nContent-Type: image/png\r\n\r\n"
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"{fname}\"\r\nContent-Type: {mime}\r\n\r\n"
             )
             .as_bytes(),
         );
@@ -1596,6 +1622,73 @@ $rec.Dispose()"#
 
 const QWEN3_SERVER_SCRIPT: &str = include_str!("../qwen3_tts_server.py");
 const QWEN3_DEFAULT_ENDPOINT: &str = "http://127.0.0.1:18421";
+/// faster-qwen3-tts (MIT): CUDA/HIP graphs for the Qwen3-TTS decode loop. 0.3.2 is the last release
+/// built on qwen-tts 0.1.1 / transformers 4.57 (what the installer sets up); 0.4+ moves to
+/// transformers 5. Installed with --no-deps so it never changes torch or transformers.
+const FASTER_QWEN_PKG: &str = "faster-qwen3-tts==0.3.2";
+
+/// `uv` from VocesMDTQwen/bin, PATH or WinGet's links folder.
+fn find_uv(voices_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    let name = "uv.exe";
+    #[cfg(not(target_os = "windows"))]
+    let name = "uv";
+    let local = voices_dir.join("bin").join(name);
+    if local.is_file() {
+        return Some(local);
+    }
+    if let Some(found) = std::env::var_os("PATH")
+        .and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
+    {
+        return Some(found);
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let winget = std::path::PathBuf::from(local_app).join("Microsoft").join("WinGet").join("Links").join(name);
+        if winget.is_file() {
+            return Some(winget);
+        }
+    }
+    None
+}
+
+fn install_faster_qwen(uv: &std::path::Path, python: &std::path::Path) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(uv);
+    cmd.args(["pip", "install", "--python", &python.to_string_lossy(), "--no-deps", FASTER_QWEN_PKG]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| format!("Error instalando faster-qwen3-tts: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Error instalando faster-qwen3-tts: {}",
+            String::from_utf8_lossy(&out.stderr).chars().take(260).collect::<String>()
+        ));
+    }
+    Ok(())
+}
+
+/// Venvs made by an older installer lack faster-qwen3-tts: add it before starting the server.
+fn ensure_faster_qwen(voices_dir: &std::path::Path, python: &std::path::Path) {
+    let Some(venv) = python.parent().and_then(|p| p.parent()) else { return };
+    #[cfg(target_os = "windows")]
+    let site = venv.join("Lib").join("site-packages");
+    #[cfg(not(target_os = "windows"))]
+    let site = match std::fs::read_dir(venv.join("lib")).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()) {
+        Some(py_dir) => py_dir.path().join("site-packages"),
+        None => return,
+    };
+    if !site.join("qwen_tts").is_dir() || site.join("faster_qwen3_tts").is_dir() {
+        return;
+    }
+    if let Some(uv) = find_uv(voices_dir) {
+        if let Err(e) = install_faster_qwen(&uv, python) {
+            eprintln!("{e}");
+        }
+    }
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1924,6 +2017,10 @@ pub async fn start_qwen3_tts_server(
         });
 
     let dev = device.unwrap_or_else(|| "auto".to_string());
+    if dev != "cpu" {
+        let (vd, py_c) = (voices_dir.clone(), std::path::PathBuf::from(&py));
+        let _ = tokio::task::spawn_blocking(move || ensure_faster_qwen(&vd, &py_c)).await;
+    }
     let dt = dtype.unwrap_or_else(|| "fp16".to_string());
     let mdl = model_id
         .filter(|s| !s.trim().is_empty())
@@ -2041,6 +2138,7 @@ pub async fn synthesize_qwen3_tts(
     profile: String,
     endpoint: Option<String>,
     language: Option<String>,
+    background: Option<bool>,
 ) -> CmdResult<String> {
     let clean = text.trim().to_string();
     if clean.is_empty() {
@@ -2060,6 +2158,8 @@ pub async fn synthesize_qwen3_tts(
         "text": clean,
         "profile": profile,
         "language": language.unwrap_or_else(|| "Spanish".to_string()),
+        // Pre-caching: the server lets any live spotter/PTT phrase go first.
+        "background": background.unwrap_or(false),
     });
 
     let resp = client
@@ -2084,6 +2184,82 @@ pub async fn synthesize_qwen3_tts(
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&wav_bytes);
     Ok(format!("data:audio/wav;base64,{b64}"))
+}
+
+/// Streams a Qwen3-TTS phrase to the webview while it is generated: `{"event":"start","sampleRate"}`,
+/// then `{"event":"pcm","data":<base64 PCM s16le mono>}` per piece, then `{"event":"end"}`.
+/// Resolves once the whole phrase has been forwarded. If the channel can no longer deliver (window
+/// closed), the HTTP connection is dropped and the server stops generating. An interrupted phrase
+/// still finishes and lands in the server cache.
+#[tauri::command]
+pub async fn stream_qwen3_tts(
+    text: String,
+    profile: String,
+    endpoint: Option<String>,
+    language: Option<String>,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> CmdResult<()> {
+    use base64::Engine;
+
+    let clean = text.trim().to_string();
+    if clean.is_empty() {
+        return Err("Texto vacío".into());
+    }
+    let base = endpoint
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or_else(|| QWEN3_DEFAULT_ENDPOINT.to_string());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()
+        .map_err(|e| format!("Error cliente HTTP Qwen3-TTS: {e}"))?;
+    let payload = serde_json::json!({
+        "text": clean,
+        "profile": profile,
+        "language": language.unwrap_or_else(|| "Spanish".to_string()),
+    });
+    let mut resp = client
+        .post(format!("{base}/synthesize_stream"))
+        .header("Content-Type", "application/json")
+        .body(payload.to_string())
+        .send()
+        .await
+        .map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e}). Inícialo en Ajustes."))?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("Qwen3-TTS error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
+    }
+    let sample_rate: u32 = resp
+        .headers()
+        .get("x-sample-rate")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(24000);
+    on_event
+        .send(serde_json::json!({ "event": "start", "sampleRate": sample_rate }))
+        .map_err(|e| e.to_string())?;
+
+    // Network pieces can split a 16-bit sample: carry the odd byte over to the next one.
+    let mut carry: Option<u8> = None;
+    while let Some(bytes) = resp.chunk().await.map_err(|e| format!("Error leyendo audio de Qwen3-TTS: {e}"))? {
+        let mut buf = Vec::with_capacity(bytes.len() + 1);
+        buf.extend(carry.take());
+        buf.extend_from_slice(&bytes);
+        if buf.len() % 2 == 1 {
+            carry = buf.pop();
+        }
+        if buf.is_empty() {
+            continue;
+        }
+        let data = base64::engine::general_purpose::STANDARD.encode(&buf);
+        // Webview gone or channel dropped: stop reading, which closes the connection.
+        on_event
+            .send(serde_json::json!({ "event": "pcm", "data": data }))
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = on_event.send(serde_json::json!({ "event": "end" }));
+    Ok(())
 }
 
 /// 1-Click Automatic Installer for MDT-QWEN (uv + Python 3.12 + PyTorch CUDA/ROCm + qwen-tts + soundfile)
@@ -2113,38 +2289,34 @@ pub async fn install_mdt_qwen(
     // 1. Detect GPU vendor on Windows (NVIDIA CUDA vs AMD ROCm vs CPU)
     emit_prog("gpu", "Detectando tarjeta gráfica (NVIDIA / AMD)...", 5);
     let pref = gpu_pref.unwrap_or_else(|| "auto".to_string()).to_lowercase();
+    #[cfg(target_os = "windows")]
+    let gpu_names: String = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ';'",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
+            .unwrap_or_default()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let gpu_names = String::new();
     let gpu_mode: String = if pref == "cuda" || pref == "rocm" || pref == "cpu" {
         pref
+    } else if gpu_names.contains("nvidia") {
+        "cuda".to_string()
+    } else if gpu_names.contains("amd") || gpu_names.contains("radeon") {
+        "rocm".to_string()
     } else {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            let out = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ';'",
-                ])
-                .creation_flags(0x0800_0000)
-                .output()
-                .ok();
-            let names = out
-                .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
-                .unwrap_or_default();
-            if names.contains("nvidia") {
-                "cuda".to_string()
-            } else if names.contains("amd") || names.contains("radeon") {
-                "rocm".to_string()
-            } else {
-                "cpu".to_string()
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            "cpu".to_string()
-        }
+        "cpu".to_string()
     };
+    // RTX 50 (Blackwell, sm_120) has no kernels in the CUDA 12.4 wheels: it needs the CUDA 12.8 build.
+    let blackwell = gpu_names.contains("rtx 50") || gpu_names.contains("rtx pro");
 
     // 2. Locate or download standalone `uv.exe` into VocesMDTQwen/bin/uv.exe (no shell restart needed!)
     let bin_dir = voices_dir.join("bin");
@@ -2257,6 +2429,7 @@ pub async fn install_mdt_qwen(
 
     // 4. Install PyTorch (NVIDIA CUDA 12.4 / AMD ROCm 7.2.1 / CPU)
     let gpu_label = match gpu_mode.as_str() {
+        "cuda" if blackwell => "NVIDIA CUDA 12.8",
         "cuda" => "NVIDIA CUDA 12.4",
         "rocm" => "AMD ROCm 7.2.1",
         _ => "CPU",
@@ -2278,7 +2451,11 @@ pub async fn install_mdt_qwen(
                     "torch",
                     "torchaudio",
                     "--index-url",
-                    "https://download.pytorch.org/whl/cu124",
+                    if blackwell {
+                        "https://download.pytorch.org/whl/cu128"
+                    } else {
+                        "https://download.pytorch.org/whl/cu124"
+                    },
                 ]);
             } else if mode_c == "rocm" {
                 let base = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1";
@@ -2335,6 +2512,12 @@ pub async fn install_mdt_qwen(
         })
         .await
         .map_err(|e| e.to_string())??;
+    }
+    if gpu_mode != "cpu" {
+        emit_prog("qwen", "Instalando aceleración CUDA Graphs (faster-qwen3-tts)...", 84);
+        let (uv_c, py_c) = (uv_path.clone(), venv_py.clone());
+        // Optional: the server runs without it, just slower.
+        let _ = tokio::task::spawn_blocking(move || install_faster_qwen(&uv_c, &py_c)).await;
     }
 
     // 6. Install local offline Whisper.cpp Spanish STT if missing
@@ -2462,6 +2645,7 @@ pub fn write_qwen3_voice_bundle(
     audio_file: String,
     audio_base64: String,
     ref_text: Option<String>,
+    cache_pack: Option<serde_json::Value>,
 ) -> CmdResult<String> {
     let clean_name: String = profile_name
         .trim()
@@ -2492,7 +2676,47 @@ pub fn write_qwen3_voice_bundle(
     if let Some(txt) = ref_text.filter(|s| !s.trim().is_empty()) {
         let _ = std::fs::write(prof_dir.join("ref.txt"), txt.trim());
     }
+    // Phrases already generated with this voice (Ogg/Opus + text). The Qwen server files them into
+    // its cache the next time it loads the profiles, under keys valid on this PC.
+    if let Some(pack) = cache_pack.filter(|p| p.get("items").and_then(|i| i.as_array()).is_some_and(|i| !i.is_empty())) {
+        std::fs::write(prof_dir.join("cache_pack.json"), pack.to_string())
+            .map_err(|e| format!("Error guardando los audios del paquete: {e}"))?;
+    }
     Ok(clean_name)
+}
+
+/// Asks the running Qwen server for the cached audio of `texts` with this voice (Ogg/Opus, base64),
+/// to travel inside a `.mdtvoice.json` pack.
+#[tauri::command]
+pub async fn export_qwen3_cache(
+    profile_name: String,
+    texts: Vec<String>,
+    endpoint: Option<String>,
+) -> CmdResult<serde_json::Value> {
+    let base = endpoint
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or_else(|| QWEN3_DEFAULT_ENDPOINT.to_string());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("Error cliente HTTP Qwen3-TTS: {e}"))?;
+    let payload = serde_json::json!({ "profile": profile_name, "language": "Spanish", "texts": texts });
+    let resp = client
+        .post(format!("{base}/export_cache"))
+        .header("Content-Type", "application/json")
+        .body(payload.to_string())
+        .send()
+        .await
+        .map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e})."))?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("Qwen3-TTS error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
+    }
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Respuesta de Qwen3-TTS no válida: {e}"))
 }
 
 #[tauri::command]
@@ -2782,7 +3006,9 @@ pub fn list_fx_preset_files(state: State<'_, AppState>) -> Vec<FxPresetFileEntry
 
 #[tauri::command]
 pub fn read_fx_preset_file(path: String) -> CmdResult<String> {
-    std::fs::read_to_string(&path).map_err(|e| format!("No se pudo leer el preset: {e}"))
+    std::fs::read_to_string(&path)
+        .map(|s| s.trim_start_matches('\u{feff}').to_string())
+        .map_err(|e| format!("No se pudo leer el preset: {e}"))
 }
 
 #[tauri::command]
@@ -2798,4 +3024,66 @@ pub fn get_audio3d_status(
     state: State<'_, AppState>,
 ) -> crate::audio3d_engine::Audio3DStatus {
     state.audio3d.get_status()
+}
+
+// =========================================================================
+// DLSSNR-AMD (NVIDIA DLSS 5 NEURAL RENDERING ON AMD RDNA4/RDNA3 VIA VULKAN ACO)
+// 100% EXTERNAL INSIDE MDT-HUD'S OWN DX11 SWAPCHAIN (0% EAC RISK)
+// =========================================================================
+
+#[tauri::command]
+pub fn get_dlssnr_status() -> crate::dlssnr_amd::DlssNrStatus {
+    crate::dlssnr_amd::get_status()
+}
+
+#[tauri::command]
+pub async fn install_dlssnr_amd(
+    package_dir: Option<String>,
+    nvngx_dll: Option<String>,
+) -> CmdResult<crate::dlssnr_amd::DlssNrStatus> {
+    tokio::task::spawn_blocking(move || crate::dlssnr_amd::install_runtime(package_dir, nvngx_dll))
+        .await
+        .map_err(|e| format!("Error hilo instalación DLSSNR-AMD: {e}"))?
+}
+
+#[tauri::command]
+pub fn update_dlssnr_config(
+    state: State<'_, AppState>,
+    config: crate::dlssnr_amd::DlssNrConfig,
+) -> CmdResult<crate::dlssnr_amd::DlssNrStatus> {
+    state.fx.set_turbo_bypass(config.enabled && config.turbo_bypass);
+    state.fx.set_fg_multiplier(config.fg_multiplier);
+    state.fx.set_latency_boost(config.latency_boost);
+    state.fx.set_base_fps_cap(config.base_fps_cap);
+    state.fx.set_amf_options(
+        config.fg_engine,
+        config.amf_profile,
+        config.amf_perf_search,
+        config.amf_hud_protect,
+    );
+    state.fx.set_sr_options(config.sr_mode, config.sr_sharpness);
+    if config.enabled {
+        let just_loaded = crate::dlssnr_amd::ensure_asi_loaded()?;
+        crate::dlssnr_amd::write_ini_config(&config)?;
+        if just_loaded {
+            // Recreate MDT-FX's DX11 swapchain once so dlssnr-amd.asi hooks CreateSwapChainForHwnd.
+            state.fx.request_recreate();
+        }
+    } else if crate::dlssnr_amd::is_installed_in(&crate::dlssnr_amd::install_dir()) {
+        crate::dlssnr_amd::write_ini_config(&config)?;
+    }
+    Ok(crate::dlssnr_amd::get_status())
+}
+
+#[tauri::command]
+pub fn open_dlssnr_folder() -> CmdResult<()> {
+    let dir = crate::dlssnr_amd::install_dir();
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir la carpeta: {e}"))?;
+    }
+    Ok(())
 }

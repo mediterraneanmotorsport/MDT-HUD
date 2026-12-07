@@ -10,6 +10,10 @@
   const cfg = $derived(config.value.widgets[meta.id]);
   const g = $derived(config.value.general);
   const Widget = $derived(COMPONENTS[meta.id]);
+  // Event-driven widgets (flags, battles, pit entry, grid/podium, focused driver, stint pace)
+  // render nothing until their event happens; in the preview they run in sample mode (`edit`),
+  // which also mutes their sounds.
+  const SAMPLE_MODE = new Set(["flags", "battleforpos", "stintpace", "driverlowerthird", "gridpodium", "pitbox"]);
 
   // Real telemetry while driving; otherwise preview-only demo data that never reaches the overlay.
   const usingDemo = $derived(!live.snap?.player);
@@ -61,6 +65,7 @@
 >
   <div style:width="{naturalW * scale}px" style:height="{naturalH * scale}px">
     <div
+      data-widget-frame={meta.id}
       class="pointer-events-none w-max origin-top-left"
       style:transform="scale({scale})"
       style:opacity={g.opacity * cfg.alpha}
@@ -68,7 +73,7 @@
       bind:clientHeight={naturalH}
     >
       {#key meta.id}
-        <Widget opts={cfg.options} units={config.value.general.units} edit={false} />
+        <Widget opts={cfg.options} units={config.value.general.units} edit={SAMPLE_MODE.has(meta.id)} />
       {/key}
     </div>
   </div>

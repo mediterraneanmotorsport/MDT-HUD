@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { emit } from "@tauri-apps/api/event";
+  import { invoke } from "@tauri-apps/api/core";
+  import { electronics } from "../../lib/electronics.svelte";
+  import { fuelPage } from "../../lib/fuelPage.svelte";
+  import { radio, RADIO_LEVELS, RADIO_TOPICS } from "../../lib/radioPolicy.svelte";
   import { api, isNativeTauri } from "../../lib/api";
   import {
     config,
@@ -116,7 +120,8 @@
     if (!activeCustomPersonality) return;
     packMsg = "";
     try {
-      const { filename, json } = await aiEngineer.exportPersonalityPack(
+      packMsg = includeWav ? "Empaquetando voz y audios generados..." : "";
+      const { filename, json, cacheNote } = await aiEngineer.exportPersonalityPack(
         activeCustomPersonality.id,
         includeWav,
       );
@@ -127,12 +132,59 @@
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
+      const mb = (blob.size / 1024 / 1024).toFixed(1);
       packMsg = includeWav
-        ? `✓ Exportado ${filename} (con audio de referencia)`
+        ? `✓ Exportado ${filename} (${mb} MB · voz de referencia${cacheNote ? ` · ${cacheNote}` : ""})`
         : `✓ Exportado ${filename}`;
     } catch (e) {
       packMsg = `⚠️ ${String(e)}`;
     }
+  }
+
+  let voicePackMsg = $state("");
+  let voicePackBusy = $state(false);
+
+  async function handleExportVoicePack() {
+    voicePackBusy = true;
+    voicePackMsg = "Empaquetando voz y audios generados...";
+    try {
+      const { filename, json, cacheNote } = await aiEngineer.exportVoicePack();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      const mb = (blob.size / 1024 / 1024).toFixed(1);
+      voicePackMsg = `✓ Exportado ${filename} (${mb} MB${cacheNote ? ` · ${cacheNote}` : ""})`;
+    } catch (e) {
+      voicePackMsg = `⚠️ ${String(e)}`;
+    } finally {
+      voicePackBusy = false;
+    }
+  }
+
+  function handleImportVoicePack(ev: Event) {
+    const input = ev.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    voicePackMsg = "Importando voz...";
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const res = await aiEngineer.importPersonalityPack(String(reader.result || ""));
+        voicePackMsg = res.voiceImported
+          ? `✓ Voz '${res.voiceImported}' importada y seleccionada` +
+            (res.cachedPhrases > 0 ? ` · ${res.cachedPhrases} frases ya generadas (suenan al instante)` : "")
+          : `✓ Importada personalidad '${res.name}' (el archivo no traía voz)`;
+      } catch (e) {
+        voicePackMsg = `⚠️ ${String(e)}`;
+      } finally {
+        input.value = "";
+      }
+    };
+    reader.readAsText(file);
   }
 
   function handleImportPersonalityFile(ev: Event) {
@@ -144,7 +196,8 @@
       try {
         const res = await aiEngineer.importPersonalityPack(String(reader.result || ""));
         packMsg = res.voiceImported
-          ? `✓ Importada '${res.name}' + voz '${res.voiceImported}' en VocesMDTQwen/`
+          ? `✓ Importada '${res.name}' + voz '${res.voiceImported}' en VocesMDTQwen/` +
+            (res.cachedPhrases > 0 ? ` con ${res.cachedPhrases} frases ya generadas (suenan al instante)` : "")
           : `✓ Importada personalidad '${res.name}'`;
       } catch (e) {
         packMsg = `⚠️ ${String(e)}`;
@@ -155,6 +208,50 @@
     reader.readAsText(file);
   }
   let autoStartEnabled = $state(false);
+  // Keyboard keys in LMU for the electronics actions (MDT presses them to change TC, bias…).
+  let elecKeysMsg = $state("");
+  let elecKeysBusy = $state(false);
+  const elecMissing = $derived(electronics.missing());
+  $effect(() => {
+    void electronics.loadKeys(true);
+  });
+  // Electronics profiles ("Seco", "Lluvia"…) and the engineer's pit/electronics options.
+  let newProfileName = $state("");
+  let elecProfileMsg = $state("");
+  const elecProfileNames = $derived(Object.keys(config.value.aiEngineer?.elecProfiles ?? {}));
+  async function saveElecProfile() {
+    const snap = await api.getSnapshot().catch(() => null);
+    const name = newProfileName.trim();
+    const values = electronics.saveProfile(name, snap?.player);
+    elecProfileMsg = values ? `✓ Guardado «${name}» (${Object.keys(values).length} ajustes)` : "⚠ Sal a pista con el coche para guardar su electrónica";
+    if (values) newProfileName = "";
+  }
+  async function loadElecProfile(name: string) {
+    elecProfileMsg = "Cargando… (LMU tiene que estar en primer plano)";
+    elecProfileMsg = await electronics.loadProfile(name);
+  }
+
+  async function prepareElecKeys() {
+    elecKeysBusy = true;
+    elecKeysMsg = "";
+    try {
+      const added = await invoke<[string, string][]>("lmu_add_electronics_keys");
+      elecKeysMsg = added.length
+        ? `✓ Añadidas ${added.length} teclas en LMU (${added.map(([a, k]) => `${a}: ${k}`).join(", ")}). Copia de seguridad guardada junto a keyboard.json. Abre LMU y listo.`
+        : "✓ Ya estaban todas asignadas.";
+    } catch (e) {
+      elecKeysMsg = `⚠ ${String(e)}`;
+    } finally {
+      elecKeysBusy = false;
+    }
+  }
+
+  // Flag LMU pit menu buttons that MDT also uses (re-checked when the binds change).
+  $effect(() => {
+    void JSON.stringify(wheelControl.actionBinds);
+    void wheelControl.checkLmuPitBinds();
+  });
+
   const WHEEL_GLOBAL_ACTIONS: {
     id: WheelGlobalAction;
     label: string;
@@ -189,6 +286,26 @@
       id: "aiEngineerPtt",
       label: "Ingeniero IA: Radio PTT (Hablar)",
       desc: "Activa el micrófono para preguntar en voz alta al Ingeniero IA local",
+    },
+    {
+      id: "mfdUp",
+      label: "MFD MDT: Arriba ▲",
+      desc: "Sube por las opciones del panel (Parada en boxes)",
+    },
+    {
+      id: "mfdDown",
+      label: "MFD MDT: Abajo ▼",
+      desc: "Baja por las opciones del panel (Parada en boxes)",
+    },
+    {
+      id: "mfdLeft",
+      label: "MFD MDT: Izquierda ◂ (bajar valor)",
+      desc: "Reduce el valor de la opción elegida · mantén pulsado para repetir",
+    },
+    {
+      id: "mfdRight",
+      label: "MFD MDT: Derecha ▸ (subir valor)",
+      desc: "Aumenta el valor de la opción elegida · mantén pulsado para repetir",
     },
   ];
 
@@ -689,6 +806,58 @@
       />
     </div>
 
+    <!-- How much the spotter and the engineer talk -->
+    <div class="mt-3 rounded-lg border border-accent/30 bg-accent/5 p-3 text-xs">
+      <div class="font-semibold text-fg">📻 Radio: cuánto habla</div>
+      <div class="text-[11px] text-muted">
+        Vale para el spotter y el ingeniero. Lo que le preguntas siempre te lo contesta. Por voz: «silencio», «ya puedes
+        hablar», «habla menos», «habla más» y «repite».
+      </div>
+      <div class="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        {#each RADIO_LEVELS as lvl (lvl.id)}
+          <button
+            type="button"
+            class={["rounded border px-2 py-1.5 text-left", radio.level === lvl.id ? "border-accent bg-accent/20 text-fg" : "border-line text-muted hover:text-fg"]}
+            onclick={() => radio.setLevel(lvl.id)}
+          >
+            <div class="font-semibold">{lvl.label}</div>
+            <div class="text-[10px]">{lvl.hint}</div>
+          </button>
+        {/each}
+      </div>
+      <label class="mt-2 flex items-center gap-2 text-[11px] text-muted">
+        Mínimo entre mensajes no urgentes
+        <input
+          type="number"
+          min="0"
+          max="120"
+          step="5"
+          class="input w-16 px-1 py-0.5 text-xs"
+          value={config.value.radio?.minGapSec ?? 15}
+          onchange={(e) => radio.setMinGap(Number((e.target as HTMLInputElement).value))}
+        />
+        segundos (lo que no puede decir a tiempo se descarta)
+      </label>
+      <div class="mt-2 grid gap-1 sm:grid-cols-2">
+        {#each RADIO_TOPICS as t (t.id)}
+          {@const own = config.value.radio?.topics?.[t.id]}
+          <label class="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-white/5">
+            <input type="checkbox" checked={radio.topicOn(t.id)} onchange={(e) => radio.setTopic(t.id, (e.target as HTMLInputElement).checked)} />
+            <span class={own == null ? "text-fg" : "font-semibold text-accent"}>{t.label}</span>
+          </label>
+        {/each}
+      </div>
+      {#if Object.keys(config.value.radio?.topics ?? {}).length}
+        <button
+          type="button"
+          class="mt-1 text-[11px] text-muted underline hover:text-fg"
+          onclick={() => RADIO_TOPICS.forEach((t) => radio.setTopic(t.id, null))}
+        >
+          Volver a lo que marca el nivel (los temas en color son cambios tuyos)
+        </button>
+      {/if}
+    </div>
+
     {#if ai.enabled}
       <div class="divide-y divide-line">
         <!-- 1. Motor de Voz Clonada .onnx -->
@@ -950,6 +1119,27 @@
                   </button>
                   <button
                     type="button"
+                    class="btn bg-orange-500/20 border border-orange-400/40 text-orange-200 hover:bg-orange-400 hover:text-black px-2.5 py-1 text-xs font-bold cursor-pointer"
+                    disabled={voicePackBusy || aiEngineer.prewarming}
+                    onclick={handleExportVoicePack}
+                    title="Guarda la voz elegida (ref.wav + ref.txt) y las frases ya generadas con ella en un archivo .mdtvoice.json para compartirlo. Con MDT-QWEN iniciado se incluyen los audios: a quien lo importe le suenan al instante."
+                  >
+                    📦 Exportar voz + audios
+                  </button>
+                  <label
+                    class="btn px-2.5 py-1 text-xs cursor-pointer"
+                    title="Importa un archivo .mdtvoice.json: añade la voz a VocesMDTQwen y sus frases ya generadas a la caché"
+                  >
+                    📥 Importar voz
+                    <input
+                      type="file"
+                      accept=".json,.mdtvoice.json"
+                      class="hidden"
+                      onchange={handleImportVoicePack}
+                    />
+                  </label>
+                  <button
+                    type="button"
                     class="btn px-2.5 py-1 text-xs cursor-pointer"
                     onclick={() => aiEngineer.refreshQwen3Voices()}
                   >
@@ -957,6 +1147,10 @@
                   </button>
                 </div>
               </div>
+
+              {#if voicePackMsg}
+                <p class="text-xs font-semibold text-orange-200">{voicePackMsg}</p>
+              {/if}
 
               {#if aiEngineer.qwen3Installing || aiEngineer.qwen3InstallMessage}
                 <div class="space-y-1 rounded-lg border border-orange-400/40 bg-orange-950/30 px-3 py-2 text-xs">
@@ -981,7 +1175,11 @@
                     </span>
                     <div class="flex items-center gap-2">
                       <span class="rounded bg-black/40 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
-                        ⏱️ {etaMins > 0 ? `~${etaMins}m ${etaSecs.toString().padStart(2, "0")}s` : `~${etaSecs}s`} restantes
+                        ⏱️ {aiEngineer.prewarmEtaSecs <= 0
+                          ? "calculando…"
+                          : etaMins > 0
+                            ? `~${etaMins}m ${etaSecs.toString().padStart(2, "0")}s restantes`
+                            : `~${etaSecs}s restantes`}
                       </span>
                       <button
                         type="button"
@@ -1121,6 +1319,25 @@
                   }}
                 />
               </label>
+
+              <div class="flex items-center justify-between gap-2 rounded-lg border border-orange-400/25 bg-black/25 px-3 py-2">
+                <div>
+                  <div class="text-xs font-semibold text-orange-200">
+                    ⚡ Voz en streaming (habla mientras genera)
+                  </div>
+                  <div class="text-[11px] text-muted">
+                    El ingeniero empieza a hablar a los ~0,3-0,5 s en vez de esperar a la frase entera. Desactívalo si oyes cortes con el juego muy exigente en GPU.
+                  </div>
+                </div>
+                <Toggle
+                  checked={ai.qwen3Streaming ?? true}
+                  label="Voz en streaming"
+                  onchange={(v) => {
+                    ai.qwen3Streaming = v;
+                    saveConfig();
+                  }}
+                />
+              </div>
 
               <div class="flex items-center justify-between gap-2 rounded-lg border border-orange-400/25 bg-black/25 px-3 py-2">
                 <div>
@@ -1374,7 +1591,7 @@
                   🎙️ Personalidades Propias y Paquetes Compartibles
                 </div>
                 <div class="text-[11px] text-muted">
-                  Crea tus propias frases de radio y expórtalas solas o empaquetadas junto con tu audio de referencia (<code class="font-mono">ref.wav</code>).
+                  Crea tus propias frases de radio y expórtalas solas o empaquetadas junto con tu audio de referencia (<code class="font-mono">ref.wav</code>) y las frases ya generadas con esa voz, para que a quien lo importe le suenen al instante.
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
@@ -1407,9 +1624,9 @@
                     type="button"
                     class="btn bg-orange-500/20 border border-orange-400/40 text-orange-200 hover:bg-orange-400 hover:text-black px-2.5 py-1 text-xs font-bold cursor-pointer"
                     onclick={() => handleExportPersonality(true)}
-                    title="Exporta la personalidad + el audio ref.wav y ref.txt del perfil vinculado en un solo archivo"
+                    title="Exporta la personalidad + el audio ref.wav y ref.txt del perfil vinculado + las frases ya generadas con esa voz (con MDT-QWEN iniciado), para que a quien lo importe le suenen al instante"
                   >
-                    📦 Exportar + ref.wav
+                    📦 Exportar + voz y audios
                   </button>
                   <button
                     type="button"
@@ -1789,6 +2006,24 @@
             label="Auto-exportar a Discord"
             onchange={(v) => {
               dc.autoExport = v;
+              saveConfig();
+            }}
+          />
+        </div>
+
+        <div class="flex items-center justify-between p-4">
+          <div>
+            <div class="font-medium text-fg">Imagen animada (GIF)</div>
+            <div class="text-xs text-muted">
+              Envía la tarjeta de la sesión con movimiento (circuito con estela de luz, barrido y
+              pulsos) en vez de una imagen fija. Si no se puede generar, se envía el PNG.
+            </div>
+          </div>
+          <Toggle
+            checked={dc.animatedCard !== false}
+            label="Imagen animada en Discord"
+            onchange={(v) => {
+              dc.animatedCard = v;
               saveConfig();
             }}
           />
@@ -2884,6 +3119,96 @@
             Cancelar escucha...
           </button>
         {/if}
+      </div>
+      <div class="mt-3 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 p-2.5 text-xs">
+        <div>
+          <div class="font-semibold text-fg">Ocultar el MFD original de Le Mans Ultimate</div>
+          <div class="text-[11px] text-muted">
+            Mientras el panel MFD de MDT esté en pantalla, el menú de LMU se oculta y lo manejas todo desde el overlay
+            (página «Parada en boxes»). Al quitar el panel o desactivar esto, vuelve a aparecer. Puedes usar para ▲▼◂▸ los
+            mismos botones que en LMU: si el juego ya aplica el cambio, MDT lo sigue en vez de repetirlo.
+          </div>
+          {#if wheelControl.lmuPitBinds.some((b) => b.clash)}
+            <div class="mt-2 rounded border border-accent/40 bg-accent/10 p-2 text-[11px] text-fg">
+              ✓ LMU también usa estos botones para su menú. MDT detecta cuándo el juego ya ha aplicado el cambio y solo lo
+              sigue (no se duplica), así que no hace falta tocar nada en LMU.
+            </div>
+          {/if}
+        </div>
+        <Toggle
+          checked={wheelControl.hideLmuMfd}
+          label="Ocultar MFD de LMU"
+          onchange={(v) => wheelControl.setHideLmuMfd(v)}
+        />
+      </div>
+      <div class="mt-3 rounded-lg border border-line bg-surface-2/60 p-2.5 text-xs">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <div class="font-semibold text-fg">Electrónica desde el volante y por voz</div>
+            <div class="text-[11px] text-muted">
+              Para cambiar TC, ABS, mapa motor, reparto, migración, regeneración o barras, MDT pulsa la tecla que LMU tiene
+              asignada a cada ajuste (solo con LMU en primer plano). Tus botones del volante en LMU no se tocan: se añade
+              una tecla libre (F13–F15, teclado numérico…) a cada ajuste que no tenga. Hazlo con LMU cerrado.
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary shrink-0 px-2 py-1 text-[11px]" disabled={elecKeysBusy} onclick={prepareElecKeys}>
+            {elecKeysBusy ? "Preparando…" : "⌨ Preparar teclas"}
+          </button>
+        </div>
+        {#if !electronics.keysKnown}
+          <div class="mt-1.5 text-[11px] text-muted">Abre LMU para ver qué ajustes tienen ya tecla.</div>
+        {:else}
+        <div class="mt-1.5 text-[11px] {elecMissing.length ? 'text-warn' : 'text-good'}">
+          {elecMissing.length
+            ? `Sin tecla en LMU: ${elecMissing.join(", ")}`
+            : "✓ Todos los ajustes de electrónica tienen tecla en LMU"}
+        </div>
+        {/if}
+        {#if elecKeysMsg}<div class="mt-1 text-[11px] text-fg">{elecKeysMsg}</div>{/if}
+
+        <label class="mt-2 flex items-center gap-2 text-[11px] text-muted">
+          Margen de energía para acabar
+          <input
+            type="number"
+            min="0"
+            max="5"
+            step="0.5"
+            class="input w-16 px-1 py-0.5 text-xs"
+            value={config.value.aiEngineer?.fuelMarginLaps ?? 0.5}
+            onchange={(e) => fuelPage.setMargin(Number((e.target as HTMLInputElement).value))}
+          />
+          vueltas
+        </label>
+
+        <div class="mt-3 border-t border-line pt-2">
+          <div class="font-semibold text-fg">Perfiles de electrónica</div>
+          <div class="text-[11px] text-muted">
+            Guarda la electrónica que llevas ahora (con el coche en pista) y cárgala luego aquí o por voz: «carga la
+            electrónica de lluvia». Para cargar, LMU tiene que estar en primer plano.
+          </div>
+          <div class="mt-1.5 flex items-center gap-1.5">
+            <input class="input flex-1 px-2 py-1 text-xs" placeholder="Nombre (Seco, Lluvia, Ahorro…)" bind:value={newProfileName} />
+            <button type="button" class="btn btn-primary px-2 py-1 text-[11px]" disabled={!newProfileName.trim()} onclick={saveElecProfile}>
+              Guardar actual
+            </button>
+          </div>
+          {#each elecProfileNames as name (name)}
+            {@const vals = config.value.aiEngineer?.elecProfiles?.[name] ?? {}}
+            <div class="mt-1 flex items-center justify-between gap-2 rounded border border-line/60 px-2 py-1">
+              <div class="min-w-0">
+                <div class="font-semibold text-fg">{name}</div>
+                <div class="truncate text-[10px] text-muted">
+                  {Object.entries(vals).map(([k, v]) => `${k} ${v}`).join(" · ")}
+                </div>
+              </div>
+              <div class="flex shrink-0 gap-1">
+                <button type="button" class="btn px-2 py-0.5 text-[11px]" onclick={() => loadElecProfile(name)}>Cargar</button>
+                <button type="button" class="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted hover:text-white" onclick={() => electronics.deleteProfile(name)}>✕</button>
+              </div>
+            </div>
+          {/each}
+          {#if elecProfileMsg}<div class="mt-1 text-[11px] text-fg">{elecProfileMsg}</div>{/if}
+        </div>
       </div>
       <div class="mt-3 grid gap-2 sm:grid-cols-2">
         {#each WHEEL_GLOBAL_ACTIONS as act (act.id)}

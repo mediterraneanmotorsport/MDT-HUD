@@ -72,7 +72,9 @@
     <div class="flex flex-1 items-center gap-1" class:animate-pulse={flash}>
       {#each showGear ? leds.slice(0, Math.floor(leds.length / 2)) : leds as led}
         <div
-          class="h-4 flex-1 rounded-[3px] transition-all duration-75"
+          class="mdt-led h-4 flex-1 rounded-[3px] transition-all duration-75"
+          class:lit={led.lit}
+          style:--led={led.color}
           style:background={led.lit ? led.color : "rgb(255 255 255 / 0.08)"}
           style:box-shadow={led.lit ? `0 0 10px ${led.color}` : "none"}
         ></div>
@@ -82,7 +84,7 @@
     {#if showGear}
       <div
         class={[
-          "flex h-9 min-w-[42px] items-center justify-center rounded-lg border-2 px-2 font-display text-2xl font-black tabular-nums",
+          "mdt-shift-gear flex h-9 min-w-[42px] items-center justify-center rounded-lg border-2 px-2 font-display text-2xl font-black tabular-nums",
           flash
             ? "border-sky-400 bg-sky-500/30 text-white"
             : p?.speedLimiter
@@ -96,7 +98,9 @@
       <div class="flex flex-1 items-center gap-1" class:animate-pulse={flash}>
         {#each leds.slice(Math.floor(leds.length / 2)) as led}
           <div
-            class="h-4 flex-1 rounded-[3px] transition-all duration-75"
+            class="mdt-led h-4 flex-1 rounded-[3px] transition-all duration-75"
+            class:lit={led.lit}
+            style:--led={led.color}
             style:background={led.lit ? led.color : "rgb(255 255 255 / 0.08)"}
             style:box-shadow={led.lit ? `0 0 10px ${led.color}` : "none"}
           ></div>

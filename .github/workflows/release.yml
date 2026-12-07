@@ -37,6 +37,11 @@ jobs:
 
       - run: pnpm install --no-frozen-lockfile
 
+      # DirectX 12 Agility SDK 1.621 + DXC 1.10 (src-tauri/vendor, src-tauri/D3D12 are not in git)
+      - name: Fetch Agility SDK and DXC
+        shell: pwsh
+        run: ./scripts/fetch-agility.ps1
+
       - name: Determine release tag
         id: tag
         shell: bash

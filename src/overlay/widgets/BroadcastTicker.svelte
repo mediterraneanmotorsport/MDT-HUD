@@ -59,7 +59,7 @@
   });
 </script>
 
-<div class="hud relative flex h-10 w-[960px] max-w-full items-center overflow-hidden rounded-lg border border-white/20 bg-[#071220]/95 px-3 text-xs shadow-2xl backdrop-blur-md select-none">
+<div class="mdt-ticker hud relative flex h-10 w-[960px] max-w-full items-center overflow-hidden rounded-lg border border-white/20 bg-[#071220]/95 px-3 text-xs shadow-2xl backdrop-blur-md select-none">
   <!-- Left TV Branding Badge -->
   <div class="flex h-full items-center gap-2 border-r border-white/15 pr-3">
     <div class="flex items-center gap-1.5 font-display text-xs font-black tracking-widest text-[#2287ec] uppercase">

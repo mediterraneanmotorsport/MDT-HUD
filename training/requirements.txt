@@ -1,0 +1,6 @@
+# Install with training/setup.ps1 (AMD index for ROCm PyTorch + PyPI for the rest).
+# Verified on RX 9070 XT (gfx1201), Windows 11 25H2, Python 3.12.10, 2026-12-04.
+torch[device-gfx1201]==2.12.0+rocm7.14.1
+torchvision==0.27.0+rocm7.14.1  # v3 Reflejos: car masks (DeepLabV3) for training only
+numpy==2.5.5
+pillow==13.0.0

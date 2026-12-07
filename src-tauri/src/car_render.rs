@@ -66,6 +66,9 @@ fn respond(bytes: Option<Vec<u8>>) -> Response<Vec<u8>> {
         Some(bytes) => builder
             .header(header::CONTENT_TYPE, "image/webp")
             .header(header::CACHE_CONTROL, "public, max-age=86400")
+            // Lets the session card (exportSessionImage.ts) draw the render on a canvas and still
+            // export it: without CORS the canvas is tainted and toBlob/getImageData fail.
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .body(bytes),
         // Not cached: the game folder may only become known later.
         None => builder.status(StatusCode::NOT_FOUND).body(Vec::new()),

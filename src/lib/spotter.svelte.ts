@@ -1,3 +1,4 @@
+import { radio } from "./radioPolicy.svelte";
 import { emit, listen } from "@tauri-apps/api/event";
 import { aiEngineer } from "./aiEngineer.svelte";
 import { applyOutputSink } from "./audioDevices.svelte";
@@ -77,7 +78,7 @@ export const SPOTTER_EVENTS: SpotterEventDef[] = [
   { folder: "Final Pesimista", label: "Final: Pesimista (Posiciones perdidas)", priority: 5, cooldownMs: 60000, category: "session", ttsDefault: "Bandera a cuadros en P{place}, hemos perdido {lost} posiciones hoy." },
 
   // EVENTOS PRO DE INGENIERO IA (Telemetría avanzada en vivo)
-  { folder: "Frenos Calientes", label: "Frenos sobrecalentados (>780°C)", priority: 3, cooldownMs: 45000, category: "car", ttsDefault: "Atención, discos de freno a {temp} grados, refrigera en recta." },
+  { folder: "Frenos Calientes", label: "Frenos sobrecalentados (>780°C mantenidos)", priority: 3, cooldownMs: 45000, category: "car", ttsDefault: "Atención, discos de freno a {temp} grados, refrigera en recta." },
   { folder: "Desgaste Neumaticos", label: "Desgaste crítico de neumático (<35%)", priority: 3, cooldownMs: 60000, category: "car", ttsDefault: "Aviso de desgaste: la {wheel} baja al {wear} por ciento." },
   { folder: "Aviso Limites Pista", label: "Alerta de límites de pista (cerca de sanción)", priority: 2, cooldownMs: 35000, category: "flags", ttsDefault: "Cuidado con los límites de pista, un aviso más y nos cae penalización." },
   { folder: "Energia Virtual Baja", label: "Energía Virtual (VE) baja (<18%)", priority: 3, cooldownMs: 50000, category: "strategy", ttsDefault: "Energía virtual baja, quedan {laps} vueltas de margen." },
@@ -275,6 +276,17 @@ class SpotterEngine {
   private raceStartPlace: number | null = null;
   private inQualyHotlap = false;
   private tyresWereCold = false;
+  // Temperature calls use time-smoothed values (exponential moving averages), not instant
+  // readings: one heavy stop spikes the discs and a cold track keeps tyres hovering around the
+  // threshold, which made both calls fire every braking zone / every lap (fixed 2026-12-04).
+  private tempAt = 0;
+  private brakeEma = 0;
+  private brakeHotArmed = true;
+  private tyreEma = 0;
+  private tyreColdSince = 0;
+  private tyreColdCalledLap = -99;
+  private tyreHotSince = 0;
+  private tyreWindowSince = 0;
   private prevLapAheadId: number | null = null;
   private prevLapAheadGap: number | null = null;
   private prevLapBehindId: number | null = null;
@@ -421,6 +433,13 @@ class SpotterEngine {
       if (def.category === "car" && !cfg.carStatus) return;
       if (def.category === "session" && !cfg.session) return;
       if (def.category === "encouragement" && cfg.encouragement === false) return;
+      // How much the radio talks (Ajustes → Radio): level, topic switches and the gap between
+      // non-urgent messages. Traffic and flags (priority 1–2) are urgent.
+      if (!radio.allows(def.category, def.priority <= 2)) return;
+      // The engineer says these with more detail: do not say them twice.
+      if (def.folder === "Entrada Boxes" && radio.topicOn("pitEntry") && config.value.aiEngineer?.enabled) return;
+      if (def.folder === "Bandera Negra" && radio.topicOn("penalty") && config.value.aiEngineer?.enabled) return;
+      if (def.priority >= 3) radio.spoke();
 
       const now = performance.now();
       const last = this.lastTriggeredAt.get(folder) ?? -Infinity;
@@ -958,6 +977,8 @@ class SpotterEngine {
         this.lastPitExitTime = now;
         this.wasRecentlyInPits = true;
         this.tyresWereCold = true;
+        this.tyreEma = 0; // fresh or cold tyres after the stop: restart the average
+        this.tyreColdSince = 0;
         this.prevLapAheadId = null;
         this.prevLapAheadGap = null;
         this.prevLapBehindId = null;
@@ -1053,24 +1074,55 @@ class SpotterEngine {
     }
 
     if (!p.inPits && p.speed > 25 && p.wheels.length === 4) {
+      const dtS = this.tempAt ? Math.min(1, Math.max(0, (now - this.tempAt) / 1000)) : 0;
+      this.tempAt = now;
+      const ema = (prev: number, v: number, tauS: number) =>
+        prev === 0 ? v : prev + (v - prev) * (1 - Math.exp(-dtS / tauS));
+
+      // Tyres: ~20 s average of the 4 surface temperatures.
       const avgTemp =
         p.wheels.reduce((acc, w) => acc + (w.surfaceTemp[0] + w.surfaceTemp[1] + w.surfaceTemp[2]) / 3, 0) / 4;
-      if (avgTemp > 112) {
-        this.trigger("Neumaticos Calientes");
-      } else if (avgTemp > 10 && avgTemp < 65) {
-        this.tyresWereCold = true;
-        if (avgTemp < 52 && p.lapDist < 1200) {
+      if (avgTemp > 10) this.tyreEma = ema(this.tyreEma, avgTemp, 20);
+      const t = this.tyreEma;
+      // Overheated: average above 110 °C held for 15 s.
+      if (t > 110) {
+        if (!this.tyreHotSince) this.tyreHotSince = now;
+        else if (now - this.tyreHotSince > 15000) this.trigger("Neumaticos Calientes");
+      } else {
+        this.tyreHotSince = 0;
+      }
+      // Cold: average below 55 °C held for 30 s of driving, at most once every 3 laps.
+      if (t > 10 && t < 55) {
+        if (!this.tyreColdSince) this.tyreColdSince = now;
+        else if (now - this.tyreColdSince > 30000 && p.lapNumber - this.tyreColdCalledLap >= 3) {
           this.trigger("Neumaticos Frios");
+          this.tyreColdCalledLap = p.lapNumber;
+          this.tyresWereCold = true;
         }
-      } else if (this.tyresWereCold && avgTemp >= 74 && avgTemp < 104) {
-        this.tyresWereCold = false;
-        this.trigger("Gomas en Ventana");
+      } else {
+        this.tyreColdSince = 0;
+      }
+      // Back in the window, only after a cold call or a pit exit: average 70-104 °C held for 10 s.
+      if (this.tyresWereCold && t >= 70 && t < 104) {
+        if (!this.tyreWindowSince) this.tyreWindowSince = now;
+        else if (now - this.tyreWindowSince > 10000) {
+          this.tyresWereCold = false;
+          this.tyreWindowSince = 0;
+          this.trigger("Gomas en Ventana");
+        }
+      } else {
+        this.tyreWindowSince = 0;
       }
 
-      // Brake overheat warning (>780°C)
-      const maxBrake = Math.round(Math.max(...p.wheels.map((w) => w.brakeTemp)));
-      if (maxBrake > 780) {
-        this.trigger("Frenos Calientes", false, { temp: maxBrake });
+      // Brakes: ~12 s average of the hottest disc. A single heavy stop peaks far higher than the
+      // average, so only sustained overheating is called; re-armed once it drops below 700 °C.
+      const maxBrake = Math.max(...p.wheels.map((w) => w.brakeTemp));
+      this.brakeEma = ema(this.brakeEma, maxBrake, 12);
+      if (this.brakeEma > 780 && this.brakeHotArmed) {
+        this.brakeHotArmed = false;
+        this.trigger("Frenos Calientes", false, { temp: Math.round(this.brakeEma) });
+      } else if (this.brakeEma < 700) {
+        this.brakeHotArmed = true;
       }
 
       // Critical tyre wear warning (<35% on worst corner)
@@ -1429,6 +1481,14 @@ class SpotterEngine {
       this.advisedLiftCoast = false;
       this.raceStartPlace = null;
       this.tyresWereCold = false;
+      this.tempAt = 0;
+      this.brakeEma = 0;
+      this.brakeHotArmed = true;
+      this.tyreEma = 0;
+      this.tyreColdSince = 0;
+      this.tyreColdCalledLap = -99;
+      this.tyreHotSince = 0;
+      this.tyreWindowSince = 0;
       this.prevLapAheadId = null;
       this.prevLapAheadGap = null;
       this.prevLapBehindId = null;

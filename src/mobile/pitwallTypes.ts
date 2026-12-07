@@ -21,7 +21,8 @@ export type PitwallRightModuleId =
   | "telemetryPedals"
   | "tyres"
   | "tyreHistory"
-  | "damage";
+  | "damage"
+  | "pitControl";
 
 export interface PitwallThemeMeta {
   id: PitwallThemeId;
@@ -191,10 +192,12 @@ export interface PitwallConfig {
     tyreHistory: boolean;
     damage: boolean;
     fuelStrategy: boolean;
+    pitControl: boolean;
   };
 }
 
 export const DEFAULT_RIGHT_ORDER: PitwallRightModuleId[] = [
+  "pitControl",
   "trackmap",
   "battleCard",
   "trafficRadar",
@@ -218,6 +221,7 @@ export const RIGHT_MODULE_LABELS: Record<PitwallRightModuleId, string> = {
   tyres: "🛞 Mapa Calor Neumáticos & Degradación",
   tyreHistory: "📈 Historial de Presiones",
   damage: "🔧 Diagrama de Daños",
+  pitControl: "🎛️ Control del muro (parada y electrónica)",
 };
 
 export const MODULE_LABELS: Record<keyof PitwallConfig["modules"], string> = {
@@ -240,6 +244,7 @@ export const MODULE_LABELS: Record<keyof PitwallConfig["modules"], string> = {
   tyreHistory: "Gráfica Historial de Presiones",
   damage: "Diagrama de Daños del Coche",
   fuelStrategy: "Estrategia Combustible & Lift/Coast",
+  pitControl: "Control del muro: parada y electrónica (requiere permiso en MDT)",
 };
 
 export const DEFAULT_PITWALL_CONFIG: PitwallConfig = {
@@ -295,6 +300,7 @@ export const DEFAULT_PITWALL_CONFIG: PitwallConfig = {
     tyres: true,
     tyreHistory: true,
     damage: true,
+    pitControl: true,
     fuelStrategy: true,
   },
 };

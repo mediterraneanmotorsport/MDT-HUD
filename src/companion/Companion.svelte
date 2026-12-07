@@ -24,6 +24,7 @@
   import { wheelControl } from "../lib/wheelControl.svelte";
   import { nav, type Page } from "./nav.svelte";
   import ChangelogDialog from "./components/ChangelogDialog.svelte";
+  import QwenActivity from "./components/QwenActivity.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import OnboardingWizard from "./components/OnboardingWizard.svelte";
   import StarPrompt from "./components/StarPrompt.svelte";
@@ -398,6 +399,8 @@
           <span>ON AIR</span>
         </div>
       {/if}
+
+      <QwenActivity />
     </div>
 
     <!-- Right Hardware Controls: Subsystems + Search + Report + Window Controls -->

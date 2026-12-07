@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PitWallControl from "./PitWallControl.svelte";
   import { flip } from "svelte/animate";
   import { onMount } from "svelte";
   import { fade, fly } from "svelte/transition";
@@ -1365,6 +1366,8 @@
       </div>
     </div>
 
+  {:else if modId === "pitControl" && (pitwallConfig.modules.pitControl ?? true)}
+    <PitWallControl cardClass={themeMeta.card} />
   {:else if modId === "damage" && pitwallConfig.modules.damage}
     <div class={`flex flex-col rounded-lg border ${themeMeta.card} p-3 shadow`}>
       <div class="mb-2 flex items-center justify-between border-b border-white/10 pb-1">
