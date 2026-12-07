@@ -39,3 +39,5 @@ src-tauri/resources/*.exe
 # Local Qwen3-TTS Python ROCm/CUDA environment
 VocesMDTQwen/.venv/
 VocesMDTQwen/*.log
+VocesMDTQwen/*/.cache/
+training/.venv/
