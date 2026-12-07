@@ -723,6 +723,8 @@ pub fn run() {
             commands::synthesize_onnx_tts,
             commands::ai_engineer_chat,
             commands::listen_voice_command,
+            commands::voice_recognition_status,
+            commands::install_whisper,
             commands::list_qwen3_voices,
             commands::open_qwen3_voices_folder,
             commands::start_qwen3_tts_server,

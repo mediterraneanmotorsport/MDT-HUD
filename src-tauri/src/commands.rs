@@ -1496,6 +1496,161 @@ fn find_whisper_stts(data_dir: &std::path::Path) -> Vec<(std::path::PathBuf, std
     found
 }
 
+/// Engine of the last transcription ("whisper" / "windows") and why Whisper was skipped, if it was.
+static STT_LAST: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+
+fn set_stt_last(engine: &str, whisper_error: String) {
+    if let Ok(mut l) = STT_LAST.lock() {
+        *l = (engine.to_string(), whisper_error);
+    }
+}
+
+/// Runs `whisper-cli -h`: fails when a DLL is missing (Visual C++ runtime), which `is_file` cannot see.
+#[cfg(target_os = "windows")]
+fn whisper_runs(cli: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(cli);
+    cmd.arg("-h").creation_flags(0x0800_0000);
+    if let Some(parent) = cli.parent() {
+        cmd.current_dir(parent);
+    }
+    let out = cmd.output().map_err(|e| format!("no se pudo lanzar: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        // STATUS_DLL_NOT_FOUND
+        Some(-1073741515) => Err("falta una DLL (runtime de Visual C++)".into()),
+        c => Err(format!("terminó con código {c:?}")),
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceRecognitionStatus {
+    /// A Whisper that starts was found.
+    pub whisper_ok: bool,
+    pub whisper_path: Option<String>,
+    /// It ships with the app (vs. installed in the data folder).
+    pub bundled: bool,
+    /// Why no Whisper works, when none does.
+    pub problem: Option<String>,
+    /// Engine the last transcription used: "whisper", "windows" or "" (none yet).
+    pub last_engine: String,
+    pub last_whisper_error: String,
+}
+
+#[tauri::command]
+pub async fn voice_recognition_status(state: State<'_, AppState>) -> CmdResult<VoiceRecognitionStatus> {
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let (last_engine, last_whisper_error) = STT_LAST.lock().map(|l| l.clone()).unwrap_or_default();
+        let found = find_whisper_stts(&data_dir);
+        let mut problem = if found.is_empty() { Some("Whisper no está instalado".to_string()) } else { None };
+        for (cli, _) in &found {
+            #[cfg(target_os = "windows")]
+            let check = whisper_runs(cli);
+            #[cfg(not(target_os = "windows"))]
+            let check: Result<(), String> = Err("solo en Windows".into());
+            match check {
+                Ok(()) => {
+                    return VoiceRecognitionStatus {
+                        whisper_ok: true,
+                        whisper_path: Some(cli.display().to_string()),
+                        bundled: !cli.starts_with(&data_dir),
+                        problem: None,
+                        last_engine,
+                        last_whisper_error,
+                    }
+                }
+                Err(e) => problem = Some(format!("Whisper no arranca: {e}")),
+            }
+        }
+        VoiceRecognitionStatus {
+            whisper_ok: false,
+            whisper_path: None,
+            bundled: false,
+            problem,
+            last_engine,
+            last_whisper_error,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Downloads whisper.cpp (CPU build) and the Spanish-capable base model into `<data>/SttWhisper`,
+/// plus the Visual C++ runtime DLLs from the copy the app ships, if there is one.
+async fn download_whisper(client: &reqwest::Client, data_dir: &std::path::Path) -> Result<(), String> {
+    let stt_dir = data_dir.join("SttWhisper");
+    std::fs::create_dir_all(&stt_dir).map_err(|e| format!("No se pudo crear {}: {e}", stt_dir.display()))?;
+
+    let get = |url: &'static str| async move {
+        let resp = client.get(url).send().await.map_err(|e| format!("Descarga fallida ({url}): {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Descarga fallida ({url}): HTTP {}", resp.status()));
+        }
+        resp.bytes().await.map_err(|e| format!("Descarga cortada ({url}): {e}"))
+    };
+
+    let cli_name = if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" };
+    if !stt_dir.join(cli_name).is_file() {
+        let zip_bytes = get("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip").await?;
+        let sd = stt_dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes.to_vec()))
+                .map_err(|e| format!("ZIP de Whisper dañado: {e}"))?;
+            for i in 0..archive.len() {
+                let Ok(mut f) = archive.by_index(i) else { continue };
+                if f.is_dir() {
+                    continue;
+                }
+                let Some(fname) = f.enclosed_name().and_then(|p| p.file_name().map(|s| s.to_owned())) else { continue };
+                // Only what whisper-cli needs.
+                let n = fname.to_string_lossy().to_lowercase();
+                if !(n == "whisper-cli.exe" || n == "whisper.dll" || n.starts_with("ggml")) {
+                    continue;
+                }
+                let mut of = std::fs::File::create(sd.join(&fname)).map_err(|e| format!("No se pudo escribir {n}: {e}"))?;
+                std::io::copy(&mut f, &mut of).map_err(|e| format!("No se pudo escribir {n}: {e}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+
+    let model_dest = stt_dir.join("ggml-base-q5_1.bin");
+    if !model_dest.is_file() {
+        let bytes = get("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin").await?;
+        let tmp = model_dest.with_extension("part");
+        std::fs::write(&tmp, &bytes).map_err(|e| format!("No se pudo guardar el modelo: {e}"))?;
+        std::fs::rename(&tmp, &model_dest).map_err(|e| format!("No se pudo guardar el modelo: {e}"))?;
+    }
+
+    // The release zip needs the Visual C++ runtime: take it from the app's own copy when there is one.
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
+        for bundled in [exe_dir.join("_up_").join("SttWhisper"), exe_dir.join("resources").join("_up_").join("SttWhisper")] {
+            for dll in ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll"] {
+                let (src, dst) = (bundled.join(dll), stt_dir.join(dll));
+                if src.is_file() && !dst.is_file() {
+                    let _ = std::fs::copy(&src, &dst);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// "Instalar reconocimiento de voz": Whisper only (no Python), then checks that it starts.
+#[tauri::command]
+pub async fn install_whisper(state: State<'_, AppState>) -> CmdResult<VoiceRecognitionStatus> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(|e| format!("Error cliente HTTP: {e}"))?;
+    download_whisper(&client, &state.data_dir).await?;
+    voice_recognition_status(state).await
+}
+
 /// Captures a single spoken Spanish voice command from a recorded WAV (app-selected mic)
 /// using local offline `whisper.cpp` (high-accuracy Spanish neural STT) with automatic
 /// fallback to Windows native `System.Speech.Recognition`.
@@ -1531,6 +1686,8 @@ pub async fn listen_voice_command(
 
             // Priority 1: Local offline Whisper.cpp (fast & accurate natural Spanish STT on CPU)
             let whispers = if tmp_wav.is_some() { find_whisper_stts(&data_dir) } else { Vec::new() };
+            let mut whisper_error =
+                if whispers.is_empty() { "Whisper no está instalado".to_string() } else { String::new() };
             for (whisper_cli, whisper_model) in whispers {
                 let Some(ref wav_path) = tmp_wav else { break };
                 let mut cmd = Command::new(&whisper_cli);
@@ -1570,19 +1727,18 @@ pub async fn listen_voice_command(
                             .join(" ")
                             .trim()
                             .to_string();
+                        set_stt_last("whisper", String::new());
                         return Ok(cleaned);
                     }
-                    eprintln!(
-                        "[voz] Whisper {} falló ({}), pruebo el siguiente",
-                        whisper_cli.display(),
-                        out.status
-                    );
+                    whisper_error = format!("{} terminó con {}", whisper_cli.display(), out.status);
                 } else {
-                    eprintln!("[voz] no se pudo lanzar {}", whisper_cli.display());
+                    whisper_error = format!("no se pudo lanzar {}", whisper_cli.display());
                 }
+                eprintln!("[voz] {whisper_error}");
             }
 
             // Priority 2: Fallback to Windows native System.Speech.Recognition (es-ES)
+            set_stt_last("windows", whisper_error);
             let input_setup = if let Some(ref p) = tmp_wav {
                 let escaped = p.to_string_lossy().replace('\'', "''");
                 format!("$rec.SetInputToWaveFile('{escaped}')\n$res = $rec.Recognize()")
@@ -2586,50 +2742,7 @@ pub async fn install_mdt_qwen(
     // 6. Install local offline Whisper.cpp Spanish STT if missing
     if find_whisper_stt(&data_dir).is_none() {
         emit_prog("whisper", "Instalando Whisper STT español offline (68 MB)...", 88);
-        let stt_dir = data_dir.join("SttWhisper");
-        let _ = std::fs::create_dir_all(&stt_dir);
-
-        if let Ok(resp) = client
-            .get("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip")
-            .send()
-            .await
-        {
-            if resp.status().is_success() {
-                if let Ok(zip_bytes) = resp.bytes().await {
-                    let sd = stt_dir.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        if let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes.to_vec())) {
-                            for i in 0..archive.len() {
-                                if let Ok(mut f) = archive.by_index(i) {
-                                    if !f.is_dir() {
-                                        if let Some(fname) = f.enclosed_name().and_then(|p| p.file_name().map(|s| s.to_owned())) {
-                                            if let Ok(mut of) = std::fs::File::create(sd.join(fname)) {
-                                                let _ = std::io::copy(&mut f, &mut of);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    })
-                    .await;
-                }
-            }
-        }
-        let model_dest = stt_dir.join("ggml-base-q5_1.bin");
-        if !model_dest.is_file() {
-            if let Ok(resp) = client
-                .get("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin")
-                .send()
-                .await
-            {
-                if resp.status().is_success() {
-                    if let Ok(bytes) = resp.bytes().await {
-                        let _ = std::fs::write(&model_dest, &bytes);
-                    }
-                }
-            }
-        }
+        let _ = download_whisper(&client, &data_dir).await;
     }
 
     emit_prog("done", "✓ MDT-QWEN + Whisper STT instalados y listos", 100);
@@ -3149,4 +3262,25 @@ pub fn open_dlssnr_folder() -> CmdResult<()> {
             .map_err(|e| format!("No se pudo abrir la carpeta: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod whisper_install_tests {
+    /// Downloads Whisper into a temp data folder and checks it starts. Network, ~70 MB:
+    /// `cargo test --lib whisper_install_tests -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_download_whisper_runs() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = std::env::temp_dir().join(format!("mdt_whisper_test_{}", std::process::id()));
+        let client = reqwest::Client::new();
+        tauri::async_runtime::block_on(super::download_whisper(&client, &dir)).expect("download");
+        let found = super::find_whisper_stts(&dir);
+        let (cli, model) = found.first().expect("whisper found");
+        assert!(cli.starts_with(&dir), "{}", cli.display());
+        assert!(model.is_file());
+        // Without the app's bundled runtime next to the test exe, it relies on the system one.
+        super::whisper_runs(cli).expect("whisper starts");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

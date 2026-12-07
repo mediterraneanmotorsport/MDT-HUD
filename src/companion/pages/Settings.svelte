@@ -44,6 +44,7 @@
   import { EDITABLE_SPOTTER_EVENTS } from "../../lib/spotterPhrases";
   import { audioDevices } from "../../lib/audioDevices.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import VoiceRecognitionCard from "../components/VoiceRecognitionCard.svelte";
   import { remoteStream } from "../../lib/remoteStream.svelte";
 
   const g = $derived(config.value.general);
@@ -1783,6 +1784,7 @@
               ⚠️ {audioDevices.error}
             </div>
           {/if}
+          <VoiceRecognitionCard />
         </div>
 
         <!-- 4. Botón del Volante para Hablar con Spotter IA (PTT) -->
