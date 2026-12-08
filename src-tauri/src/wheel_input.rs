@@ -27,6 +27,82 @@ pub struct WheelDevice {
     pub hats: u32,
 }
 
+/// A keyboard key MDT has bound, pressed or released (`code` as the browser's KeyboardEvent.code).
+#[derive(Clone, Serialize)]
+struct KeyEvent {
+    code: String,
+    down: bool,
+    repeat: bool,
+}
+
+/// KeyboardEvent.code → Windows virtual-key code, for the keys a bind can use (no modifiers alone).
+pub fn vk_of_code(code: &str) -> Option<u16> {
+    if let Some(c) = code.strip_prefix("Key").filter(|c| c.len() == 1) {
+        let ch = c.chars().next()?.to_ascii_uppercase();
+        return ch.is_ascii_uppercase().then_some(ch as u16);
+    }
+    if let Some(d) = code.strip_prefix("Digit").filter(|d| d.len() == 1) {
+        let ch = d.chars().next()?;
+        return ch.is_ascii_digit().then_some(ch as u16);
+    }
+    if let Some(n) = code.strip_prefix("Numpad").and_then(|n| n.parse::<u16>().ok()).filter(|n| *n <= 9) {
+        return Some(0x60 + n);
+    }
+    if let Some(n) = code.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=24).contains(n)) {
+        return Some(0x6F + n);
+    }
+    Some(match code {
+        "Backspace" => 0x08,
+        "Tab" => 0x09,
+        "Enter" | "NumpadEnter" => 0x0D,
+        "Pause" => 0x13,
+        "Escape" => 0x1B,
+        "Space" => 0x20,
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
+        "End" => 0x23,
+        "Home" => 0x24,
+        "ArrowLeft" => 0x25,
+        "ArrowUp" => 0x26,
+        "ArrowRight" => 0x27,
+        "ArrowDown" => 0x28,
+        "Insert" => 0x2D,
+        "Delete" => 0x2E,
+        "NumpadMultiply" => 0x6A,
+        "NumpadAdd" => 0x6B,
+        "NumpadSubtract" => 0x6D,
+        "NumpadDecimal" => 0x6E,
+        "NumpadDivide" => 0x6F,
+        "ScrollLock" => 0x91,
+        "Semicolon" => 0xBA,
+        "Equal" => 0xBB,
+        "Comma" => 0xBC,
+        "Minus" => 0xBD,
+        "Period" => 0xBE,
+        "Slash" => 0xBF,
+        "Backquote" => 0xC0,
+        "BracketLeft" => 0xDB,
+        "Backslash" => 0xDC,
+        "BracketRight" => 0xDD,
+        "Quote" => 0xDE,
+        "IntlBackslash" => 0xE2,
+        _ => return None,
+    })
+}
+
+/// Keys bound in MDT (virtual-key → code). Only these are reported: the rest of what is typed
+/// never leaves this module.
+static WATCHED_KEYS: std::sync::Mutex<Vec<(u16, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The keys the frontend has bound (KeyboardEvent.code). Unknown codes are ignored.
+#[tauri::command]
+pub fn set_watched_keys(codes: Vec<String>) {
+    let list: Vec<(u16, String)> = codes.into_iter().filter_map(|c| vk_of_code(&c).map(|vk| (vk, c))).collect();
+    if let Ok(mut w) = WATCHED_KEYS.lock() {
+        *w = list;
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct WheelEvent {
     id: String,
@@ -251,6 +327,10 @@ mod win {
             return;
         }
         let raw = unsafe { &*(buf.as_ptr() as *const RAWINPUT) };
+        if raw.header.dwType == RIM_TYPEKEYBOARD.0 {
+            handle_key(app, unsafe { &raw.data.keyboard });
+            return;
+        }
         if raw.header.dwType != RIM_TYPEHID.0 {
             return;
         }
@@ -275,6 +355,26 @@ mod win {
         }
     }
 
+    /// A bound key going down or up (Windows repeats the "down" while held: `repeat` marks those).
+    fn handle_key(app: &AppHandle, kb: &RAWKEYBOARD) {
+        static HELD: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+        let vk = kb.VKey;
+        let code = {
+            let Ok(watched) = WATCHED_KEYS.lock() else { return };
+            match watched.iter().find(|(v, _)| *v == vk) {
+                Some((_, c)) => c.clone(),
+                None => return,
+            }
+        };
+        let down = kb.Flags & RI_KEY_BREAK as u16 == 0;
+        let Ok(mut held) = HELD.lock() else { return };
+        let repeat = down && !held.insert(vk);
+        if !down {
+            held.remove(&vk);
+        }
+        let _ = app.emit_to(INPUT_WINDOW, "key-input", KeyEvent { code, down, repeat });
+    }
+
     pub fn spawn(app: AppHandle) {
         std::thread::Builder::new()
             .name("wheel-input".into())
@@ -295,7 +395,8 @@ mod win {
                     dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
                     hwndTarget: hwnd,
                 };
-                let wanted = [rid(0x04), rid(0x05), rid(0x08)];
+                // Joysticks, gamepads, multi-axis controllers, and the keyboard (bound keys only).
+                let wanted = [rid(0x04), rid(0x05), rid(0x08), rid(0x06)];
                 if let Err(e) = RegisterRawInputDevices(&wanted, std::mem::size_of::<RAWINPUTDEVICE>() as u32) {
                     eprintln!("[wheel-input] RegisterRawInputDevices failed: {e}");
                     return;
@@ -323,6 +424,50 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Registers wheels + keyboard like spawn() does, injects F24 and checks Raw Input reports it
+        /// (down and up) to a window without focus: `cargo test --lib keyboard_reaches -- --ignored`.
+        #[test]
+        #[ignore]
+        fn keyboard_reaches_raw_input() {
+            use windows::Win32::UI::Input::KeyboardAndMouse::*;
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WINDOW_EX_STYLE(0), w!("STATIC"), w!("mdt-key-test"), WINDOW_STYLE(0),
+                    0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None,
+                )
+                .unwrap();
+                let rid = |usage: u16| RAWINPUTDEVICE { usUsagePage: PAGE_GENERIC, usUsage: usage, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
+                RegisterRawInputDevices(&[rid(0x04), rid(0x05), rid(0x08), rid(0x06)], std::mem::size_of::<RAWINPUTDEVICE>() as u32).unwrap();
+                let key = |up: bool| INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0x87), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } },
+                };
+                SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32);
+                let (mut down, mut up) = (false, false);
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let mut msg = MSG::default();
+                while std::time::Instant::now() < end && !(down && up) {
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        if msg.message == WM_INPUT {
+                            let hraw = HRAWINPUT(msg.lParam.0 as *mut c_void);
+                            let header = std::mem::size_of::<RAWINPUTHEADER>() as u32;
+                            let mut size = 0u32;
+                            GetRawInputData(hraw, RID_INPUT, None, &mut size, header);
+                            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+                            GetRawInputData(hraw, RID_INPUT, Some(buf.as_mut_ptr() as *mut c_void), &mut size, header);
+                            let raw = &*(buf.as_ptr() as *const RAWINPUT);
+                            if raw.header.dwType == RIM_TYPEKEYBOARD.0 && raw.data.keyboard.VKey == 0x87 {
+                                if raw.data.keyboard.Flags & RI_KEY_BREAK as u16 == 0 { down = true } else { up = true }
+                            }
+                        }
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                assert!(down && up, "F24 down={down} up={up}");
+            }
+        }
 
         /// Lists the joysticks/wheels Windows reports: `cargo test --lib wheel_input -- --ignored --nocapture`.
         #[test]
@@ -416,5 +561,17 @@ mod tests {
         assert_eq!(hat_dirs(1, 1, 8), [true, false, false, false]); // 1-based hats
         assert_eq!(hat_dirs(0, 0, 3), [true, false, false, false]); // 4-way hat
         assert_eq!(hat_dirs(1, 0, 3), [false, true, false, false]);
+    }
+
+    #[test]
+    fn key_codes_to_virtual_keys() {
+        assert_eq!(vk_of_code("PageDown"), Some(0x22));
+        assert_eq!(vk_of_code("KeyA"), Some(0x41));
+        assert_eq!(vk_of_code("Digit7"), Some(0x37));
+        assert_eq!(vk_of_code("F9"), Some(0x78));
+        assert_eq!(vk_of_code("F24"), Some(0x87));
+        assert_eq!(vk_of_code("Numpad5"), Some(0x65));
+        assert_eq!(vk_of_code("ShiftLeft"), None);
+        assert_eq!(vk_of_code("F25"), None);
     }
 }

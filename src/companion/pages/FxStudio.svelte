@@ -25,6 +25,7 @@
   import LutGeneratorCard from "../components/LutGeneratorCard.svelte";
   import FxSection from "../components/FxSection.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import { nav } from "../nav.svelte";
 
   let activeTab = $state<"visual" | "audio3d" | "sound">("visual");
   let subNavEl = $state<HTMLElement | null>(null);
@@ -1871,48 +1872,13 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <label class="flex items-center gap-2 text-xs text-muted">
-          <span>Tecla rápida:</span>
-          <input
-            type="text"
-            class="field w-20 py-1 text-center font-mono text-xs font-bold uppercase"
-            value={fx.toggleKey || "F9"}
-            onchange={(e) =>
-              updateField("toggleKey", e.currentTarget.value.trim() || "F9")}
-          />
-        </label>
-        <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            class={[
-              "btn px-3 py-1.5 text-xs font-bold cursor-pointer",
-              wheelControl.learning === "toggleFx"
-                ? "bg-amber-500 text-black animate-pulse"
-                : "bg-accent/20 border border-accent/40 text-accent hover:bg-accent hover:text-white",
-            ]}
-            onclick={() => {
-              if (wheelControl.learning === "toggleFx")
-                wheelControl.cancelLearning();
-              else wheelControl.startLearning("toggleFx");
-            }}
-          >
-            {wheelControl.learning === "toggleFx"
-              ? "⏳ Pulsa botón del volante..."
-              : wheelControl.actionBinds.toggleFx
-                ? `🎮 ${wheelControl.actionBinds.toggleFx.label}`
-                : "🎮 Asignar botón de volante"}
-          </button>
-          {#if wheelControl.actionBinds.toggleFx}
-            <button
-              type="button"
-              class="btn bg-surface-2 border border-line px-2 py-1.5 text-xs text-muted hover:text-bad cursor-pointer"
-              title="Quitar botón de volante"
-              onclick={() => wheelControl.clearActionBind("toggleFx")}
-            >
-              ✕
-            </button>
-          {/if}
-        </div>
+        <span class="text-xs text-muted">
+          Tecla: <b class="font-mono text-fg">{fx.toggleKey || "F9"}</b>
+          {#if wheelControl.actionBinds.toggleFx}· Volante: <b class="text-fg">{wheelControl.formatBinding(wheelControl.actionBinds.toggleFx)}</b>{/if}
+        </span>
+        <button type="button" class="btn px-3 py-1.5 text-xs cursor-pointer" onclick={() => nav.openControls()}>
+          🎮 Cambiar en Ajustes → Volante y teclado
+        </button>
       </div>
     </div>
     </FxSection>

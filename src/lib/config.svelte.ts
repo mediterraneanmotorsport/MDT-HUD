@@ -1100,6 +1100,8 @@ export interface AppConfig {
     showChangelog: boolean;
     /** Last installed version whose release notes were handled. */
     lastSeenVersion: string;
+    /** Broadcast-style animation while an update downloads and on the first launch after it. */
+    updateAnimation?: boolean;
     /** App launches counted until the GitHub star popup has been answered. */
     launches: number;
     /** The user starred or dismissed the GitHub star popup, so it never shows again. */
@@ -1173,6 +1175,8 @@ export interface AppConfig {
     minimizeToTray?: boolean;
     /** Dispositivos de audio seleccionados dentro de la app (vacío = predeterminado de Windows) */
     audioInputId?: string;
+    /** Whisper model for the radio: "base" (bundled, fast) or "small" (downloaded, more accurate). */
+    sttModel?: "base" | "small";
     audioOutputId?: string;
   };
   /** Lap rankings and car setup sharing. Off until the user opts in. */
@@ -1243,7 +1247,7 @@ export interface AppConfig {
     endpoint: string;
     model: string;
     personality: string;
-    voiceEngine: "onnx" | "qwen3" | "system";
+    voiceEngine: "onnx" | "qwen3";
     onnxModelPath: string;
     onnxSpeed: number;
     onnxNoiseScale?: number;
@@ -2343,7 +2347,8 @@ function merge(stored: any): AppConfig {
   const broadcast = { ...base.broadcast, ...(stored.broadcast ?? {}) };
   if (broadcast.enabled === undefined) broadcast.enabled = true;
   const aiEngineer = { ...base.aiEngineer!, ...(stored.aiEngineer ?? {}) };
-  if (aiEngineer.voiceEngine !== "onnx" && aiEngineer.voiceEngine !== "qwen3" && aiEngineer.voiceEngine !== "system") {
+  // The Windows system voice is no longer offered: anything else falls back to the .onnx voice.
+  if (aiEngineer.voiceEngine !== "onnx" && aiEngineer.voiceEngine !== "qwen3") {
     aiEngineer.voiceEngine = "onnx";
   }
   if (aiEngineer.onnxModelPath && aiEngineer.onnxModelPath.includes("es_ES-davefx-medium")) {

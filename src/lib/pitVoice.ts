@@ -62,6 +62,9 @@ export function normalizePitText(raw: string): string {
   let t = raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   // Whisper joins "baja dos" / "sube dos" into one word.
   t = t.replace(/\b(baja|sube)(dos|tres)\b/g, "$1 $2");
+  // Whisper base: "ponmedios" (pon medios), "traceras" (traseras).
+  t = t.replace(/\bpon(blandos?|medios?|duros?|mojados?|intermedios?)\b/g, "pon $1");
+  t = t.replace(/\btraceras?\b/g, (w) => w.replace("trac", "tras"));
   t = t.replace(/(\d),(\d)/g, "$1.$2");
   t = t.replace(/por ?ciento/g, "%");
   t = t.replace(/\bun[ao]?\s+(?=(clic|click|punto|posicion|paso|vuelta)s?\b)/g, "1 ");

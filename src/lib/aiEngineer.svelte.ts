@@ -1779,6 +1779,7 @@ class AiEngineerEngine {
         finish();
         return;
       } catch (e) {
+        // Server off and the phrase not in an imported pack: silence, never another voice.
         this.lastError = `Error Qwen3-TTS 0.6B: ${String(e)}`;
         this.speaking = false;
         return;
@@ -1832,7 +1833,7 @@ class AiEngineerEngine {
       }
     }
 
-    // 2. System Web Speech API (only when explicitly set to 'system' or running outside Tauri)
+    // 2. Browser speech: only outside the desktop app (dev preview), where neither engine exists.
     if (!opts?.skipBroadcast) {
       this.broadcastTeamRadio(cleanText, true);
     }
@@ -2441,6 +2442,7 @@ class AiEngineerEngine {
         profile: driverName,
       });
       const transcript = await invoke<string>("listen_voice_command", {
+        sttModel: config.value.general.sttModel ?? "base",
         timeoutSecs: 6,
         wavBase64,
       });

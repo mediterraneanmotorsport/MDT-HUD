@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { api, isNativeTauri } from "./api";
 import { aiEngineer } from "./aiEngineer.svelte";
 import { applyCompleteOverlayTheme, config, cycleNextProfile, DEFAULT_ONBOARD_FX, saveConfig, type PresetThemeId } from "./config.svelte";
@@ -29,6 +29,14 @@ const MFD_NAV: Partial<Record<WheelGlobalAction, PitNav>> = {
   mfdLeft: "left",
   mfdRight: "right",
 };
+/** The clean-HUD key as a KeyboardEvent.code ("F10", "a" → "KeyA", "7" → "Digit7"). */
+function panicCode(key: string | undefined): string {
+  const k = (key || "F10").trim();
+  if (/^[a-z]$/i.test(k)) return `Key${k.toUpperCase()}`;
+  if (/^[0-9]$/.test(k)) return `Digit${k}`;
+  return k;
+}
+
 const REPEAT_DELAY_MS = 380;
 const REPEAT_EVERY_MS = 95;
 
@@ -264,12 +272,12 @@ class WheelController {
   nextBind = $state<WheelButtonBind | null>({
     kind: "key",
     key: "PageDown",
-    label: "Tecla AvPág (o asigna botón del volante)",
+    label: "Tecla AvPág",
   });
   prevBind = $state<WheelButtonBind | null>({
     kind: "key",
     key: "PageUp",
-    label: "Tecla RePág (o asigna botón del volante)",
+    label: "Tecla RePág",
   });
   /** #19 Global Steering Wheel Button Actions */
   actionBinds = $state<Record<WheelGlobalAction, WheelButtonBind | null>>({
@@ -351,7 +359,9 @@ class WheelController {
 
   formatBinding(b: WheelButtonBind | null): string {
     if (!b) return "Sin asignar";
-    return b.label || (b.kind === "key" ? `Tecla ${b.key}` : `Botón ${(b.buttonIndex ?? 0) + 1}`);
+    // Older saves carry "Tecla AvPág (o asigna botón del volante)".
+    const label = b.label?.replace(/\s*\(o asigna botón del volante\)$/, "");
+    return label || (b.kind === "key" ? `Tecla ${b.key}` : `Botón ${(b.buttonIndex ?? 0) + 1}`);
   }
 
   private loadStored() {
@@ -375,8 +385,8 @@ class WheelController {
         const len = this.activePages.length;
         this.pageIndex = ((parsed.pageIndex % len) + len) % len;
       }
-      if (parsed.nextBind) this.nextBind = parsed.nextBind;
-      if (parsed.prevBind) this.prevBind = parsed.prevBind;
+      if ("nextBind" in parsed) this.nextBind = parsed.nextBind;
+      if ("prevBind" in parsed) this.prevBind = parsed.prevBind;
       if (parsed.actionBinds && typeof parsed.actionBinds === "object") {
         this.actionBinds = { ...this.actionBinds, ...parsed.actionBinds };
       }
@@ -389,7 +399,19 @@ class WheelController {
     }
   }
 
+  /** Tells Raw Input which keys are bound (KeyboardEvent.code), so they work with LMU in front. */
+  syncWatchedKeys() {
+    if (!isNativeTauri() || typeof location === "undefined" || location.hash.startsWith("#overlay")) return;
+    const codes = [this.nextBind, this.prevBind, ...Object.values(this.actionBinds)]
+      .filter((b): b is WheelButtonBind => b?.kind === "key" && !!b.key)
+      .map((b) => b.key!);
+    const panic = panicCode(config.value.general.panicModeKey);
+    if (panic) codes.push(panic);
+    void invoke("set_watched_keys", { codes }).catch(() => {});
+  }
+
   private saveStored() {
+    this.syncWatchedKeys();
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -645,6 +667,36 @@ class WheelController {
       });
     };
 
+    const keyIs = (b: WheelButtonBind | null | undefined, code: string, key: string) =>
+      b?.kind === "key" && (code === b.key || key === b.key);
+
+    /** A key going down or up, from this window or from Raw Input. True if it was bound. */
+    const onKey = (code: string, key: string, down: boolean, repeat: boolean): boolean => {
+      if (!down) {
+        if (keyIs(this.actionBinds.aiEngineerPtt, code, key)) void aiEngineer.endPushToTalk();
+        return false;
+      }
+      if (panicCode(config.value.general.panicModeKey) === code) {
+        if (!repeat) void emit("panic-mode-toggle");
+        return true;
+      }
+      if (keyIs(this.nextBind, code, key)) {
+        triggerWheelPage(1);
+        return true;
+      }
+      if (keyIs(this.prevBind, code, key)) {
+        triggerWheelPage(-1);
+        return true;
+      }
+      for (const [act, b] of Object.entries(this.actionBinds) as [WheelGlobalAction, WheelButtonBind | null][]) {
+        if (keyIs(b, code, key)) {
+          if (!(repeat && act === "aiEngineerPtt")) triggerGlobalAction(act);
+          return true;
+        }
+      }
+      return false;
+    };
+
     if (!isClientView) {
       if (!isOverlayWindow) {
         window.addEventListener("keydown", (e) => {
@@ -670,30 +722,22 @@ class WheelController {
             return;
           }
 
-          if (this.nextBind?.kind === "key" && (e.code === this.nextBind.key || e.key === this.nextBind.key)) {
-            e.preventDefault();
-            triggerWheelPage(1);
-          } else if (this.prevBind?.kind === "key" && (e.code === this.prevBind.key || e.key === this.prevBind.key)) {
-            e.preventDefault();
-            triggerWheelPage(-1);
-          } else {
-            for (const [act, b] of Object.entries(this.actionBinds) as [WheelGlobalAction, WheelButtonBind | null][]) {
-              if (b?.kind === "key" && (e.code === b.key || e.key === b.key)) {
-                e.preventDefault();
-                if (e.repeat && act === "aiEngineerPtt") break;
-                triggerGlobalAction(act);
-                break;
-              }
-            }
-          }
+          if (onKey(e.code, e.key, true, e.repeat)) e.preventDefault();
         });
 
         window.addEventListener("keyup", (e) => {
-          const pttBind = this.actionBinds.aiEngineerPtt;
-          if (pttBind?.kind === "key" && (e.code === pttBind.key || e.key === pttBind.key)) {
-            void aiEngineer.endPushToTalk();
-          }
+          onKey(e.code, e.key, false, false);
         });
+
+        // Keys bound here also work with LMU in front: Raw Input reports them (only these keys) while
+        // MDT's window has no focus. With focus, the listeners above already have them.
+        if (isNativeTauri()) {
+          this.syncWatchedKeys();
+          void listen<{ code: string; down: boolean; repeat: boolean }>("key-input", (e) => {
+            if (document.hasFocus() || this.learning) return;
+            onKey(e.payload.code, e.payload.code, e.payload.down, e.payload.repeat);
+          });
+        }
       }
 
       const matches = (b: WheelButtonBind | null | undefined, gi: number, padId: string, bi: number) =>
@@ -925,6 +969,17 @@ class WheelController {
     }
     for (const k of this.nativeDown.keys()) this.baselinePressed.add(k);
     this.learning = target;
+  }
+
+  /** Removes the next / previous MFD page binding. */
+  clearPageBind(target: "next" | "prev") {
+    if (target === "next") this.nextBind = null;
+    else this.prevBind = null;
+    this.saveStored();
+    this.channel?.postMessage({
+      nextBind: $state.snapshot(this.nextBind),
+      prevBind: $state.snapshot(this.prevBind),
+    });
   }
 
   clearActionBind(action: WheelGlobalAction) {

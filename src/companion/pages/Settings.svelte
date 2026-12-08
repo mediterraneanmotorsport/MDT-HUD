@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { emit } from "@tauri-apps/api/event";
-  import { invoke } from "@tauri-apps/api/core";
   import { electronics } from "../../lib/electronics.svelte";
   import { fuelPage } from "../../lib/fuelPage.svelte";
   import { radio, RADIO_LEVELS, RADIO_TOPICS } from "../../lib/radioPolicy.svelte";
@@ -9,7 +8,6 @@
   import {
     config,
     createMdtTemplateProfile,
-    DEFAULT_SHORTCUTS,
     exportFullProfileJson,
     HUD_THEMES,
     importFullProfileJson,
@@ -34,7 +32,6 @@
   import { toasts } from "../../lib/toasts.svelte";
   import {
     wheelControl,
-    type WheelGlobalAction,
   } from "../../lib/wheelControl.svelte";
   import {
     aiEngineer,
@@ -45,6 +42,10 @@
   import { audioDevices } from "../../lib/audioDevices.svelte";
   import Toggle from "../components/Toggle.svelte";
   import VoiceRecognitionCard from "../components/VoiceRecognitionCard.svelte";
+  import ControlsSettings from "../components/ControlsSettings.svelte";
+  import FxSection from "../components/FxSection.svelte";
+  import SettingsSearch from "../components/SettingsSearch.svelte";
+  import { nav, type SettingsTab } from "../nav.svelte";
   import { remoteStream } from "../../lib/remoteStream.svelte";
 
   const g = $derived(config.value.general);
@@ -209,13 +210,6 @@
     reader.readAsText(file);
   }
   let autoStartEnabled = $state(false);
-  // Keyboard keys in LMU for the electronics actions (MDT presses them to change TC, bias…).
-  let elecKeysMsg = $state("");
-  let elecKeysBusy = $state(false);
-  const elecMissing = $derived(electronics.missing());
-  $effect(() => {
-    void electronics.loadKeys(true);
-  });
   // Electronics profiles ("Seco", "Lluvia"…) and the engineer's pit/electronics options.
   let newProfileName = $state("");
   let elecProfileMsg = $state("");
@@ -230,96 +224,6 @@
   async function loadElecProfile(name: string) {
     elecProfileMsg = "Cargando… (LMU tiene que estar en primer plano)";
     elecProfileMsg = await electronics.loadProfile(name);
-  }
-
-  async function prepareElecKeys() {
-    elecKeysBusy = true;
-    elecKeysMsg = "";
-    try {
-      const added = await invoke<[string, string][]>("lmu_add_electronics_keys");
-      elecKeysMsg = added.length
-        ? `✓ Añadidas ${added.length} teclas en LMU (${added.map(([a, k]) => `${a}: ${k}`).join(", ")}). Copia de seguridad guardada junto a keyboard.json. Abre LMU y listo.`
-        : "✓ Ya estaban todas asignadas.";
-    } catch (e) {
-      elecKeysMsg = `⚠ ${String(e)}`;
-    } finally {
-      elecKeysBusy = false;
-    }
-  }
-
-  // Flag LMU pit menu buttons that MDT also uses (re-checked when the binds change).
-  $effect(() => {
-    void JSON.stringify(wheelControl.actionBinds);
-    void wheelControl.checkLmuPitBinds();
-  });
-
-  const WHEEL_GLOBAL_ACTIONS: {
-    id: WheelGlobalAction;
-    label: string;
-    desc: string;
-  }[] = [
-    {
-      id: "toggleOverlay",
-      label: "Mostrar / Ocultar Overlay (Modo Pánico)",
-      desc: "Oculta o recupera todo el HUD al vuelo desde el volante",
-    },
-    {
-      id: "toggleSpotter",
-      label: "Silenciar / Activar Spotter",
-      desc: "Activa o silencia las voces de radio sin soltar el volante",
-    },
-    {
-      id: "nextProfile",
-      label: "Cambiar Perfil de Overlay",
-      desc: "Alterna entre tus perfiles guardados (Competición, Broadcast, etc.)",
-    },
-    {
-      id: "markLapNote",
-      label: "Marcar Timestamp de Telemetría",
-      desc: "Guarda la hora exacta para revisar un incidente o curva luego",
-    },
-    {
-      id: "aiEngineerReport",
-      label: "Ingeniero IA: Informe de Carrera",
-      desc: "Pide por radio un resumen táctico instantáneo (pos, fuel, gomas)",
-    },
-    {
-      id: "aiEngineerPtt",
-      label: "Ingeniero IA: Radio PTT (Hablar)",
-      desc: "Activa el micrófono para preguntar en voz alta al Ingeniero IA local",
-    },
-    {
-      id: "mfdUp",
-      label: "MFD MDT: Arriba ▲",
-      desc: "Sube por las opciones del panel (Parada en boxes)",
-    },
-    {
-      id: "mfdDown",
-      label: "MFD MDT: Abajo ▼",
-      desc: "Baja por las opciones del panel (Parada en boxes)",
-    },
-    {
-      id: "mfdLeft",
-      label: "MFD MDT: Izquierda ◂ (bajar valor)",
-      desc: "Reduce el valor de la opción elegida · mantén pulsado para repetir",
-    },
-    {
-      id: "mfdRight",
-      label: "MFD MDT: Derecha ▸ (subir valor)",
-      desc: "Aumenta el valor de la opción elegida · mantén pulsado para repetir",
-    },
-  ];
-
-  const sc = $derived.by(() => {
-    if (!g.shortcuts) {
-      g.shortcuts = { ...DEFAULT_SHORTCUTS };
-    }
-    return g.shortcuts;
-  });
-
-  function resetShortcuts() {
-    g.shortcuts = { ...DEFAULT_SHORTCUTS };
-    saveConfig();
   }
 
   let starError = $state(false);
@@ -406,8 +310,6 @@
     return `${n ? `Pantalla ${n}` : m.name} · ${m.width}×${m.height}${m.primary ? " (principal)" : ""}`;
   };
 
-  type SettingsTab = "general" | "spotter" | "ai" | "shortcuts" | "integrations" | "all";
-  let settingsTab = $state<SettingsTab>("general");
 </script>
 
 <div class="mx-auto max-w-5xl p-6">
@@ -415,7 +317,7 @@
     <div>
       <h1 class="page-title">Ajustes &amp; Ingeniero IA</h1>
       <p class="mt-0.5 text-sm text-muted">
-        Configura pantalla, animaciones, Spotter de voz, MDT-QWEN, atajos e integraciones sin perderte en menús largos.
+        Pantalla y animaciones, botones del volante y teclado, ingeniero, spotter e integraciones.
       </p>
     </div>
   </div>
@@ -423,10 +325,10 @@
   <!-- Sticky Glass Neo-Racing Category Tabs -->
   <div class="glass-dock sticky top-3 z-20 mb-6 flex flex-wrap items-center gap-1.5 rounded-2xl p-2">
     {#each [
-      { id: "general", label: "⚙️ General y Animaciones" },
+      { id: "general", label: "⚙️ General" },
+      { id: "controls", label: "🎮 Volante y teclado" },
       { id: "ai", label: "🧠 Ingeniero IA (MDT-QWEN)" },
       { id: "spotter", label: "🎙️ Spotter de Voz" },
-      { id: "shortcuts", label: "🎮 Atajos y Perfiles" },
       { id: "integrations", label: "🌐 Discord y Directo" },
       { id: "all", label: "✨ Ver todo" },
     ] as t (t.id)}
@@ -434,15 +336,16 @@
         type="button"
         class={[
           "rounded-xl px-3.5 py-2 text-xs font-bold tracking-wide transition-all cursor-pointer",
-          settingsTab === t.id
+          nav.settingsTab === t.id
             ? "btn-primary shadow-[0_0_16px_rgba(34,135,236,0.36)]"
             : "text-muted hover:bg-white/[0.06] hover:text-fg",
         ]}
-        onclick={() => (settingsTab = t.id as SettingsTab)}
+        onclick={() => (nav.settingsTab = t.id as SettingsTab)}
       >
         {t.label}
       </button>
     {/each}
+    <div class="ml-auto w-full sm:w-72"><SettingsSearch /></div>
   </div>
 
   {#if live.status.experimentalLinux}
@@ -455,7 +358,7 @@
     </div>
   {/if}
 
-  {#if settingsTab === "spotter" || settingsTab === "all"}
+  {#if nav.settingsTab === "spotter" || nav.settingsTab === "all"}
   <!-- =========================================================================
        SPOTTER DE VOZ MDT (PERFIL / SARA / ANTONIO)
        ========================================================================= -->
@@ -774,7 +677,7 @@
 
   {/if}
 
-  {#if settingsTab === "ai" || settingsTab === "all"}
+  {#if nav.settingsTab === "ai" || nav.settingsTab === "all"}
   <!-- =========================================================================
        INGENIERO DE PISTA IA LOCAL + VOCES CLONADAS (.ONNX / PIPER TTS)
        ========================================================================= -->
@@ -857,6 +760,58 @@
           Volver a lo que marca el nivel (los temas en color son cambios tuyos)
         </button>
       {/if}
+    </div>
+
+    <!-- Pit stop and electronics: energy margin and electronics profiles -->
+    <div class="mt-3 rounded-lg border border-line bg-surface-2/60 p-3 text-xs">
+      <div class="font-semibold text-fg">⛽ Parada y electrónica</div>
+      <div class="text-[11px] text-muted">
+        Cuánto margen deja el ingeniero al calcular la energía para acabar, y tus juegos de electrónica guardados. Los botones
+        para manejarlos están en «Volante y teclado».
+      </div>
+      <label class="mt-2 flex items-center gap-2 text-[11px] text-muted">
+        Margen de energía para acabar
+        <input
+          type="number"
+          min="0"
+          max="5"
+          step="0.5"
+          class="input w-16 px-1 py-0.5 text-xs"
+          value={config.value.aiEngineer?.fuelMarginLaps ?? 0.5}
+          onchange={(e) => fuelPage.setMargin(Number((e.target as HTMLInputElement).value))}
+        />
+        vueltas
+      </label>
+
+      <div class="mt-3 border-t border-line pt-2">
+        <div class="font-semibold text-fg">Perfiles de electrónica</div>
+        <div class="text-[11px] text-muted">
+          Guarda la electrónica que llevas ahora (con el coche en pista) y cárgala luego aquí o por voz: «carga la
+          electrónica de lluvia». Para cargar, LMU tiene que estar en primer plano.
+        </div>
+        <div class="mt-1.5 flex items-center gap-1.5">
+          <input class="input flex-1 px-2 py-1 text-xs" placeholder="Nombre (Seco, Lluvia, Ahorro…)" bind:value={newProfileName} />
+          <button type="button" class="btn btn-primary px-2 py-1 text-[11px]" disabled={!newProfileName.trim()} onclick={saveElecProfile}>
+            Guardar actual
+          </button>
+        </div>
+        {#each elecProfileNames as name (name)}
+          {@const vals = config.value.aiEngineer?.elecProfiles?.[name] ?? {}}
+          <div class="mt-1 flex items-center justify-between gap-2 rounded border border-line/60 px-2 py-1">
+            <div class="min-w-0">
+              <div class="font-semibold text-fg">{name}</div>
+              <div class="truncate text-[10px] text-muted">
+                {Object.entries(vals).map(([k, v]) => `${k} ${v}`).join(" · ")}
+              </div>
+            </div>
+            <div class="flex shrink-0 gap-1">
+              <button type="button" class="btn px-2 py-0.5 text-[11px]" onclick={() => loadElecProfile(name)}>Cargar</button>
+              <button type="button" class="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted hover:text-white" onclick={() => electronics.deleteProfile(name)}>✕</button>
+            </div>
+          </div>
+        {/each}
+        {#if elecProfileMsg}<div class="mt-1 text-[11px] text-fg">{elecProfileMsg}</div>{/if}
+      </div>
     </div>
 
     {#if ai.enabled}
@@ -977,9 +932,6 @@
                 >
                 <option value="qwen3"
                   >🔥 MDT-QWEN (CUDA / ROCm · FP16 / BF16)</option
-                >
-                <option value="system"
-                  >Voz del sistema (Respaldo Windows)</option
                 >
               </select>
             </label>
@@ -1789,73 +1741,21 @@
 
         <!-- 4. Botón del Volante para Hablar con Spotter IA (PTT) -->
         <div class="space-y-2.5 p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div
-                class="text-xs font-bold uppercase tracking-wider text-emerald-300"
-              >
-                🎮 Botón del Volante para Hablar (Radio PTT)
-              </div>
+              <div class="text-xs font-bold uppercase tracking-wider text-emerald-300">🎮 Hablar por radio (PTT)</div>
               <div class="text-[11px] text-muted">
-                Asigna cualquier botón de tu volante (o tecla) para abrir el
-                micrófono en pista y preguntarle en voz alta al Spotter IA.
-                Escucharás un pitido al abrir el micro.
+                Mantén pulsado el botón asignado mientras hablas y suéltalo al acabar: oirás un pitido al abrir el micro.
+                {#if wheelControl.actionBinds.aiEngineerPtt}
+                  Ahora: <b class="text-fg">{wheelControl.formatBinding(wheelControl.actionBinds.aiEngineerPtt)}</b>.
+                {:else}
+                  <b class="text-warn">Aún no tienes botón asignado.</b>
+                {/if}
               </div>
             </div>
-            {#if wheelControl.connectedGamepads.length > 0}
-              <span
-                class="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300"
-              >
-                ✓ Volante detectado
-              </span>
-            {/if}
-          </div>
-
-          <div class="grid gap-2 sm:grid-cols-2">
-            {#each [{ id: "aiEngineerPtt" as WheelGlobalAction, title: "🎙️ Hablar por Radio (PTT)", sub: "Abre el micro y responde a tu pregunta" }, { id: "aiEngineerReport" as WheelGlobalAction, title: "📊 Pedir Informe Rápido", sub: "Resumen inmediato sin usar micro" }] as item (item.id)}
-              {@const bound = wheelControl.actionBinds[item.id]}
-              {@const isLearning = wheelControl.learning === item.id}
-              <div
-                class="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/50 px-3 py-2"
-              >
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-fg">{item.title}</div>
-                  <div class="truncate text-[10px] text-muted">{item.sub}</div>
-                </div>
-                <div class="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    class={[
-                      "rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer",
-                      isLearning
-                        ? "border-amber-400 bg-amber-500 text-black animate-pulse"
-                        : bound
-                          ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                          : "border-white/15 bg-black/40 text-white hover:border-accent",
-                    ]}
-                    onclick={() =>
-                      isLearning
-                        ? wheelControl.cancelLearning()
-                        : wheelControl.startLearning(item.id)}
-                  >
-                    {isLearning
-                      ? "Pulsa botón..."
-                      : bound
-                        ? bound.label
-                        : "Asignar botón"}
-                  </button>
-                  {#if bound}
-                    <button
-                      type="button"
-                      class="rounded bg-white/10 px-1.5 py-1 text-[10px] text-muted hover:bg-red-500 hover:text-white cursor-pointer"
-                      title="Quitar botón asignado"
-                      onclick={() => wheelControl.clearActionBind(item.id)}
-                      >✕</button
-                    >
-                  {/if}
-                </div>
-              </div>
-            {/each}
+            <button type="button" class="btn shrink-0 px-2.5 py-1 text-xs cursor-pointer" onclick={() => nav.openControls()}>
+              🎮 Asignar en «Volante y teclado»
+            </button>
           </div>
 
           <!-- Guía completa de comandos de voz y preguntas por radio (#3) -->
@@ -1961,7 +1861,7 @@
 
   {/if}
 
-  {#if settingsTab === "integrations" || settingsTab === "all"}
+  {#if nav.settingsTab === "integrations" || nav.settingsTab === "all"}
   <!-- =========================================================================
        INTEGRACIÓN DISCORD (WEBHOOKS TELEMETRÍA)
        ========================================================================= -->
@@ -2205,53 +2105,781 @@
 
   {/if}
 
-  {#if settingsTab === "shortcuts" || settingsTab === "all"}
-  <!-- =========================================================================
-       MODO HUD LIMPIO / PÁNICO + EXPORTAR / IMPORTAR PERFIL COMPLETO (.mdtprofile)
-       ========================================================================= -->
-  <div class="mb-6 card overflow-hidden text-sm">
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-2 px-4 py-3"
-    >
-      <div class="flex items-center gap-2.5">
-        <span class="text-base">📦</span>
-        <div>
-          <div class="font-semibold text-fg">
-            Modo HUD Limpio y Copia de Seguridad (.mdtprofile)
-          </div>
-          <div class="text-xs text-muted">
-            Oculta temporalmente los widgets secundarios en carrera y
-            guarda/comparte tu configuración completa en un solo archivo.
-          </div>
-        </div>
-      </div>
-    </div>
+  {#if nav.settingsTab === "controls" || nav.settingsTab === "all"}
+  <ControlsSettings />
+  {/if}
 
-    <div class="divide-y divide-line">
-      <div class="flex flex-wrap items-center justify-between gap-4 p-4">
+  {#if nav.settingsTab === "general" || nav.settingsTab === "all"}
+  <div class="flex flex-col gap-3">
+  <FxSection id="settings-look" title="🎨 Aspecto del HUD" subtitle="Tema y colores, unidades, monitor, compañeros de equipo, modo noche y luces" defaultOpen>
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
+      <div class="flex items-center justify-between gap-6 p-4">
         <div>
-          <div class="font-medium text-fg">
-            🛡️ Tecla Modo "HUD Limpio / Pánico"
+          <div class="font-medium">
+            Compañeros de equipo MDT (Resaltado en pista)
           </div>
-          <div class="text-xs text-muted">
-            Pulsa esta tecla en pista para dejar solo lo esencial (Radar,
-            Dashboard/Marcha, Banderas y Spotter). Pulsa de nuevo para restaurar
-            todo.
+          <div class="text-muted">
+            Nombres de pilotos o tags de equipo separados por comas. Se resaltan
+            con el toro de MDT en Clasificación, Relativo y Mapa.
           </div>
         </div>
         <input
-          type="text"
-          class="field w-32 text-center font-mono text-xs font-bold"
-          value={g.panicModeKey || "F10"}
-          onkeydown={(e) => {
-            e.preventDefault();
-            g.panicModeKey =
-              e.key === "Escape" || e.key === "Backspace" ? "F10" : e.key;
+          class="field w-64 shrink-0"
+          placeholder="MDT, Mediterranean, M. García"
+          bind:value={g.teammates}
+          oninput={saveConfig}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">Tema y color del HUD</div>
+          <div class="text-muted">
+            Elige un tema predefinido o personaliza el color de acento, borde y
+            fondo.
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <select
+            class="field"
+            value={g.theme}
+            onchange={(e) => {
+              const t = e.currentTarget.value as HudTheme;
+              g.theme = t;
+              if (t !== "custom") {
+                const p = HUD_THEMES[t];
+                g.accentColor = p.accent;
+                g.hudBgColor = p.bg;
+                g.hudBorderOpacity = p.borderOpacity;
+              }
+              saveConfig();
+            }}
+          >
+            {#each Object.entries(HUD_THEMES) as [id, t] (id)}
+              <option value={id}>{t.label}</option>
+            {/each}
+            <option value="custom">Personalizado</option>
+          </select>
+          <input
+            type="color"
+            title="Color de acento y borde"
+            value={g.accentColor}
+            oninput={(e) => {
+              g.theme = "custom";
+              g.accentColor = e.currentTarget.value;
+              saveConfig();
+            }}
+            class="h-8 w-10 cursor-pointer rounded border border-line bg-transparent"
+          />
+        </div>
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">Unidades</div>
+          <div class="text-muted">
+            Velocidad, temperatura, presión y combustible.
+          </div>
+        </div>
+        <select class="field" bind:value={g.units} onchange={saveConfig}>
+          <option value="metric">Métrico (km/h, °C, kPa, L)</option>
+          <option value="imperial">Imperial (mph, °F, psi, gal)</option>
+        </select>
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">Monitor del overlay</div>
+          <div class="text-muted">
+            Pantalla donde se muestran los widgets. Elige aquella en la que
+            ejecutas Le Mans Ultimate.
+          </div>
+        </div>
+        <select
+          class="field"
+          bind:value={g.monitor}
+          onchange={saveConfig}
+          onfocus={refreshMonitors}
+        >
+          <option value="">Monitor principal</option>
+          <option value="__all__">🖥️ Todos los monitores (Multi-pantalla)</option>
+          {#each monitors as m (m.name)}
+            <option value={m.name}>{monitorLabel(m)}</option>
+          {/each}
+          {#if g.monitor && !monitors.some((m) => m.name === g.monitor)}
+            <option value={g.monitor}
+              >{g.monitor} (no conectado, usando principal)</option
+            >
+          {/if}
+        </select>
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">
+            Luces ambientales perimetrales en pantalla (Opcional)
+          </div>
+          <div class="text-muted">
+            Ilumina suavemente los bordes de la pantalla con bandera
+            amarilla/azul, coche en paralelo (izq./der.) y aviso de cambio de
+            marcha.
+          </div>
+        </div>
+        <Toggle
+          checked={Boolean(g.ambientEdgeLighting)}
+          label="Ambient Edge Lighting"
+          onchange={(v) => {
+            g.ambientEdgeLighting = v;
             saveConfig();
           }}
         />
       </div>
-
+      <div class="flex flex-col gap-3 p-4">
+        <div class="flex items-center justify-between gap-6">
+          <div>
+            <div class="font-medium">
+              🌙 Modo Noche automático (Baja luminosidad)
+            </div>
+            <div class="text-muted">
+              Atenúa automáticamente la opacidad del HUD cuando anochece en
+              circuito (20:30 – 06:30 en juego).
+            </div>
+          </div>
+          <Toggle
+            checked={Boolean(g.autoNightDim)}
+            label="Modo Noche automático"
+            onchange={(v) => {
+              g.autoNightDim = v;
+              saveConfig();
+            }}
+          />
+        </div>
+        {#if g.autoNightDim}
+          <div
+            class="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-xs"
+          >
+            <span class="text-muted font-medium">Opacidad durante la noche</span>
+            <div class="flex items-center gap-3">
+              <input
+                type="range"
+                min="35"
+                max="95"
+                step="5"
+                value={Math.round((g.nightOpacity ?? 0.68) * 100)}
+                oninput={(e) => {
+                  g.nightOpacity = Number(e.currentTarget.value) / 100;
+                  saveConfig();
+                }}
+                class="accent-accent w-32 cursor-pointer"
+              />
+              <span class="w-10 text-right font-mono font-bold text-fg"
+                >{Math.round((g.nightOpacity ?? 0.68) * 100)}%</span
+              >
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </FxSection>
+  <FxSection id="settings-behaviour" title="🖥️ Comportamiento del HUD" subtitle="Cuándo se muestra u oculta, perfiles automáticos, modo qualy y refresco">
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">Ocultar overlay fuera de pista</div>
+          <div class="text-muted">
+            Mostrar widgets solo mientras conduces (siempre visibles en el editor
+            de diseño).
+          </div>
+        </div>
+        <Toggle
+          checked={g.onlyOnTrack}
+          label="Ocultar fuera de pista"
+          onchange={(v) => {
+            g.onlyOnTrack = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">Transición animada al cambiar de perfil</div>
+          <div class="text-muted">
+            Efecto escalonado suave (estilo TV) al rotar perfiles de HUD o
+            alternar Modo Broadcast.
+          </div>
+        </div>
+        <Toggle
+          checked={g.animateProfileSwitch ?? true}
+          label="Transición al cambiar perfil"
+          onchange={(v) => {
+            g.animateProfileSwitch = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">Modo Qualy / Hotlap automático (Opcional)</div>
+          <div class="text-muted">
+            En Clasificación oculta automáticamente widgets de resistencia
+            (combustible, stint, clasificación) dejando solo pilotaje puro.
+          </div>
+        </div>
+        <Toggle
+          checked={Boolean(g.autoQualyMode)}
+          label="Modo Qualy automático"
+          onchange={(v) => {
+            g.autoQualyMode = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex flex-col gap-3 p-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="font-medium">
+              Perfiles automáticos por categoría de coche
+            </div>
+            <div class="text-muted">
+              Cambia automáticamente al perfil de overlay adecuado al subirte a un
+              Hypercar, LMP2, LMP3 o LMGT3.
+            </div>
+          </div>
+          <Toggle
+            checked={Boolean(g.autoProfileByClass)}
+            label="Perfiles por categoría"
+            onchange={(v) => {
+              g.autoProfileByClass = v;
+              if (!g.classProfiles)
+                g.classProfiles = { Hypercar: "", LMP2: "", LMP3: "", LMGT3: "" };
+              saveConfig();
+            }}
+          />
+        </div>
+        {#if g.autoProfileByClass}
+          <div
+            class="grid grid-cols-2 gap-2.5 rounded-lg border border-line bg-surface-2/50 p-3 sm:grid-cols-4"
+          >
+            {#each ["Hypercar", "LMP2", "LMP3", "LMGT3"] as cls (cls)}
+              <label class="flex flex-col gap-1 text-xs">
+                <span class="font-bold text-muted">{cls}</span>
+                <select
+                  class="field py-1 text-xs"
+                  value={g.classProfiles?.[cls] ?? ""}
+                  onchange={(e) => {
+                    if (!g.classProfiles) g.classProfiles = {};
+                    g.classProfiles[cls] = e.currentTarget.value;
+                    saveConfig();
+                  }}
+                >
+                  <option value="">(Sin cambio)</option>
+                  {#each Object.entries(config.value.profiles) as [pid, prof] (pid)}
+                    <option value={pid}>{prof.name}</option>
+                  {/each}
+                </select>
+              </label>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">
+            Ocultar overlay cuando el juego no está en primer plano
+          </div>
+          <div class="text-muted">
+            Oculta los widgets al hacer Alt+Tab a otra ventana.
+          </div>
+        </div>
+        <Toggle
+          checked={g.hideUnfocused}
+          label="Ocultar sin foco"
+          onchange={(v) => {
+            g.hideUnfocused = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">Tasa de refresco del overlay</div>
+          <div class="text-muted">
+            Actualizaciones por segundo enviadas a los widgets.
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <input
+            type="range"
+            min="10"
+            max="60"
+            step="5"
+            bind:value={g.updateHz}
+            oninput={saveConfig}
+            class="accent-accent"
+          />
+          <span class="w-12 text-right tnum">{g.updateHz} Hz</span>
+        </div>
+      </div>
+    </div>
+  </FxSection>
+  <FxSection id="settings-edit" title="✏️ Edición y colocación" subtitle="Guías magnéticas y cuadrícula al mover widgets">
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">
+            Guías magnéticas de alineación (Smart Snap)
+          </div>
+          <div class="text-muted">
+            Muestra líneas guía cian e imanta los widgets entre sí y con el centro
+            de pantalla al editar.
+          </div>
+        </div>
+        <Toggle
+          checked={g.smartGuides ?? true}
+          label="Guías magnéticas"
+          onchange={(v) => {
+            g.smartGuides = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">Ajuste a cuadrícula (Grid snap)</div>
+          <div class="text-muted">Salto en píxeles al arrastrar widgets.</div>
+        </div>
+        <div class="flex items-center gap-3">
+          <input
+            type="range"
+            min="1"
+            max="20"
+            step="1"
+            bind:value={g.snap}
+            oninput={saveConfig}
+            class="accent-accent"
+          />
+          <span class="w-12 text-right tnum">{g.snap} px</span>
+        </div>
+      </div>
+    </div>
+  </FxSection>
+  <FxSection id="settings-anim" title="✨ Animaciones y sonidos" subtitle="Animaciones del HUD, arranque al salir a pista y su sonido">
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
+      <!-- Centro de Animaciones HUD Opcionales (#1, #2, #3, #4, #7, #8) -->
+      <div class="flex flex-col gap-3 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="font-medium">✨ Centro de Animaciones HUD (Todas opcionales)</div>
+            <div class="text-muted text-xs">
+              Activa o desactiva cada efecto visual de telemetría de forma independiente para adaptarlo a tu gusto.
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="btn bg-amber-500/15 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-black cursor-pointer"
+              onclick={() => {
+                if (isNativeTauri()) void emit("test-checkered-banner");
+              }}
+            >
+              🏁 Probar Bandera
+            </button>
+            <button
+              type="button"
+              class="btn bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500 hover:text-black cursor-pointer"
+              onclick={() => {
+                if (isNativeTauri()) void emit("test-pitstop-anim");
+              }}
+            >
+              🔧 Probar Pit Stop
+            </button>
+            <button
+              type="button"
+              class="btn bg-red-500/15 border border-red-500/40 px-2.5 py-1 text-[11px] font-bold text-red-300 hover:bg-red-500 hover:text-white cursor-pointer"
+              onclick={() => {
+                if (isNativeTauri()) void emit("test-start-lights");
+              }}
+            >
+              🚦 Probar Semáforo
+            </button>
+            <button
+              type="button"
+              class="btn bg-rose-500/15 border border-rose-500/40 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500 hover:text-white cursor-pointer"
+              onclick={() => {
+                if (isNativeTauri()) void emit("test-penalty-alert");
+              }}
+            >
+              ⚠️ Probar Sanción
+            </button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {#each [
+            { key: "standingsOvertake", title: "Adelantamientos en Clasificación", desc: "Destello verde/rojo con salto suave y badge ▲+N / ▼-N al cambiar posición." },
+            { key: "dashboardGForcePulse", title: "Pulso G-Force en Dashboard", desc: "Borde rojo/ámbar en frenadas fuertes y brillo cian al acelerar a fondo." },
+            { key: "sectorSweepFlash", title: "Barrido de Sectores Morado / Verde", desc: "Destello de luz al cerrar sectores récord o personales en Delta y Tiempos." },
+            { key: "checkeredBanner", title: "Banner Bandera a Cuadros / Podio", desc: "Gráfica superior cinematográfica con cinta a cuadros al cruzar meta." },
+            { key: "liveMicWaveform", title: "Ondas Reales del Micrófono (PTT)", desc: "Las barras del Team Radio reaccionan al volumen real de tu voz al hablar." },
+            { key: "pitStopLiveAnim", title: "Animación de Pit Stop en Vivo", desc: "Panel con crono parado, cambio de las 4 ruedas y barra de repostaje/VE." },
+            { key: "startLightsAnim", title: "Semáforo de Salida TV (5 Luces)", desc: "Barra superior sincronizada con las luces rojas y el apagado de salida." },
+            { key: "absTcLockupPulse", title: "Pulso ABS / TC / Bloqueo", desc: "Destello reactivo en las ruedas y chips cuando actúa el ABS o el TC." },
+            { key: "liftAndCoastAnim", title: "Animación Lift & Coast Dinámica", desc: "Aviso luminoso animado en el Dashboard al entrar en zona de levantar el pie." },
+            { key: "dayNightTransition", title: "Transición Día → Atardecer → Noche", desc: "Brillo ambiental suave en el HUD adaptado a la hora del circuito." },
+            { key: "penaltyAlertAnim", title: "Alerta Animada de Sanción", desc: "Tarjeta pulsante de Dirección de Carrera para Drive-Through y Stop & Go." },
+            { key: "ersFlowAnim", title: "Flujo de Energía Híbrida / ERS", desc: "Corriente animada avanzando en Empuje y retrocediendo al Regenerar." },
+            { key: "lapInvalidShake", title: "Sacudida de Vuelta Invalidada", desc: "Shake horizontal y flash rojo al anular vuelta por Track Limits." },
+            { key: "electronicsPopupAnim", title: "Pop-up Volante de Electrónica", desc: "Tarjeta flotante con rebote al ajustar TC, ABS, BB, Map o ARB." },
+          ] as item (item.key)}
+            <div class="flex items-center justify-between gap-3 rounded-lg border border-line/70 bg-surface-2/60 px-3 py-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-fg">{item.title}</div>
+                <div class="text-[11px] text-muted leading-snug">{item.desc}</div>
+              </div>
+              <Toggle
+                checked={g.animations?.[item.key as keyof NonNullable<typeof g.animations>] ?? true}
+                label={item.title}
+                onchange={(v) => {
+                  if (!g.animations) {
+                    g.animations = {
+                      standingsOvertake: true,
+                      dashboardGForcePulse: true,
+                      sectorSweepFlash: true,
+                      checkeredBanner: true,
+                      liveMicWaveform: true,
+                      pitStopLiveAnim: true,
+                      startLightsAnim: true,
+                      absTcLockupPulse: true,
+                      liftAndCoastAnim: true,
+                      dayNightTransition: true,
+                      penaltyAlertAnim: true,
+                      ersFlowAnim: true,
+                      lapInvalidShake: true,
+                      electronicsPopupAnim: true,
+                    };
+                  }
+                  (g.animations as Record<string, boolean>)[item.key] = v;
+                  saveConfig();
+                }}
+              />
+            </div>
+          {/each}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div class="min-w-0">
+          <div class="font-medium">Animación de arranque al salir a pista</div>
+          <div class="text-muted">
+            Efecto cinematográfico estilo encendido de coche al detectar que sales
+            a pista (5 estilos).
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <select
+            class="field py-1.5 text-xs"
+            value={g.trackEntryAnim ?? "ignition"}
+            onchange={(e) => {
+              g.trackEntryAnim = e.currentTarget.value as TrackEntryAnim;
+              saveConfig();
+              if (isNativeTauri()) void emit("test-track-entry-anim");
+            }}
+          >
+            {#each TRACK_ENTRY_ANIMS as a (a.value)}
+              <option value={a.value}>{a.label}</option>
+            {/each}
+          </select>
+          <button
+            type="button"
+            class="btn bg-accent/20 border border-accent/40 px-2.5 py-1.5 text-xs font-bold text-accent hover:bg-accent hover:text-white cursor-pointer"
+            onclick={() => {
+              if (isNativeTauri()) void emit("test-track-entry-anim");
+            }}
+            title="Ver ahora la animación de arranque en el overlay"
+          >
+            ▶ Probar
+          </button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">Sonido de encendido al salir a pista</div>
+          <div class="text-muted">
+            Reproduce un sutil efecto electrónico de arranque sincronizado con la
+            animación elegida.
+          </div>
+        </div>
+        <Toggle
+          checked={g.trackEntrySound ?? true}
+          label="Sonido de encendido"
+          onchange={(v) => {
+            g.trackEntrySound = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
+          <div class="font-medium">📺 Animación al actualizar</div>
+          <div class="text-muted">
+            Gráficos estilo retransmisión WEC mientras se descarga una actualización, y presentación de la nueva
+            versión con el toro de MDT al abrirla por primera vez. Se puede saltar con un clic o Esc.
+          </div>
+        </div>
+        <Toggle
+          checked={g.updateAnimation ?? true}
+          label="Animación al actualizar"
+          onchange={(v) => {
+            g.updateAnimation = v;
+            saveConfig();
+          }}
+        />
+      </div>
+    </div>
+  </FxSection>
+  <FxSection id="settings-broadcast" title="📺 Broadcast y streaming" subtitle="Modo espectador y alertas estilo TV">
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
+      <div class="flex flex-col gap-3 p-4 bg-accent/5 border-l-2 border-accent">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="font-medium text-fg flex items-center gap-2">
+              <span>📺 Modo Broadcast (Espectador / Streaming)</span>
+              <span
+                class="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent"
+                >NUEVO</span
+              >
+            </div>
+            <div class="text-xs text-muted">
+              Mantiene el HUD y overlay interactivos y siempre visibles en
+              streaming/repetición, cargando la telemetría del coche enfocado.
+            </div>
+          </div>
+          <Toggle
+            checked={Boolean(g.broadcastMode)}
+            label="Modo Broadcast"
+            onchange={(v) => toggleBroadcastMode(v)}
+          />
+        </div>
+  
+        {#if g.broadcastMode}
+          <div
+            class="mt-2 flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-black/30 p-3 text-xs"
+          >
+            <span class="font-semibold text-accent uppercase tracking-wider"
+              >Perfil activo de Broadcast:</span
+            >
+            <select
+              class="field py-1 text-xs"
+              value={config.value.activeProfile}
+              onchange={(e) => {
+                const id = e.currentTarget.value;
+                g.broadcastProfileId = id;
+                switchProfile(id);
+                saveConfig();
+              }}
+            >
+              {#each Object.entries(config.value.profiles) as [id, p] (id)}
+                <option value={id}>{p.name}</option>
+              {/each}
+            </select>
+            <button
+              type="button"
+              class="btn bg-accent text-white px-2.5 py-1 text-xs font-bold hover:bg-accent-hi"
+              onclick={() => {
+                createMdtTemplateProfile("broadcast");
+                g.broadcastProfileId = config.value.activeProfile;
+                saveConfig();
+              }}
+            >
+              + Crear nuevo perfil Broadcast
+            </button>
+            <span class="text-[11px] text-muted">
+              Consejo: Haz clic en cualquier piloto de la clasificación en el
+              overlay para enfocar la cámara y mostrar su telemetría.
+            </span>
+          </div>
+        {/if}
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div class="min-w-0">
+          <div class="font-medium">📺 Alertas de Broadcast Estilo TV (Lower Thirds automáticos)</div>
+          <div class="text-muted">
+            Dispara una gráfica televisiva animada de 5 s al marcar vuelta rápida, entrar en podio, entrar a boxes o salir Full Course Yellow.
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="btn bg-accent/20 border border-accent/40 px-2.5 py-1 text-xs font-bold text-accent hover:bg-accent hover:text-white cursor-pointer"
+            onclick={() => {
+              if (isNativeTauri()) void emit("test-broadcast-alert");
+            }}
+          >
+            ▶ Probar alerta TV
+          </button>
+          <Toggle
+            checked={g.broadcastAlerts ?? true}
+            label="Alertas Broadcast TV"
+            onchange={(v) => {
+              g.broadcastAlerts = v;
+              saveConfig();
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  </FxSection>
+  <FxSection id="settings-system" title="⚙️ Sistema y actualizaciones" subtitle="Arranque con Windows, bandeja, carpeta de datos, versión y actualizaciones">
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">🚀 Iniciar automáticamente con Windows</div>
+          <div class="text-muted">
+            Arranca MDT-HUD al encender el PC para que el overlay y servidor móvil
+            estén siempre listos.
+          </div>
+        </div>
+        <Toggle
+          checked={autoStartEnabled}
+          label="Iniciar con Windows"
+          onchange={toggleAutoStart}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">
+            📥 Minimizar a la bandeja del sistema al cerrar
+          </div>
+          <div class="text-muted">
+            Al pulsar la X, la app queda en segundo plano junto al reloj de
+            Windows (clic derecho en el icono para salir).
+          </div>
+        </div>
+        <Toggle
+          checked={Boolean(g.minimizeToTray)}
+          label="Minimizar a bandeja"
+          onchange={(v) => {
+            g.minimizeToTray = v;
+            saveConfig();
+          }}
+        />
+      </div>
+  
+      <!-- Wheel buttons and keys live in their own tab -->
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">🎮 Botones del volante y teclado</div>
+          <div class="text-muted">
+            Radio, panel MFD (parada en boxes, electrónica…), HUD y atajos de teclado: todo se asigna en una sola pestaña.
+          </div>
+        </div>
+        <button type="button" class="btn shrink-0 px-3 py-1.5 text-xs cursor-pointer" onclick={() => nav.openControls()}>
+          Abrir «Volante y teclado»
+        </button>
+      </div>
+  
+      <div class="p-4">
+        <div class="font-medium">Carpeta de datos</div>
+        <div class="mt-1 font-mono text-xs break-all text-muted">
+          {live.status.dataDir}
+        </div>
+        <div class="mt-1 text-muted">
+          Las vueltas se guardan localmente en <code>laps.db</code> (SQLite) dentro
+          de esta carpeta.
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">Mostrar novedades tras actualizar</div>
+          <div class="text-muted">
+            Muestra qué ha cambiado al abrir una versión nueva por primera vez.
+          </div>
+        </div>
+        <Toggle
+          checked={g.showChangelog}
+          label="Mostrar novedades"
+          onchange={(v) => {
+            g.showChangelog = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-6 p-4">
+        <div>
+          <div class="font-medium">Versión {updater.version || "0.11.0"}</div>
+          <div class="text-muted">
+            {#if updater.phase === "outdated"}
+              La versión {updater.available} está disponible.
+            {:else if updater.phase === "checking"}
+              Buscando actualizaciones…
+            {:else if updater.phase === "available"}
+              La versión {updater.available} está lista para instalar.
+            {:else if updater.phase === "downloading"}
+              Descargando actualización… {Math.round(updater.progress * 100)}%
+            {:else if updater.phase === "upToDate"}
+              Estás en la última versión.
+            {:else if updater.phase === "error"}
+              <span title={updater.error}
+                >No se pudo comprobar si hay actualizaciones.</span
+              >
+            {:else}
+              Las actualizaciones se comprueban automáticamente al iniciar
+              MDT-HUD.
+            {/if}
+          </div>
+        </div>
+        <div class="flex shrink-0 flex-wrap justify-end gap-2">
+          <button
+            class="btn"
+            disabled={!updater.version}
+            onclick={() => (updater.changelogOpen = true)}>Ver novedades</button
+          >
+          {#if updater.phase === "available"}
+            <button class="btn btn-primary font-bold" onclick={installUpdate}
+              >Instalar y reiniciar</button
+            >
+          {:else if updater.phase === "outdated"}
+            <button
+              class="btn btn-primary font-bold"
+              onclick={downloadLatestRelease}
+              >⬇️ Descargar e Instalar v{updater.available}</button
+            >
+          {:else}
+            <button
+              class="btn"
+              disabled={updater.phase === "checking" ||
+                updater.phase === "downloading"}
+              onclick={checkForUpdate}
+            >
+              Buscar actualizaciones
+            </button>
+          {/if}
+        </div>
+      </div>
+  
+      <!-- Canal Beta & Rollback a versión estable v1.0.7 -->
+      <div
+        class="border-t border-line bg-surface-2/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+      >
+        <div>
+          <div class="font-semibold text-fg flex items-center gap-1.5">
+            <span>🧪</span>
+            <span>Versión 1.0.9 (Beta de Telemetría en Vivo & Pitwall)</span>
+          </div>
+          <div class="text-muted mt-0.5">
+            Si experimentas problemas durante la beta o prefieres la versión
+            anterior, puedes reinstalar la 1.0.7 estable en cualquier momento.
+          </div>
+        </div>
+        <a
+          class="btn bg-surface-3 hover:bg-surface-2 text-fg border border-line flex items-center gap-1.5 px-3 py-1.5 rounded font-semibold text-xs transition-colors shadow-sm"
+          href="https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/v1.0.7/MDT-HUD_1.0.7_x64-setup.exe"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Descargar e instalar versión estable oficial v1.0.7"
+        >
+          <span>🔙</span>
+          <span>Volver a v1.0.7 (Estable)</span>
+        </a>
+      </div>
+    </div>
+  </FxSection>
+  <FxSection id="settings-backup" title="💾 Copia de seguridad" subtitle="Exporta o importa toda tu configuración en un archivo .mdtprofile">
+    <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
       <div class="flex flex-wrap items-center justify-between gap-4 p-4">
         <div>
           <div class="font-medium text-fg">
@@ -2292,1088 +2920,7 @@
         </div>
       </div>
     </div>
-  </div>
-
-  <!-- =========================================================================
-       ATAJOS DE TECLADO GLOBALES (CONFIGURABLES)
-       ========================================================================= -->
-  <div class="mb-6 card overflow-hidden text-sm">
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-2 px-4 py-3"
-    >
-      <div class="flex items-center gap-2.5">
-        <span class="text-base">⌨️</span>
-        <div>
-          <div class="font-semibold text-fg">
-            Atajos de Teclado Globales (Configurables)
-          </div>
-          <div class="text-xs text-muted">
-            Funcionan en caliente incluso con Le Mans Ultimate en primer plano a
-            pantalla completa.
-          </div>
-        </div>
-      </div>
-      <button
-        class="btn text-xs bg-surface-3 hover:bg-line text-fg"
-        onclick={resetShortcuts}
-        title="Restablece las combinaciones de teclas a sus valores recomendados por defecto"
-      >
-        ↺ Restablecer atajos por defecto
-      </button>
-    </div>
-
-    <div class="p-4 grid gap-4 sm:grid-cols-2">
-      <!-- 1. Modo Edición -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/40 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg">Modo Edición del HUD</span>
-          <span class="text-[10px] font-mono text-muted"
-            >Mover y redimensionar</span
-          >
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F9"
-          bind:value={sc.editMode}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Activa o desactiva el arrastre y reposicionamiento de widgets.</span
-        >
-      </div>
-
-      <!-- 2. Mostrar / Ocultar Overlay -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/40 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg"
-            >Mostrar / Ocultar Overlay</span
-          >
-          <span class="text-[10px] font-mono text-muted"
-            >Visibilidad en juego</span
-          >
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F10"
-          bind:value={sc.toggleOverlay}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Oculta o muestra instantáneamente todos los widgets en pantalla.</span
-        >
-      </div>
-
-      <!-- 3. Silenciar / Activar Spotter -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/40 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg"
-            >Silenciar / Activar Spotter</span
-          >
-          <span class="text-[10px] font-mono text-muted">Radio de voz</span>
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F8"
-          bind:value={sc.toggleSpotter}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Silencia o activa temporalmente las locuciones de voz del spotter.</span
-        >
-      </div>
-
-      <!-- 4. Siguiente Perfil de HUD -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/40 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg"
-            >Cambiar al Siguiente Perfil</span
-          >
-          <span class="text-[10px] font-mono text-muted"
-            >Rotación de perfiles</span
-          >
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F7"
-          bind:value={sc.nextProfile}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Alterna en caliente entre tus perfiles de HUD guardados.</span
-        >
-      </div>
-
-      <!-- 5. Alternar Modo Broadcast -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/40 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg">Alternar Modo Broadcast</span>
-          <span class="text-[10px] font-mono text-muted"
-            >Retransmisión TV / Stream</span
-          >
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F6"
-          bind:value={sc.toggleBroadcast}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Cambia al perfil de broadcast y mantiene el HUD activo para OBS.</span
-        >
-      </div>
-
-      <!-- 6. Reenfocar al Coche del Jugador -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/40 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg"
-            >Reenfocar al Coche del Jugador</span
-          >
-          <span class="text-[10px] font-mono text-muted"
-            >Reset foco de telemetría</span
-          >
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F5"
-          bind:value={sc.resetFocus}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Devuelve el foco del HUD a tu vehículo si estabas inspeccionando a un
-          rival.</span
-        >
-      </div>
-
-      <!-- 7. Editor FX en Juego (Panel Flotante DirectX 11) -->
-      <div
-        class="flex flex-col gap-1.5 rounded-lg border border-accent/35 bg-accent/5 p-3 sm:col-span-2"
-      >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-fg"
-            >🎛️ Editor FX en Juego (MDT-FX Flotante)</span
-          >
-          <span class="text-[10px] font-mono text-accent"
-            >Ajustar shaders sobre LMU sin Alt-Tab</span
-          >
-        </div>
-        <input
-          type="text"
-          class="field font-mono text-xs text-accent font-bold"
-          placeholder="Ctrl+Shift+F4"
-          bind:value={sc.fxEditor}
-          oninput={saveConfig}
-        />
-        <span class="text-[10px] text-muted"
-          >Abre o cierra el panel flotante de edición de shaders MDT-FX directamente encima de Le Mans Ultimate.</span
-        >
-      </div>
-    </div>
-  </div>
-  {/if}
-
-  {#if settingsTab === "general" || settingsTab === "all"}
-  <div class="divide-y divide-line card text-sm">
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">
-          Compañeros de equipo MDT (Resaltado en pista)
-        </div>
-        <div class="text-muted">
-          Nombres de pilotos o tags de equipo separados por comas. Se resaltan
-          con el toro de MDT en Clasificación, Relativo y Mapa.
-        </div>
-      </div>
-      <input
-        class="field w-64 shrink-0"
-        placeholder="MDT, Mediterranean, M. García"
-        bind:value={g.teammates}
-        oninput={saveConfig}
-      />
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">Tema y color del HUD</div>
-        <div class="text-muted">
-          Elige un tema predefinido o personaliza el color de acento, borde y
-          fondo.
-        </div>
-      </div>
-      <div class="flex items-center gap-2">
-        <select
-          class="field"
-          value={g.theme}
-          onchange={(e) => {
-            const t = e.currentTarget.value as HudTheme;
-            g.theme = t;
-            if (t !== "custom") {
-              const p = HUD_THEMES[t];
-              g.accentColor = p.accent;
-              g.hudBgColor = p.bg;
-              g.hudBorderOpacity = p.borderOpacity;
-            }
-            saveConfig();
-          }}
-        >
-          {#each Object.entries(HUD_THEMES) as [id, t] (id)}
-            <option value={id}>{t.label}</option>
-          {/each}
-          <option value="custom">Personalizado</option>
-        </select>
-        <input
-          type="color"
-          title="Color de acento y borde"
-          value={g.accentColor}
-          oninput={(e) => {
-            g.theme = "custom";
-            g.accentColor = e.currentTarget.value;
-            saveConfig();
-          }}
-          class="h-8 w-10 cursor-pointer rounded border border-line bg-transparent"
-        />
-      </div>
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">Unidades</div>
-        <div class="text-muted">
-          Velocidad, temperatura, presión y combustible.
-        </div>
-      </div>
-      <select class="field" bind:value={g.units} onchange={saveConfig}>
-        <option value="metric">Métrico (km/h, °C, kPa, L)</option>
-        <option value="imperial">Imperial (mph, °F, psi, gal)</option>
-      </select>
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">Monitor del overlay</div>
-        <div class="text-muted">
-          Pantalla donde se muestran los widgets. Elige aquella en la que
-          ejecutas Le Mans Ultimate.
-        </div>
-      </div>
-      <select
-        class="field"
-        bind:value={g.monitor}
-        onchange={saveConfig}
-        onfocus={refreshMonitors}
-      >
-        <option value="">Monitor principal</option>
-        <option value="__all__">🖥️ Todos los monitores (Multi-pantalla)</option>
-        {#each monitors as m (m.name)}
-          <option value={m.name}>{monitorLabel(m)}</option>
-        {/each}
-        {#if g.monitor && !monitors.some((m) => m.name === g.monitor)}
-          <option value={g.monitor}
-            >{g.monitor} (no conectado, usando principal)</option
-          >
-        {/if}
-      </select>
-    </div>
-    <div class="flex flex-col gap-3 p-4 bg-accent/5 border-l-2 border-accent">
-      <div class="flex items-center justify-between">
-        <div>
-          <div class="font-medium text-fg flex items-center gap-2">
-            <span>📺 Modo Broadcast (Espectador / Streaming)</span>
-            <span
-              class="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent"
-              >NUEVO</span
-            >
-          </div>
-          <div class="text-xs text-muted">
-            Mantiene el HUD y overlay interactivos y siempre visibles en
-            streaming/repetición, cargando la telemetría del coche enfocado.
-          </div>
-        </div>
-        <Toggle
-          checked={Boolean(g.broadcastMode)}
-          label="Modo Broadcast"
-          onchange={(v) => toggleBroadcastMode(v)}
-        />
-      </div>
-
-      {#if g.broadcastMode}
-        <div
-          class="mt-2 flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-black/30 p-3 text-xs"
-        >
-          <span class="font-semibold text-accent uppercase tracking-wider"
-            >Perfil activo de Broadcast:</span
-          >
-          <select
-            class="field py-1 text-xs"
-            value={config.value.activeProfile}
-            onchange={(e) => {
-              const id = e.currentTarget.value;
-              g.broadcastProfileId = id;
-              switchProfile(id);
-              saveConfig();
-            }}
-          >
-            {#each Object.entries(config.value.profiles) as [id, p] (id)}
-              <option value={id}>{p.name}</option>
-            {/each}
-          </select>
-          <button
-            type="button"
-            class="btn bg-accent text-white px-2.5 py-1 text-xs font-bold hover:bg-accent-hi"
-            onclick={() => {
-              createMdtTemplateProfile("broadcast");
-              g.broadcastProfileId = config.value.activeProfile;
-              saveConfig();
-            }}
-          >
-            + Crear nuevo perfil Broadcast
-          </button>
-          <span class="text-[11px] text-muted">
-            Consejo: Haz clic en cualquier piloto de la clasificación en el
-            overlay para enfocar la cámara y mostrar su telemetría.
-          </span>
-        </div>
-      {/if}
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">Ocultar overlay fuera de pista</div>
-        <div class="text-muted">
-          Mostrar widgets solo mientras conduces (siempre visibles en el editor
-          de diseño).
-        </div>
-      </div>
-      <Toggle
-        checked={g.onlyOnTrack}
-        label="Ocultar fuera de pista"
-        onchange={(v) => {
-          g.onlyOnTrack = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">Transición animada al cambiar de perfil</div>
-        <div class="text-muted">
-          Efecto escalonado suave (estilo TV) al rotar perfiles de HUD o
-          alternar Modo Broadcast.
-        </div>
-      </div>
-      <Toggle
-        checked={g.animateProfileSwitch ?? true}
-        label="Transición al cambiar perfil"
-        onchange={(v) => {
-          g.animateProfileSwitch = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex flex-wrap items-center justify-between gap-3 p-4">
-      <div class="min-w-0">
-        <div class="font-medium">📺 Alertas de Broadcast Estilo TV (Lower Thirds automáticos)</div>
-        <div class="text-muted">
-          Dispara una gráfica televisiva animada de 5 s al marcar vuelta rápida, entrar en podio, entrar a boxes o salir Full Course Yellow.
-        </div>
-      </div>
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="btn bg-accent/20 border border-accent/40 px-2.5 py-1 text-xs font-bold text-accent hover:bg-accent hover:text-white cursor-pointer"
-          onclick={() => {
-            if (isNativeTauri()) void emit("test-broadcast-alert");
-          }}
-        >
-          ▶ Probar alerta TV
-        </button>
-        <Toggle
-          checked={g.broadcastAlerts ?? true}
-          label="Alertas Broadcast TV"
-          onchange={(v) => {
-            g.broadcastAlerts = v;
-            saveConfig();
-          }}
-        />
-      </div>
-    </div>
-    <!-- Centro de Animaciones HUD Opcionales (#1, #2, #3, #4, #7, #8) -->
-    <div class="flex flex-col gap-3 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div class="font-medium">✨ Centro de Animaciones HUD (Todas opcionales)</div>
-          <div class="text-muted text-xs">
-            Activa o desactiva cada efecto visual de telemetría de forma independiente para adaptarlo a tu gusto.
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            class="btn bg-amber-500/15 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-black cursor-pointer"
-            onclick={() => {
-              if (isNativeTauri()) void emit("test-checkered-banner");
-            }}
-          >
-            🏁 Probar Bandera
-          </button>
-          <button
-            type="button"
-            class="btn bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500 hover:text-black cursor-pointer"
-            onclick={() => {
-              if (isNativeTauri()) void emit("test-pitstop-anim");
-            }}
-          >
-            🔧 Probar Pit Stop
-          </button>
-          <button
-            type="button"
-            class="btn bg-red-500/15 border border-red-500/40 px-2.5 py-1 text-[11px] font-bold text-red-300 hover:bg-red-500 hover:text-white cursor-pointer"
-            onclick={() => {
-              if (isNativeTauri()) void emit("test-start-lights");
-            }}
-          >
-            🚦 Probar Semáforo
-          </button>
-          <button
-            type="button"
-            class="btn bg-rose-500/15 border border-rose-500/40 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500 hover:text-white cursor-pointer"
-            onclick={() => {
-              if (isNativeTauri()) void emit("test-penalty-alert");
-            }}
-          >
-            ⚠️ Probar Sanción
-          </button>
-        </div>
-      </div>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {#each [
-          { key: "standingsOvertake", title: "Adelantamientos en Clasificación", desc: "Destello verde/rojo con salto suave y badge ▲+N / ▼-N al cambiar posición." },
-          { key: "dashboardGForcePulse", title: "Pulso G-Force en Dashboard", desc: "Borde rojo/ámbar en frenadas fuertes y brillo cian al acelerar a fondo." },
-          { key: "sectorSweepFlash", title: "Barrido de Sectores Morado / Verde", desc: "Destello de luz al cerrar sectores récord o personales en Delta y Tiempos." },
-          { key: "checkeredBanner", title: "Banner Bandera a Cuadros / Podio", desc: "Gráfica superior cinematográfica con cinta a cuadros al cruzar meta." },
-          { key: "liveMicWaveform", title: "Ondas Reales del Micrófono (PTT)", desc: "Las barras del Team Radio reaccionan al volumen real de tu voz al hablar." },
-          { key: "pitStopLiveAnim", title: "Animación de Pit Stop en Vivo", desc: "Panel con crono parado, cambio de las 4 ruedas y barra de repostaje/VE." },
-          { key: "startLightsAnim", title: "Semáforo de Salida TV (5 Luces)", desc: "Barra superior sincronizada con las luces rojas y el apagado de salida." },
-          { key: "absTcLockupPulse", title: "Pulso ABS / TC / Bloqueo", desc: "Destello reactivo en las ruedas y chips cuando actúa el ABS o el TC." },
-          { key: "liftAndCoastAnim", title: "Animación Lift & Coast Dinámica", desc: "Aviso luminoso animado en el Dashboard al entrar en zona de levantar el pie." },
-          { key: "dayNightTransition", title: "Transición Día → Atardecer → Noche", desc: "Brillo ambiental suave en el HUD adaptado a la hora del circuito." },
-          { key: "penaltyAlertAnim", title: "Alerta Animada de Sanción", desc: "Tarjeta pulsante de Dirección de Carrera para Drive-Through y Stop & Go." },
-          { key: "ersFlowAnim", title: "Flujo de Energía Híbrida / ERS", desc: "Corriente animada avanzando en Empuje y retrocediendo al Regenerar." },
-          { key: "lapInvalidShake", title: "Sacudida de Vuelta Invalidada", desc: "Shake horizontal y flash rojo al anular vuelta por Track Limits." },
-          { key: "electronicsPopupAnim", title: "Pop-up Volante de Electrónica", desc: "Tarjeta flotante con rebote al ajustar TC, ABS, BB, Map o ARB." },
-        ] as item (item.key)}
-          <div class="flex items-center justify-between gap-3 rounded-lg border border-line/70 bg-surface-2/60 px-3 py-2">
-            <div class="min-w-0">
-              <div class="text-xs font-semibold text-fg">{item.title}</div>
-              <div class="text-[11px] text-muted leading-snug">{item.desc}</div>
-            </div>
-            <Toggle
-              checked={g.animations?.[item.key as keyof NonNullable<typeof g.animations>] ?? true}
-              label={item.title}
-              onchange={(v) => {
-                if (!g.animations) {
-                  g.animations = {
-                    standingsOvertake: true,
-                    dashboardGForcePulse: true,
-                    sectorSweepFlash: true,
-                    checkeredBanner: true,
-                    liveMicWaveform: true,
-                    pitStopLiveAnim: true,
-                    startLightsAnim: true,
-                    absTcLockupPulse: true,
-                    liftAndCoastAnim: true,
-                    dayNightTransition: true,
-                    penaltyAlertAnim: true,
-                    ersFlowAnim: true,
-                    lapInvalidShake: true,
-                    electronicsPopupAnim: true,
-                  };
-                }
-                (g.animations as Record<string, boolean>)[item.key] = v;
-                saveConfig();
-              }}
-            />
-          </div>
-        {/each}
-      </div>
-    </div>
-    <div class="flex flex-wrap items-center justify-between gap-3 p-4">
-      <div class="min-w-0">
-        <div class="font-medium">Animación de arranque al salir a pista</div>
-        <div class="text-muted">
-          Efecto cinematográfico estilo encendido de coche al detectar que sales
-          a pista (5 estilos).
-        </div>
-      </div>
-      <div class="flex items-center gap-2">
-        <select
-          class="field py-1.5 text-xs"
-          value={g.trackEntryAnim ?? "ignition"}
-          onchange={(e) => {
-            g.trackEntryAnim = e.currentTarget.value as TrackEntryAnim;
-            saveConfig();
-            if (isNativeTauri()) void emit("test-track-entry-anim");
-          }}
-        >
-          {#each TRACK_ENTRY_ANIMS as a (a.value)}
-            <option value={a.value}>{a.label}</option>
-          {/each}
-        </select>
-        <button
-          type="button"
-          class="btn bg-accent/20 border border-accent/40 px-2.5 py-1.5 text-xs font-bold text-accent hover:bg-accent hover:text-white cursor-pointer"
-          onclick={() => {
-            if (isNativeTauri()) void emit("test-track-entry-anim");
-          }}
-          title="Ver ahora la animación de arranque en el overlay"
-        >
-          ▶ Probar
-        </button>
-      </div>
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">Sonido de encendido al salir a pista</div>
-        <div class="text-muted">
-          Reproduce un sutil efecto electrónico de arranque sincronizado con la
-          animación elegida.
-        </div>
-      </div>
-      <Toggle
-        checked={g.trackEntrySound ?? true}
-        label="Sonido de encendido"
-        onchange={(v) => {
-          g.trackEntrySound = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">Modo Qualy / Hotlap automático (Opcional)</div>
-        <div class="text-muted">
-          En Clasificación oculta automáticamente widgets de resistencia
-          (combustible, stint, clasificación) dejando solo pilotaje puro.
-        </div>
-      </div>
-      <Toggle
-        checked={Boolean(g.autoQualyMode)}
-        label="Modo Qualy automático"
-        onchange={(v) => {
-          g.autoQualyMode = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">
-          Luces ambientales perimetrales en pantalla (Opcional)
-        </div>
-        <div class="text-muted">
-          Ilumina suavemente los bordes de la pantalla con bandera
-          amarilla/azul, coche en paralelo (izq./der.) y aviso de cambio de
-          marcha.
-        </div>
-      </div>
-      <Toggle
-        checked={Boolean(g.ambientEdgeLighting)}
-        label="Ambient Edge Lighting"
-        onchange={(v) => {
-          g.ambientEdgeLighting = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex flex-col gap-3 p-4">
-      <div class="flex items-center justify-between">
-        <div>
-          <div class="font-medium">
-            Perfiles automáticos por categoría de coche
-          </div>
-          <div class="text-muted">
-            Cambia automáticamente al perfil de overlay adecuado al subirte a un
-            Hypercar, LMP2, LMP3 o LMGT3.
-          </div>
-        </div>
-        <Toggle
-          checked={Boolean(g.autoProfileByClass)}
-          label="Perfiles por categoría"
-          onchange={(v) => {
-            g.autoProfileByClass = v;
-            if (!g.classProfiles)
-              g.classProfiles = { Hypercar: "", LMP2: "", LMP3: "", LMGT3: "" };
-            saveConfig();
-          }}
-        />
-      </div>
-      {#if g.autoProfileByClass}
-        <div
-          class="grid grid-cols-2 gap-2.5 rounded-lg border border-line bg-surface-2/50 p-3 sm:grid-cols-4"
-        >
-          {#each ["Hypercar", "LMP2", "LMP3", "LMGT3"] as cls (cls)}
-            <label class="flex flex-col gap-1 text-xs">
-              <span class="font-bold text-muted">{cls}</span>
-              <select
-                class="field py-1 text-xs"
-                value={g.classProfiles?.[cls] ?? ""}
-                onchange={(e) => {
-                  if (!g.classProfiles) g.classProfiles = {};
-                  g.classProfiles[cls] = e.currentTarget.value;
-                  saveConfig();
-                }}
-              >
-                <option value="">(Sin cambio)</option>
-                {#each Object.entries(config.value.profiles) as [pid, prof] (pid)}
-                  <option value={pid}>{prof.name}</option>
-                {/each}
-              </select>
-            </label>
-          {/each}
-        </div>
-      {/if}
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">
-          Guías magnéticas de alineación (Smart Snap)
-        </div>
-        <div class="text-muted">
-          Muestra líneas guía cian e imanta los widgets entre sí y con el centro
-          de pantalla al editar.
-        </div>
-      </div>
-      <Toggle
-        checked={g.smartGuides ?? true}
-        label="Guías magnéticas"
-        onchange={(v) => {
-          g.smartGuides = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex flex-col gap-3 p-4">
-      <div class="flex items-center justify-between gap-6">
-        <div>
-          <div class="font-medium">
-            🌙 Modo Noche automático (Baja luminosidad)
-          </div>
-          <div class="text-muted">
-            Atenúa automáticamente la opacidad del HUD cuando anochece en
-            circuito (20:30 – 06:30 en juego).
-          </div>
-        </div>
-        <Toggle
-          checked={Boolean(g.autoNightDim)}
-          label="Modo Noche automático"
-          onchange={(v) => {
-            g.autoNightDim = v;
-            saveConfig();
-          }}
-        />
-      </div>
-      {#if g.autoNightDim}
-        <div
-          class="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-xs"
-        >
-          <span class="text-muted font-medium">Opacidad durante la noche</span>
-          <div class="flex items-center gap-3">
-            <input
-              type="range"
-              min="35"
-              max="95"
-              step="5"
-              value={Math.round((g.nightOpacity ?? 0.68) * 100)}
-              oninput={(e) => {
-                g.nightOpacity = Number(e.currentTarget.value) / 100;
-                saveConfig();
-              }}
-              class="accent-accent w-32 cursor-pointer"
-            />
-            <span class="w-10 text-right font-mono font-bold text-fg"
-              >{Math.round((g.nightOpacity ?? 0.68) * 100)}%</span
-            >
-          </div>
-        </div>
-      {/if}
-    </div>
-    <div class="flex items-center justify-between p-4">
-      <div>
-        <div class="font-medium">
-          Ocultar overlay cuando el juego no está en primer plano
-        </div>
-        <div class="text-muted">
-          Oculta los widgets al hacer Alt+Tab a otra ventana.
-        </div>
-      </div>
-      <Toggle
-        checked={g.hideUnfocused}
-        label="Ocultar sin foco"
-        onchange={(v) => {
-          g.hideUnfocused = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">Tasa de refresco del overlay</div>
-        <div class="text-muted">
-          Actualizaciones por segundo enviadas a los widgets.
-        </div>
-      </div>
-      <div class="flex items-center gap-3">
-        <input
-          type="range"
-          min="10"
-          max="60"
-          step="5"
-          bind:value={g.updateHz}
-          oninput={saveConfig}
-          class="accent-accent"
-        />
-        <span class="w-12 text-right tnum">{g.updateHz} Hz</span>
-      </div>
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">Ajuste a cuadrícula (Grid snap)</div>
-        <div class="text-muted">Salto en píxeles al arrastrar widgets.</div>
-      </div>
-      <div class="flex items-center gap-3">
-        <input
-          type="range"
-          min="1"
-          max="20"
-          step="1"
-          bind:value={g.snap}
-          oninput={saveConfig}
-          class="accent-accent"
-        />
-        <span class="w-12 text-right tnum">{g.snap} px</span>
-      </div>
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">🚀 Iniciar automáticamente con Windows</div>
-        <div class="text-muted">
-          Arranca MDT-HUD al encender el PC para que el overlay y servidor móvil
-          estén siempre listos.
-        </div>
-      </div>
-      <Toggle
-        checked={autoStartEnabled}
-        label="Iniciar con Windows"
-        onchange={toggleAutoStart}
-      />
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">
-          📥 Minimizar a la bandeja del sistema al cerrar
-        </div>
-        <div class="text-muted">
-          Al pulsar la X, la app queda en segundo plano junto al reloj de
-          Windows (clic derecho en el icono para salir).
-        </div>
-      </div>
-      <Toggle
-        checked={Boolean(g.minimizeToTray)}
-        label="Minimizar a bandeja"
-        onchange={(v) => {
-          g.minimizeToTray = v;
-          saveConfig();
-        }}
-      />
-    </div>
-
-    <!-- #19 Botones del Volante para Acciones Globales -->
-    <div class="p-4">
-      <div class="mb-1 flex items-center justify-between">
-        <div>
-          <div class="font-medium">
-            🎮 Botones del Volante para Acciones Globales
-          </div>
-          <div class="text-muted">
-            Asigna botones físicos de tu volante (o teclado) para controlar
-            MDT-HUD mientras conduces en pantalla completa.
-          </div>
-        </div>
-        {#if wheelControl.learning && wheelControl.learning !== "next" && wheelControl.learning !== "prev"}
-          <button
-            type="button"
-            class="btn text-xs text-warn"
-            onclick={() => wheelControl.cancelLearning()}
-          >
-            Cancelar escucha...
-          </button>
-        {/if}
-      </div>
-      <div class="mt-3 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 p-2.5 text-xs">
-        <div>
-          <div class="font-semibold text-fg">Ocultar el MFD original de Le Mans Ultimate</div>
-          <div class="text-[11px] text-muted">
-            Mientras el panel MFD de MDT esté en pantalla, el menú de LMU se oculta y lo manejas todo desde el overlay
-            (página «Parada en boxes»). Al quitar el panel o desactivar esto, vuelve a aparecer. Puedes usar para ▲▼◂▸ los
-            mismos botones que en LMU: si el juego ya aplica el cambio, MDT lo sigue en vez de repetirlo.
-          </div>
-          {#if wheelControl.lmuPitBinds.some((b) => b.clash)}
-            <div class="mt-2 rounded border border-accent/40 bg-accent/10 p-2 text-[11px] text-fg">
-              ✓ LMU también usa estos botones para su menú. MDT detecta cuándo el juego ya ha aplicado el cambio y solo lo
-              sigue (no se duplica), así que no hace falta tocar nada en LMU.
-            </div>
-          {/if}
-        </div>
-        <Toggle
-          checked={wheelControl.hideLmuMfd}
-          label="Ocultar MFD de LMU"
-          onchange={(v) => wheelControl.setHideLmuMfd(v)}
-        />
-      </div>
-      <div class="mt-3 rounded-lg border border-line bg-surface-2/60 p-2.5 text-xs">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <div class="font-semibold text-fg">Electrónica desde el volante y por voz</div>
-            <div class="text-[11px] text-muted">
-              Para cambiar TC, ABS, mapa motor, reparto, migración, regeneración o barras, MDT pulsa la tecla que LMU tiene
-              asignada a cada ajuste (solo con LMU en primer plano). Tus botones del volante en LMU no se tocan: se añade
-              una tecla libre (F13–F15, teclado numérico…) a cada ajuste que no tenga. Hazlo con LMU cerrado.
-            </div>
-          </div>
-          <button type="button" class="btn btn-primary shrink-0 px-2 py-1 text-[11px]" disabled={elecKeysBusy} onclick={prepareElecKeys}>
-            {elecKeysBusy ? "Preparando…" : "⌨ Preparar teclas"}
-          </button>
-        </div>
-        {#if !electronics.keysKnown}
-          <div class="mt-1.5 text-[11px] text-muted">Abre LMU para ver qué ajustes tienen ya tecla.</div>
-        {:else}
-        <div class="mt-1.5 text-[11px] {elecMissing.length ? 'text-warn' : 'text-good'}">
-          {elecMissing.length
-            ? `Sin tecla en LMU: ${elecMissing.join(", ")}`
-            : "✓ Todos los ajustes de electrónica tienen tecla en LMU"}
-        </div>
-        {/if}
-        {#if elecKeysMsg}<div class="mt-1 text-[11px] text-fg">{elecKeysMsg}</div>{/if}
-
-        <label class="mt-2 flex items-center gap-2 text-[11px] text-muted">
-          Margen de energía para acabar
-          <input
-            type="number"
-            min="0"
-            max="5"
-            step="0.5"
-            class="input w-16 px-1 py-0.5 text-xs"
-            value={config.value.aiEngineer?.fuelMarginLaps ?? 0.5}
-            onchange={(e) => fuelPage.setMargin(Number((e.target as HTMLInputElement).value))}
-          />
-          vueltas
-        </label>
-
-        <div class="mt-3 border-t border-line pt-2">
-          <div class="font-semibold text-fg">Perfiles de electrónica</div>
-          <div class="text-[11px] text-muted">
-            Guarda la electrónica que llevas ahora (con el coche en pista) y cárgala luego aquí o por voz: «carga la
-            electrónica de lluvia». Para cargar, LMU tiene que estar en primer plano.
-          </div>
-          <div class="mt-1.5 flex items-center gap-1.5">
-            <input class="input flex-1 px-2 py-1 text-xs" placeholder="Nombre (Seco, Lluvia, Ahorro…)" bind:value={newProfileName} />
-            <button type="button" class="btn btn-primary px-2 py-1 text-[11px]" disabled={!newProfileName.trim()} onclick={saveElecProfile}>
-              Guardar actual
-            </button>
-          </div>
-          {#each elecProfileNames as name (name)}
-            {@const vals = config.value.aiEngineer?.elecProfiles?.[name] ?? {}}
-            <div class="mt-1 flex items-center justify-between gap-2 rounded border border-line/60 px-2 py-1">
-              <div class="min-w-0">
-                <div class="font-semibold text-fg">{name}</div>
-                <div class="truncate text-[10px] text-muted">
-                  {Object.entries(vals).map(([k, v]) => `${k} ${v}`).join(" · ")}
-                </div>
-              </div>
-              <div class="flex shrink-0 gap-1">
-                <button type="button" class="btn px-2 py-0.5 text-[11px]" onclick={() => loadElecProfile(name)}>Cargar</button>
-                <button type="button" class="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted hover:text-white" onclick={() => electronics.deleteProfile(name)}>✕</button>
-              </div>
-            </div>
-          {/each}
-          {#if elecProfileMsg}<div class="mt-1 text-[11px] text-fg">{elecProfileMsg}</div>{/if}
-        </div>
-      </div>
-      <div class="mt-3 grid gap-2 sm:grid-cols-2">
-        {#each WHEEL_GLOBAL_ACTIONS as act (act.id)}
-          {@const isLearning = wheelControl.learning === act.id}
-          {@const currentBind = wheelControl.actionBinds[act.id]}
-          <div
-            class="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/60 p-2.5 text-xs"
-          >
-            <div class="min-w-0">
-              <div class="font-semibold text-fg">{act.label}</div>
-              <div class="truncate text-[11px] text-muted">
-                {wheelControl.formatBinding(currentBind)}
-              </div>
-            </div>
-            <div class="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                class={[
-                  "btn px-2 py-1 text-[11px] cursor-pointer",
-                  isLearning
-                    ? "bg-warn text-black animate-pulse font-bold"
-                    : "btn-primary",
-                ]}
-                onclick={() =>
-                  isLearning
-                    ? wheelControl.cancelLearning()
-                    : wheelControl.startLearning(act.id)}
-              >
-                {isLearning ? "Pulsa botón..." : "Asignar"}
-              </button>
-              {#if currentBind}
-                <button
-                  type="button"
-                  class="rounded bg-white/10 px-1.5 py-1 text-[10px] text-muted hover:text-white cursor-pointer"
-                  title="Quitar asignación"
-                  onclick={() => wheelControl.clearActionBind(act.id)}>✕</button
-                >
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </div>
-      {#if wheelControl.telemetryMarks.length > 0}
-        <div
-          class="mt-2.5 rounded-lg border border-line bg-surface-2/40 px-3 py-2 text-[11px]"
-        >
-          <span class="font-bold text-accent-hi"
-            >📌 Últimas marcas de volante:</span
-          >
-          <span class="ml-2 font-mono text-muted">
-            {wheelControl.telemetryMarks
-              .slice(0, 5)
-              .map((m) => m.time)
-              .join(" · ")}
-          </span>
-        </div>
-      {/if}
-    </div>
-
-    <div class="p-4">
-      <div class="font-medium">Carpeta de datos</div>
-      <div class="mt-1 font-mono text-xs break-all text-muted">
-        {live.status.dataDir}
-      </div>
-      <div class="mt-1 text-muted">
-        Las vueltas se guardan localmente en <code>laps.db</code> (SQLite) dentro
-        de esta carpeta.
-      </div>
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">Mostrar novedades tras actualizar</div>
-        <div class="text-muted">
-          Muestra qué ha cambiado al abrir una versión nueva por primera vez.
-        </div>
-      </div>
-      <Toggle
-        checked={g.showChangelog}
-        label="Mostrar novedades"
-        onchange={(v) => {
-          g.showChangelog = v;
-          saveConfig();
-        }}
-      />
-    </div>
-    <div class="flex items-center justify-between gap-6 p-4">
-      <div>
-        <div class="font-medium">Versión {updater.version || "0.11.0"}</div>
-        <div class="text-muted">
-          {#if updater.phase === "outdated"}
-            La versión {updater.available} está disponible.
-          {:else if updater.phase === "checking"}
-            Buscando actualizaciones…
-          {:else if updater.phase === "available"}
-            La versión {updater.available} está lista para instalar.
-          {:else if updater.phase === "downloading"}
-            Descargando actualización… {Math.round(updater.progress * 100)}%
-          {:else if updater.phase === "upToDate"}
-            Estás en la última versión.
-          {:else if updater.phase === "error"}
-            <span title={updater.error}
-              >No se pudo comprobar si hay actualizaciones.</span
-            >
-          {:else}
-            Las actualizaciones se comprueban automáticamente al iniciar
-            MDT-HUD.
-          {/if}
-        </div>
-      </div>
-      <div class="flex shrink-0 flex-wrap justify-end gap-2">
-        <button
-          class="btn"
-          disabled={!updater.version}
-          onclick={() => (updater.changelogOpen = true)}>Ver novedades</button
-        >
-        {#if updater.phase === "available"}
-          <button class="btn btn-primary font-bold" onclick={installUpdate}
-            >Instalar y reiniciar</button
-          >
-        {:else if updater.phase === "outdated"}
-          <button
-            class="btn btn-primary font-bold"
-            onclick={downloadLatestRelease}
-            >⬇️ Descargar e Instalar v{updater.available}</button
-          >
-        {:else}
-          <button
-            class="btn"
-            disabled={updater.phase === "checking" ||
-              updater.phase === "downloading"}
-            onclick={checkForUpdate}
-          >
-            Buscar actualizaciones
-          </button>
-        {/if}
-      </div>
-    </div>
-
-    <!-- Canal Beta & Rollback a versión estable v1.0.7 -->
-    <div
-      class="border-t border-line bg-surface-2/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-    >
-      <div>
-        <div class="font-semibold text-fg flex items-center gap-1.5">
-          <span>🧪</span>
-          <span>Versión 1.0.9 (Beta de Telemetría en Vivo & Pitwall)</span>
-        </div>
-        <div class="text-muted mt-0.5">
-          Si experimentas problemas durante la beta o prefieres la versión
-          anterior, puedes reinstalar la 1.0.7 estable en cualquier momento.
-        </div>
-      </div>
-      <a
-        class="btn bg-surface-3 hover:bg-surface-2 text-fg border border-line flex items-center gap-1.5 px-3 py-1.5 rounded font-semibold text-xs transition-colors shadow-sm"
-        href="https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/v1.0.7/MDT-HUD_1.0.7_x64-setup.exe"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Descargar e instalar versión estable oficial v1.0.7"
-      >
-        <span>🔙</span>
-        <span>Volver a v1.0.7 (Estable)</span>
-      </a>
-    </div>
+  </FxSection>
   </div>
   {/if}
 

@@ -52,6 +52,17 @@ jobs:
             echo "tag_name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           fi
 
+      # Release notes = this version's section of CHANGELOG.md. They show on the GitHub release and,
+      # through latest.json, in the app (update animation ticker).
+      - name: Release notes from CHANGELOG
+        id: notes
+        shell: bash
+        run: |
+          v="${{ steps.tag.outputs.tag_name }}"; v="${v#v}"
+          body="$(awk -v v="$v" 'index($0, "## [" v "]") == 1 { on = 1; next } on && index($0, "## [") == 1 { exit } on { print }' CHANGELOG.md)"
+          [ -n "$body" ] || body="Nueva versión de MDT-HUD."
+          { echo "body<<MDT_NOTES_EOF"; echo "$body"; echo "MDT_NOTES_EOF"; } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -62,6 +73,7 @@ jobs:
           args: --bundles nsis
           tagName: ${{ steps.tag.outputs.tag_name }}
           releaseName: MDT-HUD ${{ steps.tag.outputs.tag_name }}
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

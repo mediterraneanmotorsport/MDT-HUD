@@ -1536,6 +1536,67 @@ pub struct VoiceRecognitionStatus {
     /// Engine the last transcription used: "whisper", "windows" or "" (none yet).
     pub last_engine: String,
     pub last_whisper_error: String,
+    /// The high-accuracy model (small) is downloaded.
+    pub small_installed: bool,
+}
+
+const WHISPER_SMALL_FILE: &str = "ggml-small-q5_1.bin";
+const WHISPER_SMALL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
+
+/// Where the optional high-accuracy model lives once downloaded.
+fn whisper_small_path(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("SttWhisper").join(WHISPER_SMALL_FILE)
+}
+
+/// Downloads the high-accuracy Whisper model (small, ~190 MB), reporting progress as
+/// `stt-model-progress` { percent }.
+#[tauri::command]
+pub async fn install_whisper_small(app: AppHandle, state: State<'_, AppState>) -> CmdResult<VoiceRecognitionStatus> {
+    let dest = whisper_small_path(&state.data_dir);
+    if !dest.is_file() {
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(1800))
+            .build()
+            .map_err(|e| format!("Error cliente HTTP: {e}"))?;
+        let mut resp = client.get(WHISPER_SMALL_URL).send().await.map_err(|e| format!("Descarga fallida: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Descarga fallida: HTTP {}", resp.status()));
+        }
+        let total = resp.content_length().unwrap_or(0);
+        let tmp = dest.with_extension("part");
+        let mut file = std::fs::File::create(&tmp).map_err(|e| format!("No se pudo escribir el modelo: {e}"))?;
+        let (mut got, mut last_pct) = (0u64, u64::MAX);
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Descarga cortada: {e}"))? {
+            use std::io::Write;
+            file.write_all(&chunk).map_err(|e| format!("No se pudo escribir el modelo: {e}"))?;
+            got += chunk.len() as u64;
+            let pct = if total > 0 { got * 100 / total } else { 0 };
+            if pct != last_pct {
+                last_pct = pct;
+                let _ = app.emit("stt-model-progress", serde_json::json!({ "percent": pct }));
+            }
+        }
+        drop(file);
+        if total > 0 && got != total {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("Descarga incompleta: vuelve a intentarlo.".into());
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("No se pudo guardar el modelo: {e}"))?;
+    }
+    voice_recognition_status(state).await
+}
+
+/// Deletes the high-accuracy model (frees ~190 MB).
+#[tauri::command]
+pub async fn remove_whisper_small(state: State<'_, AppState>) -> CmdResult<VoiceRecognitionStatus> {
+    let p = whisper_small_path(&state.data_dir);
+    if p.is_file() {
+        std::fs::remove_file(&p).map_err(|e| format!("No se pudo borrar el modelo: {e}"))?;
+    }
+    voice_recognition_status(state).await
 }
 
 #[tauri::command]
@@ -1543,6 +1604,7 @@ pub async fn voice_recognition_status(state: State<'_, AppState>) -> CmdResult<V
     let data_dir = state.data_dir.clone();
     tokio::task::spawn_blocking(move || {
         let (last_engine, last_whisper_error) = STT_LAST.lock().map(|l| l.clone()).unwrap_or_default();
+        let small_installed = whisper_small_path(&data_dir).is_file();
         let found = find_whisper_stts(&data_dir);
         let mut problem = if found.is_empty() { Some("Whisper no está instalado".to_string()) } else { None };
         for (cli, _) in &found {
@@ -1559,6 +1621,7 @@ pub async fn voice_recognition_status(state: State<'_, AppState>) -> CmdResult<V
                         problem: None,
                         last_engine,
                         last_whisper_error,
+                        small_installed,
                     }
                 }
                 Err(e) => problem = Some(format!("Whisper no arranca: {e}")),
@@ -1571,6 +1634,7 @@ pub async fn voice_recognition_status(state: State<'_, AppState>) -> CmdResult<V
             problem,
             last_engine,
             last_whisper_error,
+            small_installed,
         }
     })
     .await
@@ -1659,9 +1723,12 @@ pub async fn listen_voice_command(
     state: State<'_, AppState>,
     timeout_secs: Option<u32>,
     wav_base64: Option<String>,
+    stt_model: Option<String>,
 ) -> CmdResult<String> {
     let secs = timeout_secs.unwrap_or(6).clamp(3, 12);
     let data_dir = state.data_dir.clone();
+    // "small": the larger model, if the user downloaded it; otherwise the one next to each whisper-cli.
+    let small = (stt_model.as_deref() == Some("small")).then(|| whisper_small_path(&data_dir)).filter(|p| p.is_file());
 
     #[cfg(target_os = "windows")]
     {
@@ -1690,6 +1757,7 @@ pub async fn listen_voice_command(
                 if whispers.is_empty() { "Whisper no está instalado".to_string() } else { String::new() };
             for (whisper_cli, whisper_model) in whispers {
                 let Some(ref wav_path) = tmp_wav else { break };
+                let whisper_model = small.clone().unwrap_or(whisper_model);
                 let mut cmd = Command::new(&whisper_cli);
                 cmd.args([
                     "-m",
@@ -2073,6 +2141,7 @@ pub async fn list_qwen3_voices(
     endpoint: Option<String>,
 ) -> CmdResult<Qwen3VoicesStatus> {
     let voices_dir = ensure_qwen3_voices_dir(&state.data_dir);
+    migrate_voice_cache_packs(&voices_dir);
     let base = endpoint
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
@@ -2353,6 +2422,7 @@ pub async fn clear_qwen3_cache(state: State<'_, AppState>, endpoint: Option<Stri
 
 #[tauri::command]
 pub async fn synthesize_qwen3_tts(
+    state: State<'_, AppState>,
     text: String,
     profile: String,
     endpoint: Option<String>,
@@ -2362,6 +2432,12 @@ pub async fn synthesize_qwen3_tts(
     let clean = text.trim().to_string();
     if clean.is_empty() {
         return Err("Texto vacío".into());
+    }
+    // A phrase that came generated inside an imported voice pack plays as is, server or not.
+    let prof_dir = resolve_qwen3_voices_dir(&state.data_dir).join(profile.trim());
+    if let Some(ogg) = imported_voice_phrase(&prof_dir, &clean) {
+        use base64::Engine;
+        return Ok(format!("data:audio/ogg;base64,{}", base64::engine::general_purpose::STANDARD.encode(ogg)));
     }
     let base = endpoint
         .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -2852,13 +2928,87 @@ pub fn write_qwen3_voice_bundle(
     if let Some(txt) = ref_text.filter(|s| !s.trim().is_empty()) {
         let _ = std::fs::write(prof_dir.join("ref.txt"), txt.trim());
     }
-    // Phrases already generated with this voice (Ogg/Opus + text). The Qwen server files them into
-    // its cache the next time it loads the profiles, under keys valid on this PC.
-    if let Some(pack) = cache_pack.filter(|p| p.get("items").and_then(|i| i.as_array()).is_some_and(|i| !i.is_empty())) {
-        std::fs::write(prof_dir.join("cache_pack.json"), pack.to_string())
-            .map_err(|e| format!("Error guardando los audios del paquete: {e}"))?;
+    // Phrases already generated with this voice (Ogg/Opus + text): saved as audio files in
+    // `frases/`, which the app plays without the Qwen server and the server files into its cache.
+    if let Some(pack) = cache_pack {
+        unpack_voice_phrases(&prof_dir, &pack)?;
     }
     Ok(clean_name)
+}
+
+const VOICE_PHRASES_DIR: &str = "frases";
+const VOICE_PHRASES_INDEX: &str = "index.json";
+
+fn voice_phrase_file(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(text.trim().as_bytes());
+    let hex: String = digest.iter().take(10).map(|b| format!("{b:02x}")).collect();
+    format!("{hex}.ogg")
+}
+
+/// Writes the `items` of a voice pack (`{text, ogg}`, Ogg/Opus in base64) into
+/// `<profile>/frases/<hash>.ogg`, with `frases/index.json` mapping each text to its file.
+fn unpack_voice_phrases(prof_dir: &std::path::Path, pack: &serde_json::Value) -> Result<usize, String> {
+    use base64::Engine;
+    let Some(items) = pack.get("items").and_then(|i| i.as_array()).filter(|i| !i.is_empty()) else {
+        return Ok(0);
+    };
+    let dir = prof_dir.join(VOICE_PHRASES_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Error creando {}: {e}", dir.display()))?;
+    let index_path = dir.join(VOICE_PHRASES_INDEX);
+    let mut index: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&index_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let mut written = 0;
+    for item in items {
+        let (Some(text), Some(ogg)) = (item.get("text").and_then(|t| t.as_str()), item.get("ogg").and_then(|o| o.as_str())) else {
+            continue;
+        };
+        let text = text.trim();
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(ogg.trim()) else { continue };
+        if text.is_empty() || bytes.is_empty() {
+            continue;
+        }
+        let file = voice_phrase_file(text);
+        std::fs::write(dir.join(&file), &bytes).map_err(|e| format!("Error guardando audio de frase: {e}"))?;
+        index.insert(text.to_string(), serde_json::Value::String(file));
+        written += 1;
+    }
+    std::fs::write(&index_path, serde_json::to_string_pretty(&index).unwrap_or_default())
+        .map_err(|e| format!("Error guardando {}: {e}", index_path.display()))?;
+    Ok(written)
+}
+
+/// Packs imported before the phrases were unpacked left `<profile>/cache_pack.json`: unpack them.
+fn migrate_voice_cache_packs(voices_dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(voices_dir) else { return };
+    for entry in entries.flatten() {
+        let pack_path = entry.path().join("cache_pack.json");
+        if !pack_path.is_file() {
+            continue;
+        }
+        let Ok(pack) = std::fs::read_to_string(&pack_path).map_err(|_| ()).and_then(|s| serde_json::from_str::<serde_json::Value>(&s).map_err(|_| ())) else {
+            continue;
+        };
+        match unpack_voice_phrases(&entry.path(), &pack) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&pack_path);
+            }
+            Err(e) => eprintln!("[voz] no se pudo desempaquetar {}: {e}", pack_path.display()),
+        }
+    }
+}
+
+/// The imported audio of exactly this phrase for a profile, if the pack had it.
+fn imported_voice_phrase(prof_dir: &std::path::Path, text: &str) -> Option<Vec<u8>> {
+    let dir = prof_dir.join(VOICE_PHRASES_DIR);
+    let index: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(VOICE_PHRASES_INDEX)).ok()?).ok()?;
+    let file = index.get(text.trim())?.as_str()?;
+    if file.contains(['/', '\\']) || file.contains("..") {
+        return None;
+    }
+    std::fs::read(dir.join(file)).ok()
 }
 
 /// Asks the running Qwen server for the cached audio of `texts` with this voice (Ogg/Opus, base64),
@@ -3282,5 +3432,40 @@ mod whisper_install_tests {
         // Without the app's bundled runtime next to the test exe, it relies on the system one.
         super::whisper_runs(cli).expect("whisper starts");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod voice_pack_tests {
+    use base64::Engine;
+
+    fn pack(items: &[(&str, &[u8])]) -> serde_json::Value {
+        let items: Vec<_> = items
+            .iter()
+            .map(|(t, b)| serde_json::json!({ "text": t, "ogg": base64::engine::general_purpose::STANDARD.encode(b) }))
+            .collect();
+        serde_json::json!({ "format": "mdt-qwen-cache-v1", "items": items })
+    }
+
+    #[test]
+    fn imported_phrases_are_files_and_play_back() {
+        let root = std::env::temp_dir().join(format!("mdt_voicepack_{}", std::process::id()));
+        let prof = root.join("Carlos");
+        std::fs::create_dir_all(&prof).unwrap();
+        let n = super::unpack_voice_phrases(&prof, &pack(&[("Box, box, box.", b"OggS-1"), ("Bandera amarilla.", b"OggS-2")])).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(super::imported_voice_phrase(&prof, " Box, box, box. ").as_deref(), Some(&b"OggS-1"[..]));
+        assert_eq!(super::imported_voice_phrase(&prof, "Otra frase."), None);
+        let oggs = std::fs::read_dir(prof.join("frases")).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "ogg")).count();
+        assert_eq!(oggs, 2);
+
+        // An old import left cache_pack.json: listing the voices unpacks it and removes it.
+        let old = root.join("Sara");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("cache_pack.json"), pack(&[("Vuelta rápida.", b"OggS-3")]).to_string()).unwrap();
+        super::migrate_voice_cache_packs(&root);
+        assert!(!old.join("cache_pack.json").exists());
+        assert_eq!(super::imported_voice_phrase(&old, "Vuelta rápida.").as_deref(), Some(&b"OggS-3"[..]));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

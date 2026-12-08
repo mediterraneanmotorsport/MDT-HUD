@@ -53,6 +53,15 @@
   }
 
   const off = $derived(enabled === false);
+
+  // The settings search opens the group it points into.
+  $effect(() => {
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === id && !open) toggleOpen();
+    };
+    window.addEventListener("mdt-open-section", onOpen);
+    return () => window.removeEventListener("mdt-open-section", onOpen);
+  });
 </script>
 
 <div class={["card flex flex-col", off && "border-white/[0.06]"]}>

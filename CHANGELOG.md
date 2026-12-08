@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.3](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.2...v1.5.3) (2026-12-08) - Volante y teclado, voz de alta precisión y voces importadas
+
+### Novedades
+* **Volante y teclado**: todas las asignaciones de botones y teclas en una sola pestaña de Ajustes, agrupadas y explicadas. Las teclas asignadas ahora también funcionan con Le Mans Ultimate delante.
+* **Reconocimiento de voz de alta precisión**: elige entre el modelo estándar (incluido, ~0,5 s) y uno más pesado que se equivoca menos con ruido de motor (descarga de 190 MB).
+* **Voces importadas**: las frases de un paquete .mdtvoice.json se guardan como audios en la carpeta de la voz y suenan aunque MDT-QWEN no esté arrancado.
+* **Ajustes generales en grupos desplegables**: aspecto, comportamiento, edición, animaciones, broadcast y sistema.
+* **Animación al actualizar**: gráficos estilo retransmisión WEC durante la descarga y presentación de la nueva versión con el toro de MDT.
+
+### Correcciones
+* **Importar voces**: ya no aparece el archivo «cache_pack» sin audios.
+* **Órdenes de voz**: se entienden «ponmedios» y «traceras» del reconocimiento estándar.
+* **Modo HUD limpio (F10)**: funciona en carrera, no solo en modo edición.
+* **Voz de Windows**: se quita como motor de respuesta del ingeniero; sin MDT-QWEN, las frases que no vienen en el paquete no se leen con otra voz.
+
 ## [1.3.0](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.2.3...v1.3.0) (2026-11-21) - Pit Wall Pro, Dash Studio Pro, Sincronización Móvil 30Hz y Mejoras Generales
 
 ### Novedades Principales

@@ -74,9 +74,10 @@
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
 
-    // Panic / Clean HUD Mode toggle (default F10)
+    // Panic / Clean HUD Mode toggle (default F10). In the desktop app the main window catches the key
+    // (also with LMU in front) and sends "panic-mode-toggle".
     const panicKey = (config.value.general.panicModeKey || "F10").trim().toLowerCase();
-    if (panicKey && (e.key.toLowerCase() === panicKey || e.code.toLowerCase() === panicKey)) {
+    if (!isNativeTauri() && panicKey && (e.key.toLowerCase() === panicKey || e.code.toLowerCase() === panicKey)) {
       e.preventDefault();
       panicMode = !panicMode;
       return;
@@ -175,6 +176,9 @@
     let unlistenFxEd: (() => void) | null = null;
     let unlistenFxTog: (() => void) | null = null;
     if (isNativeTauri()) {
+      void listen("panic-mode-toggle", () => {
+        panicMode = !panicMode;
+      });
       void listen("test-track-entry-anim", () => {
         triggerTrackEntryAnim();
       }).then((fn) => {

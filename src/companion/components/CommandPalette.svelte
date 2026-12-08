@@ -13,6 +13,7 @@
   import { toasts } from "../../lib/toasts.svelte";
   import { wheelControl } from "../../lib/wheelControl.svelte";
   import { nav, type Page } from "../nav.svelte";
+  import { goToSetting, searchSettings } from "../settingsSearch";
 
   let {
     open = $bindable(false),
@@ -54,6 +55,7 @@
       { id: "nav-records", group: "Navegación", label: "Ir a Récords Personales", icon: "🏆", run: () => (nav.page = "records") },
       { id: "nav-schedule", group: "Navegación", label: "Ir a Horarios LMU", icon: "📅", run: () => (nav.page = "schedule") },
       { id: "nav-settings", group: "Navegación", label: "Ir a Ajustes", icon: "⚙️", run: () => (nav.page = "settings") },
+      { id: "nav-controls", group: "Navegación", label: "Botones del volante y teclado", icon: "🎮", run: () => nav.openControls() },
     ];
 
     const actionItems: CmdItem[] = [
@@ -173,12 +175,22 @@
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return allCommands.slice(0, 14);
-    return allCommands.filter(
+    const commands = allCommands.filter(
       (c) =>
         c.label.toLowerCase().includes(q) ||
         c.group.toLowerCase().includes(q) ||
         (c.hint?.toLowerCase().includes(q) ?? false),
     );
+    // Every option of Settings too (same index and synonyms as the search box there).
+    const settings: CmdItem[] = searchSettings(q, 6).map((s) => ({
+      id: `set-${s.title}`,
+      group: "Ajustes",
+      label: s.title,
+      hint: s.where,
+      icon: "⚙️",
+      run: () => void goToSetting(s),
+    }));
+    return [...commands, ...settings];
   });
 
   $effect(() => {

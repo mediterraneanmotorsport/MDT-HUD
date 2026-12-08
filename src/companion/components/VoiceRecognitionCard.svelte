@@ -6,7 +6,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { isNativeTauri } from "../../lib/api";
-  import { config } from "../../lib/config.svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { config, saveConfig } from "../../lib/config.svelte";
   import { startHoldMicRecording } from "../../lib/audioDevices.svelte";
 
   interface Status {
@@ -16,7 +17,24 @@
     problem: string | null;
     lastEngine: string;
     lastWhisperError: string;
+    smallInstalled: boolean;
   }
+
+  type SttModel = "base" | "small";
+  const MODELS: { id: SttModel; title: string; desc: string; meta: string }[] = [
+    {
+      id: "base",
+      title: "Estándar",
+      desc: "Viene con MDT-HUD. Responde casi al instante y entiende bien las órdenes de radio dichas con claridad.",
+      meta: "Incluido · ~0,5 s por frase",
+    },
+    {
+      id: "small",
+      title: "Alta precisión",
+      desc: "Un modelo de audio algo más pesado: se equivoca menos con ruido de motor, acentos o al hablar deprisa, a cambio de tardar un poco más en contestar.",
+      meta: "Descarga de 190 MB · ~1,6 s por frase",
+    },
+  ];
 
   const VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
   const TEST_MS = 3000;
@@ -63,7 +81,7 @@
         return;
       }
       testing = "processing";
-      const text = await invoke<string>("listen_voice_command", { timeoutSecs: 6, wavBase64 });
+      const text = await invoke<string>("listen_voice_command", { timeoutSecs: 6, wavBase64, sttModel: config.value.general.sttModel ?? "base" });
       await refresh();
       result = { text: (text || "").trim(), engine: status?.lastEngine ?? "" };
     } catch (e) {
@@ -71,6 +89,39 @@
     } finally {
       testing = "";
       level = 0;
+    }
+  }
+
+  const model = $derived<SttModel>(config.value.general.sttModel ?? "base");
+  let downloading = $state<number | null>(null);
+
+  function choose(id: SttModel) {
+    config.value.general.sttModel = id;
+    saveConfig();
+    result = null;
+  }
+
+  async function downloadSmall() {
+    error = "";
+    downloading = 0;
+    const off = await listen<{ percent: number }>("stt-model-progress", (e) => (downloading = e.payload.percent));
+    try {
+      status = await invoke<Status>("install_whisper_small");
+      choose("small");
+    } catch (e) {
+      error = String(e).replace(/^Error: /, "");
+    } finally {
+      off();
+      downloading = null;
+    }
+  }
+
+  async function removeSmall() {
+    try {
+      status = await invoke<Status>("remove_whisper_small");
+      choose("base");
+    } catch (e) {
+      error = String(e).replace(/^Error: /, "");
     }
   }
 
@@ -111,6 +162,39 @@
       </div>
     </div>
 
+    {#if status?.whisperOk}
+      <div class="grid gap-2 sm:grid-cols-2">
+        {#each MODELS as m (m.id)}
+          {@const usable = m.id === "base" || status.smallInstalled}
+          <div
+            class={[
+              "flex flex-col gap-1 rounded-lg border p-2.5",
+              model === m.id && usable ? "border-accent bg-accent/10" : "border-white/10 bg-black/20",
+            ]}
+          >
+            <label class={["flex items-center gap-2 font-bold text-fg", usable ? "cursor-pointer" : "opacity-60"]}>
+              <input type="radio" name="stt-model" class="accent-accent" disabled={!usable} checked={model === m.id && usable} onchange={() => choose(m.id)} />
+              {m.title}
+            </label>
+            <div class="text-[11px] leading-snug text-muted">{m.desc}</div>
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <span class="font-mono text-[10px] text-muted">{m.meta}</span>
+              {#if m.id === "small"}
+                {#if downloading !== null}
+                  <span class="text-[11px] font-bold text-accent">Descargando… {downloading}%</span>
+                {:else if !status.smallInstalled}
+                  <button type="button" class="btn btn-primary cursor-pointer px-2 py-0.5 text-[11px]" onclick={downloadSmall}>⬇️ Descargar y usar</button>
+                {:else}
+                  <button type="button" class="cursor-pointer text-[10px] text-muted underline hover:text-fg" onclick={removeSmall}>Borrar (libera 190 MB)</button>
+                {/if}
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+      <div class="text-[11px] text-muted">Pulsa «Probar micrófono» con cada uno y quédate con el que mejor te entienda.</div>
+    {/if}
+
     {#if testing === "recording"}
       <div class="h-1.5 overflow-hidden rounded bg-white/10">
         <div class="h-full bg-sky-400 transition-[width] duration-75" style="width: {Math.min(100, level * 140)}%"></div>
@@ -126,7 +210,7 @@
           <div class="text-amber-300">No se entendió ninguna frase.</div>
         {/if}
         <div class="mt-0.5 text-[11px] text-muted">
-          Motor: {result.engine === "whisper" ? "Whisper ✓" : result.engine === "windows" ? "reconocedor de Windows ⚠️" : "desconocido"}
+          Motor: {result.engine === "whisper" ? `Whisper ${model === "small" && status?.smallInstalled ? "alta precisión" : "estándar"} ✓` : result.engine === "windows" ? "reconocedor de Windows ⚠️" : "desconocido"}
           {#if result.engine === "windows" && status?.lastWhisperError}· Whisper falló: {status.lastWhisperError}{/if}
         </div>
       </div>

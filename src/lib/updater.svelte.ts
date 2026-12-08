@@ -21,7 +21,25 @@ export const updater = $state({
   /** Releases since the version the user last saw, newest first. */
   changelog: [] as ChangelogRelease[],
   changelogOpen: false,
+  /** Download in bytes, and its speed (bytes/s, smoothed), for the update animation. */
+  received: 0,
+  total: 0,
+  speed: 0,
+  /** Download done: the installer is about to close the app. */
+  installing: false,
+  /** The update animation can be hidden to keep using the app while it downloads. */
+  hideAnimation: false,
+  /** First launch after an update: the version it came from, while its animation plays. */
+  revealFrom: "",
 });
+
+/** Shows the release notes once the post-update animation ends (or right away without it). */
+let changelogAfterReveal = false;
+export function endReveal() {
+  updater.revealFrom = "";
+  if (changelogAfterReveal) updater.changelogOpen = true;
+  changelogAfterReveal = false;
+}
 
 let pending: Update | null = null;
 
@@ -88,14 +106,30 @@ export async function installUpdate() {
   if (!pending || updater.phase === "downloading") return;
   updater.phase = "downloading";
   updater.progress = 0;
+  updater.received = 0;
+  updater.total = 0;
+  updater.speed = 0;
+  updater.installing = false;
+  updater.hideAnimation = false;
   let total = 0;
   let received = 0;
+  let mark = { t: performance.now(), bytes: 0 };
   try {
     await pending.downloadAndInstall((event) => {
-      if (event.event === "Started") total = event.data.contentLength ?? 0;
+      if (event.event === "Started") updater.total = total = event.data.contentLength ?? 0;
       else if (event.event === "Progress") {
         received += event.data.chunkLength;
+        updater.received = received;
         if (total) updater.progress = received / total;
+        const now = performance.now();
+        if (now - mark.t >= 500) {
+          const inst = ((received - mark.bytes) * 1000) / (now - mark.t);
+          updater.speed = updater.speed ? updater.speed * 0.6 + inst * 0.4 : inst;
+          mark = { t: now, bytes: received };
+        }
+      } else if (event.event === "Finished") {
+        updater.progress = 1;
+        updater.installing = true;
       }
     });
     await relaunch();
@@ -112,7 +146,15 @@ export async function initUpdater() {
   // Include every release since the last one the user saw, in case they skipped updates.
   updater.changelog = parseChangelog(changelog, updater.version, general.lastSeenVersion);
   if (general.lastSeenVersion !== updater.version) {
-    updater.changelogOpen = general.showChangelog && updater.changelog.length > 0;
+    const notes = general.showChangelog && updater.changelog.length > 0;
+    // Coming from an older version (not a fresh install): the "new version" animation first.
+    const reduced = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (general.lastSeenVersion && general.updateAnimation !== false && !reduced) {
+      updater.revealFrom = general.lastSeenVersion;
+      changelogAfterReveal = notes;
+    } else {
+      updater.changelogOpen = notes;
+    }
     general.lastSeenVersion = updater.version;
     saveConfig();
   }

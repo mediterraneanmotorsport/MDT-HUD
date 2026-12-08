@@ -338,6 +338,33 @@ class Qwen3TtsEngine:
             except Exception:
                 pass
 
+        # Imported packs now land as audio files in `<profile>/frases/` (index.json: text -> file),
+        # which the app also plays without this server. File the ones not cached yet.
+        for prof_key, info in self.profiles.items():
+            index_path = Path(info["dir"]) / "frases" / "index.json"
+            if not index_path.is_file() or not info["has_audio"]:
+                continue
+            added = 0
+            try:
+                index = json.loads(index_path.read_text(encoding="utf-8"))
+                for text, fname in index.items():
+                    text = str(text).strip()
+                    src = index_path.parent / str(fname)
+                    if not text or "/" in str(fname) or "\\" in str(fname) or not src.is_file():
+                        continue
+                    disk_path = self._disk_cache_path(prof_key, "Spanish", text)
+                    if disk_path is None or disk_path.is_file():
+                        continue
+                    data, sr = sf.read(str(src), dtype="float32")
+                    out = io.BytesIO()
+                    sf.write(out, data, sr, format="WAV", subtype="PCM_16")
+                    disk_path.write_bytes(out.getvalue())
+                    added += 1
+                if added:
+                    print(f"[MDT Qwen3-TTS] Perfil '{prof_key}': {added} frases importadas a la caché.", flush=True)
+            except Exception as e:
+                print(f"[MDT Qwen3-TTS] Frases importadas de '{prof_key}' no válidas: {e}", file=sys.stderr, flush=True)
+
     def reload_profiles(self) -> List[str]:
         self.profiles = scan_profiles(self.voices_dir)
         self._ingest_cache_packs()

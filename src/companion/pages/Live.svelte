@@ -600,29 +600,16 @@
             </span>
           </div>
           <div class="mt-2 grid grid-cols-2 gap-2">
-            <div class="rounded-[3px] border border-white/[0.08] bg-[#11141c] p-2">
-              <div class="text-[10.5px] text-muted">Siguiente MFD</div>
-              <div class="mt-0.5 truncate font-mono text-xs font-bold text-accent-hi">{wheelControl.formatBinding(wheelControl.nextBind)}</div>
-              <div class="mt-1.5">
-                {#if wheelControl.learning === "next"}
-                  <button type="button" class="btn w-full bg-warn! py-0.5 text-[11px] font-bold text-black cursor-pointer" onclick={() => wheelControl.cancelLearning()}>Pulsa... (Cancelar)</button>
-                {:else}
-                  <button type="button" class="btn w-full py-0.5 text-[11px] cursor-pointer" onclick={() => wheelControl.startLearning("next")}>Asignar</button>
-                {/if}
+            {#each [{ label: "Pantalla siguiente", bind: wheelControl.nextBind }, { label: "Pantalla anterior", bind: wheelControl.prevBind }] as item (item.label)}
+              <div class="rounded-[3px] border border-white/[0.08] bg-[#11141c] p-2">
+                <div class="text-[10.5px] text-muted">{item.label}</div>
+                <div class="mt-0.5 truncate font-mono text-xs font-bold text-accent-hi">{wheelControl.formatBinding(item.bind)}</div>
               </div>
-            </div>
-            <div class="rounded-[3px] border border-white/[0.08] bg-[#11141c] p-2">
-              <div class="text-[10.5px] text-muted">Anterior MFD</div>
-              <div class="mt-0.5 truncate font-mono text-xs font-bold text-accent-hi">{wheelControl.formatBinding(wheelControl.prevBind)}</div>
-              <div class="mt-1.5">
-                {#if wheelControl.learning === "prev"}
-                  <button type="button" class="btn w-full bg-warn! py-0.5 text-[11px] font-bold text-black cursor-pointer" onclick={() => wheelControl.cancelLearning()}>Pulsa... (Cancelar)</button>
-                {:else}
-                  <button type="button" class="btn w-full py-0.5 text-[11px] cursor-pointer" onclick={() => wheelControl.startLearning("prev")}>Asignar</button>
-                {/if}
-              </div>
-            </div>
+            {/each}
           </div>
+          <button type="button" class="btn mt-2 w-full py-1 text-[11px] cursor-pointer" onclick={() => nav.openControls()}>
+            🎮 Cambiar botones en Ajustes → Volante y teclado
+          </button>
         </div>
 
         <div class="space-y-2 border-t border-white/[0.07] pt-2.5">

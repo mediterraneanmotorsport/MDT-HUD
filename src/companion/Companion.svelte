@@ -24,6 +24,7 @@
   import { wheelControl } from "../lib/wheelControl.svelte";
   import { nav, type Page } from "./nav.svelte";
   import ChangelogDialog from "./components/ChangelogDialog.svelte";
+  import UpdateBroadcast from "./components/UpdateBroadcast.svelte";
   import QwenActivity from "./components/QwenActivity.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import OnboardingWizard from "./components/OnboardingWizard.svelte";
@@ -48,6 +49,19 @@
   let sidebarCollapsed = $state(false);
   let showCommandPalette = $state(false);
   let showOnboarding = $state(false);
+  let onboardingStart = $state(0);
+  /** Step to open the assistant at once nothing else is on screen; null = not pending. */
+  let onboardingPending = $state<number | null>(null);
+  $effect(() => {
+    if (onboardingPending == null || updater.revealFrom || updater.changelogOpen) return;
+    const start = onboardingPending;
+    // Clearing it re-runs this effect: no cleanup here, or it would cancel the timer just set.
+    onboardingPending = null;
+    setTimeout(() => {
+      onboardingStart = start;
+      showOnboarding = true;
+    }, 700);
+  });
   let telemetryHz = $state(0);
   const ISSUE_URL =
     "https://github.com/mediterraneanmotorsport/MDT-HUD/issues/new/choose";
@@ -84,9 +98,10 @@
     try {
       sidebarCollapsed =
         localStorage.getItem("mdt_sidebar_collapsed") === "true";
-      if (localStorage.getItem("mdt_onboarding_done_v1") !== "true") {
-        setTimeout(() => (showOnboarding = true), 700);
-      }
+      // New users get the whole assistant; those who did the old 4-step one, only the new steps
+      // (wheel, voice, radio, electronics) once. Opened after the update animation and notes.
+      if (localStorage.getItem("mdt_onboarding_done_v1") !== "true") onboardingPending = 0;
+      else if (localStorage.getItem("mdt_onboarding_done_v2") !== "true") onboardingPending = 3;
     } catch {}
 
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -727,10 +742,14 @@
 </div>
 
 <ChangelogDialog />
+<UpdateBroadcast />
 <StarPrompt />
 <CommandPalette
   bind:open={showCommandPalette}
-  onOpenOnboarding={() => (showOnboarding = true)}
+  onOpenOnboarding={() => {
+    onboardingStart = 0;
+    showOnboarding = true;
+  }}
 />
-<OnboardingWizard bind:open={showOnboarding} />
+<OnboardingWizard bind:open={showOnboarding} startStep={onboardingStart} />
 <ToastHost />

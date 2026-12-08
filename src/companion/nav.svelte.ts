@@ -10,6 +10,8 @@ export interface RankedLap {
   s3: number;
 }
 
+export type SettingsTab = "general" | "spotter" | "ai" | "controls" | "integrations" | "all";
+
 export type Page = "live" | "livestream" | "overlays" | "dashstudio" | "fx" | "sessions" | "analysis" | "records" | "rankings" | "schedule" | "settings";
 
 // Dev browser preview: `?page=fx` opens that page directly (screenshots).
@@ -25,6 +27,16 @@ class Nav {
   /** A ranked lap from the online leaderboards to compare with, instead of `lapB`. */
   remoteB = $state<RankedLap | null>(null);
   track = $state<string | null>(null);
+  /** Tab open in the Settings page. */
+  settingsTab = $state<SettingsTab>(
+    import.meta.env.DEV ? ((new URLSearchParams(location.search).get("tab") as SettingsTab | null) ?? "general") : "general",
+  );
+
+  /** Settings → "Volante y teclado", where every wheel button and key is assigned. */
+  openControls() {
+    this.settingsTab = "controls";
+    this.page = "settings";
+  }
 
   openAnalysis(track: string, lapA: number, lapB: number | null = null) {
     this.track = track;
