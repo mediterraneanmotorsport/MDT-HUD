@@ -9,16 +9,19 @@
     edit = false,
     trackOk = true,
     focusOk = true,
+    active = true,
   }: {
     snap: Snapshot | null;
     edit?: boolean;
     trackOk?: boolean;
     focusOk?: boolean;
+    /** The HUD is showing: draws the optical layer. The engine gets the settings either way. */
+    active?: boolean;
   } = $props();
 
   const fx = $derived(config.value.general.onboardFx ?? DEFAULT_ONBOARD_FX);
   const visible = $derived(
-    fx.enabled && !edit && focusOk && (!fx.onlyOnTrack || trackOk),
+    active && fx.enabled && !edit && focusOk && (!fx.onlyOnTrack || trackOk),
   );
 
   // Push live FX parameters directly to our Native DirectX 11 HLSL GPU Engine in Rust!

@@ -285,6 +285,9 @@ fn parse_wheel(w: &layout::TelemWheel, compound: String) -> Wheel {
         flat: w.flat != 0,
         detached: w.detached != 0,
         surface_type: w.surface_type,
+        susp_deflection: w.suspension_deflection,
+        long_patch_vel: w.longitudinal_patch_vel,
+        lat_patch_vel: w.lateral_patch_vel,
     }
 }
 
@@ -379,6 +382,7 @@ fn parse_player(t: &TelemInfo, scoring: Option<&Vehicle>, info: &ScoringInfo) ->
         last_impact_magnitude: t.last_impact_magnitude,
         last_impact_et: t.last_impact_et,
 
+        accel_vert: acc.y,
         gap_ahead: t.time_gap_car_ahead as f64,
         gap_behind: t.time_gap_car_behind as f64,
 

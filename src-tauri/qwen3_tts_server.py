@@ -44,6 +44,13 @@ FAST_MAX_SEQ_LEN = 1024
 STREAM_CHUNK_STEPS = 6
 
 
+# The app compares this with the script it ships and restarts an older server after an update.
+try:
+    SCRIPT_SHA = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+except Exception:
+    SCRIPT_SHA = ""
+
+
 def scan_profiles(voices_dir: Path) -> Dict[str, Dict[str, Any]]:
     profiles: Dict[str, Dict[str, Any]] = {}
     if not voices_dir.is_dir():
@@ -370,10 +377,26 @@ class Qwen3TtsEngine:
         self._ingest_cache_packs()
         new_cache: Dict[str, Any] = {}
         new_xvec_cache: Dict[str, Any] = {}
+        old_cache = getattr(self, "prompt_cache", {}) or {}
+        old_xvec = getattr(self, "xvec_prompt_cache", {}) or {}
+        old_sigs = getattr(self, "_profile_sigs", {}) or {}
+        new_sigs: Dict[str, Any] = {}
         if self.model is not None:
             with self.infer_lock:
                 for name, info in self.profiles.items():
                     if not info["has_audio"]:
+                        continue
+                    # Same reference audio and text as already loaded: keep it. Rebuilding it after
+                    # the CUDA graphs exist can fail, and a failed reload used to leave no voice at all.
+                    try:
+                        sig = (Path(info["audio_path"]).stat().st_mtime, info["ref_text"])
+                    except OSError:
+                        sig = None
+                    new_sigs[name] = sig
+                    if sig is not None and old_sigs.get(name) == sig and name in old_cache:
+                        new_cache[name] = old_cache[name]
+                        if name in old_xvec:
+                            new_xvec_cache[name] = old_xvec[name]
                         continue
                     try:
                         with self.torch.inference_mode():
@@ -400,8 +423,16 @@ class Qwen3TtsEngine:
                         )
                     except Exception as e:
                         print(f"[MDT Qwen3-TTS] No se pudo precargar '{name}': {e}", file=sys.stderr, flush=True)
+                        # Keep the voice that was working rather than losing it.
+                        if name in old_cache:
+                            new_cache[name] = old_cache[name]
+                            if name in old_xvec:
+                                new_xvec_cache[name] = old_xvec[name]
+                            new_sigs[name] = old_sigs.get(name)
+                            print(f"[MDT Qwen3-TTS] Se mantiene la versión anterior de '{name}'.", file=sys.stderr, flush=True)
         self.prompt_cache = new_cache
         self.xvec_prompt_cache = new_xvec_cache
+        self._profile_sigs = new_sigs
         self.wav_cache.clear()
         return list(self.prompt_cache.keys())
 
@@ -433,7 +464,8 @@ class Qwen3TtsEngine:
         elif word_count <= 6:
             est_tokens = 56
         else:
-            est_tokens = max(60, min(135, word_count * 7 + 16))
+            # Cap only against runaway generation: ~22 s of audio. Longer replies are split by the app.
+            est_tokens = max(60, min(260, word_count * 7 + 16))
         return tts_text, use_xvec, prompt, est_tokens
 
     def _cached_wav(self, prof_key: str, language: str, clean_text: str) -> Optional[bytes]:
@@ -788,6 +820,7 @@ def make_handler(engine: Qwen3TtsEngine, server_ref: Dict[str, Any]):
                         "model": engine.model_id,
                         "cachedPrompts": list(engine.prompt_cache.keys()),
                         "error": engine.error,
+                        "scriptSha": SCRIPT_SHA,
                     },
                 )
             else:

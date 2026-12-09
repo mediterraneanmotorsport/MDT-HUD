@@ -18,7 +18,16 @@ import { pitMenu } from "./pitMenu.svelte";
 import { describePitMenu, isPitReadback, looksLikePitCommand, parsePitCommand } from "./pitVoice";
 import { PcmStreamPlayer, QwenAudioStream } from "./qwenStream";
 import { radio, type RadioTopic } from "./radioPolicy.svelte";
-import { energyCoach, PitLossTracker, rejoinAfterStop } from "./raceStrategy";
+import { energyCoach, FieldTracker, rejoinAfterStop } from "./raceStrategy";
+import { splitForTts } from "./ttsSplit";
+import { buildSessionSheet, SessionLog } from "./sessionSheet";
+import { answerIntent } from "./intentAnswers";
+
+/**
+ * Below this, MDT IA asks the driver to repeat instead of guessing. Model mdt-ia-intents-1 on the
+ * held-out phrases: right answers all above 0.61, two of its three mistakes at 0.55-0.60.
+ */
+const INTENT_MIN_CONFIDENCE = 0.6;
 import { getStaticPhrasesForPersonality } from "./spotterPhrases";
 import type { Snapshot, Vehicle } from "./types";
 
@@ -118,6 +127,27 @@ const PERSONALITY_PROMPTS: Record<string, string> = {
   streamer_hype:
     "Eres un ingeniero de pista español caótico, directo, intenso y vacilón estilo streamer gallego (rollo Xokas) hablando por radio al piloto en Le Mans Ultimate. Usas expresiones coloquiales como 'hermano', 'crack', 'espabila', 'no me la líes', 'a reventar el crono', pero SIEMPRE das el dato exacto de telemetría. Responde en 1 frase corta (máximo 20 palabras), sin markdown ni emojis.",
 };
+
+/** Rules for answering from the session sheet, added to every personality. */
+const SHEET_RULES = `
+Contesta SOLO con los datos de la HOJA DE LA SESIÓN: ya están calculados, no hagas cuentas ni inventes cifras ni valoraciones que no estén en la hoja. Si el dato no está, di que no lo tienes.
+Hablas de tú, en español de España. Responde exactamente a lo que te preguntan, con el dato más importante primero. Máximo 25 palabras y 2 frases. Segundos con una decimal, porcentajes enteros, posiciones como "P5". Sin saludos.`;
+
+/** Starts like an order ("pon", "quita", "sube"…), not a question. */
+export function isOrderPhrase(raw: string): boolean {
+  const q = raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/^[¿¡\s]+/, "").trim();
+  if (q.includes("?")) return false;
+  return /^(oye |venga |vale )?(pon|ponme|quita|quitame|activa|desactiva|enciende|apaga|sube|subeme|baja|bajame|cambia|cambiame|prepara|oculta|esconde|muestra|ensena|abre|cierra|silencia|calla|marca|guarda|mete|meteme|echa|echame|carga|repara|aplica)\b/.test(q);
+}
+
+/** The model's reply as radio text: no reasoning block, no markdown, no quotes around it. */
+export function cleanLlmReply(raw: string): string {
+  return raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/[*_`#]/g, "")
+    .replace(/^["«\s]+|["»\s]+$/g, "")
+    .trim();
+}
 
 /**
  * Adapts English motorsport terms, acronyms, and units into natural Spanish phonetics
@@ -437,8 +467,21 @@ class AiEngineerEngine {
   private streamCtx: AudioContext | null = null;
   /** Qwen3-TTS phrases still streaming in, by cache key (prepareAudio starts, speakWithRadio plays). */
   private pendingStreams = new Map<string, QwenAudioStream>();
+  /** Bumped by every new radio message: a long reply still going out sentence by sentence stops. */
+  private speechSeq = 0;
   private wavCache = new Map<string, string>();
   private inflightAudio = new Map<string, Promise<string | null>>();
+  /** Ends the playback promise of the current WAV (also when it is cut, so nobody waits forever). */
+  private currentAudioDone: (() => void) | null = null;
+  /** Bumped by every ask(): an older ask that finishes late does not clear the newer one's busy. */
+  private askToken = 0;
+  private busySince = 0;
+  /**
+   * Until when the radio belongs to the driver: from pressing the talk button until the answer has
+   * been said. Nothing else (spotter, engineer reports) talks meanwhile.
+   */
+  private pttUntil = 0;
+  private pttStartHooks: (() => void)[] = [];
   private activePttSession: HoldMicSession | null = null;
   private activePttSnap: Snapshot | null = null;
   private pttSafetyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1369,8 +1412,22 @@ class AiEngineerEngine {
 
   /** Immediately stops any ongoing radio playback (e.g., when interrupted by a P1 traffic call). */
   stopSpeaking() {
+    this.speechSeq++;
     this.stopCurrentPlayback();
+    // Phrases still being generated will not be played: free the voice server for the next ones.
+    for (const s of this.pendingStreams.values()) s.cancel();
+    this.pendingStreams.clear();
     this.speaking = false;
+  }
+
+  /** The driver is talking or waiting for the answer to what they asked. */
+  get radioHeld(): boolean {
+    return this.listening || Date.now() < this.pttUntil;
+  }
+
+  /** Called when the driver presses the talk button (the spotter drops what it was saying). */
+  onPttStart(fn: () => void) {
+    this.pttStartHooks.push(fn);
   }
 
   private stopCurrentPlayback() {
@@ -1380,6 +1437,9 @@ class AiEngineerEngine {
       this.currentAudio.onerror = null;
       this.currentAudio = null;
     }
+    const done = this.currentAudioDone;
+    this.currentAudioDone = null;
+    done?.();
     if (this.currentStreamPlayer) {
       this.currentStreamPlayer.stop();
       this.currentStreamPlayer = null;
@@ -1493,14 +1553,53 @@ class AiEngineerEngine {
   /** Plays a WAV data URL (from Piper .onnx or Qwen3-TTS) through the WEC walkie-talkie radio filter + Team Radio card. */
   async speakWithRadio(
     text: string,
-    opts?: { skipStartBeep?: boolean; skipEndBeep?: boolean; skipBroadcast?: boolean },
+    opts?: { skipStartBeep?: boolean; skipEndBeep?: boolean; skipBroadcast?: boolean; piece?: boolean; answer?: boolean },
   ): Promise<void> {
     const cfg = config.value.aiEngineer;
     if (!cfg || !text.trim()) return;
+    // While the driver talks or waits for an answer, only that answer goes on the radio.
+    if (this.radioHeld && !opts?.answer) return;
 
     const cleanText = text.replace(/[*_`#]/g, "").trim();
     this.lastSpoken = cleanText;
     this.speaking = true;
+
+    // Qwen3-TTS gives each request a fixed audio budget (~11 s) and cuts what does not fit: long
+    // replies go out sentence by sentence, the next one generating while the current one plays.
+    if (!opts?.piece) this.speechSeq++;
+    if (!opts?.piece && cfg.voiceEngine === "qwen3" && isNativeTauri()) {
+      const pieces = splitForTts(cleanText);
+      if (pieces.length > 1) {
+        const seq = this.speechSeq;
+        const profile = cfg.qwen3Profile?.trim() || "Antonio";
+        const endpoint = cfg.qwen3Endpoint?.trim() || "http://127.0.0.1:18421";
+        const prefetch = (piece: string | undefined) => {
+          if (!piece || !(cfg.qwen3Streaming ?? true)) return;
+          const spoken = toSpanishRadioPhonetics(piece);
+          const key = `qwen3|${profile}|${spoken}`;
+          if (!this.wavCache.has(key) && !this.pendingStreams.has(key)) this.startQwenStream(spoken, profile, endpoint, key);
+        };
+        if (!opts?.skipBroadcast) this.broadcastTeamRadio(cleanText, true);
+        prefetch(pieces[0]);
+        for (let i = 0; i < pieces.length && this.speechSeq === seq; i++) {
+          prefetch(pieces[i + 1]);
+          await this.speakWithRadio(pieces[i], {
+            piece: true,
+            answer: opts?.answer,
+            skipBroadcast: true,
+            skipStartBeep: i > 0 || opts?.skipStartBeep,
+            skipEndBeep: i < pieces.length - 1 || opts?.skipEndBeep,
+          });
+        }
+        this.lastSpoken = cleanText;
+        if (!opts?.skipBroadcast) {
+          setTimeout(() => {
+            if (!this.speaking) this.broadcastTeamRadio(null, false);
+          }, 1400);
+        }
+        return;
+      }
+    }
 
     const vol = Math.max(0, Math.min(1, cfg.volume ?? 0.9));
     const useRadio = cfg.radioFilter ?? true;
@@ -1671,11 +1770,16 @@ class AiEngineerEngine {
 
     const playDataUrlWithRadio = async (audioDataUrl: string) => {
       await playStartBeep();
-      await new Promise<void>((resolve) => {
-        if (this.currentAudio) {
-          this.currentAudio.pause();
-          this.currentAudio = null;
-        }
+      await new Promise<void>((settle) => {
+        this.stopCurrentPlayback();
+        let settled = false;
+        const resolve = () => {
+          if (settled) return;
+          settled = true;
+          if (this.currentAudioDone === resolve) this.currentAudioDone = null;
+          settle();
+        };
+        this.currentAudioDone = resolve;
         const audio = new Audio(audioDataUrl);
         applyOutputSink(audio);
         this.currentAudio = audio;
@@ -1706,6 +1810,12 @@ class AiEngineerEngine {
           stopNoise();
           resolve();
         });
+        // Cut (another message, the talk button): the walkie static bed must stop too.
+        const cut = resolve;
+        this.currentAudioDone = () => {
+          stopNoise();
+          cut();
+        };
       });
     };
 
@@ -1743,10 +1853,20 @@ class AiEngineerEngine {
         if (!wavDataUrl && (cfg.qwen3Streaming ?? true)) {
           const stream = this.pendingStreams.get(cacheKey) ?? this.startQwenStream(spokenText, profile, endpoint, cacheKey);
           let streamed = true;
+          const waitFrom = performance.now();
+          const seq = this.speechSeq;
           try {
             await stream.firstAudio;
           } catch {
             streamed = false; // server without the streaming endpoint, or it failed: whole-phrase request below
+          }
+          // Cut while waiting, or the voice took so long that the message is stale: drop it
+          // (late messages piling up one after another is worse than a missed one).
+          const stale = !opts?.answer && performance.now() - waitFrom > 8000;
+          if (seq !== this.speechSeq || stale || (this.radioHeld && !opts?.answer)) {
+            stream.cancel();
+            this.speaking = false;
+            return;
           }
           if (streamed) {
             // Open the Team Radio card only once audio exists (never dead silence on the radio).
@@ -2071,6 +2191,7 @@ class AiEngineerEngine {
       if (config.value.general.onboardFx) {
         config.value.general.onboardFx.enabled = enable;
         saveConfig();
+        if (isNativeTauri()) void invoke("fx_set_enabled", { enabled: enable }).catch(() => {});
       }
       return enable ? "Efectos FX Onboard activados." : "Efectos FX Onboard desactivados.";
     }
@@ -2136,14 +2257,17 @@ class AiEngineerEngine {
   }
 
   /** "¿Dónde salgo si paro?", "¿llego sin parar?". */
-  private async strategyQuestion(question: string): Promise<string | null> {
+  /** `coachOnly`: the language model answers the rest from the session sheet. */
+  private async strategyQuestion(question: string, coachOnly = false): Promise<string | null> {
     const q = normalizeQueryText(question);
     if (/(donde|en que curva|en que frenada|que).*(pierdo|perdido|pierdes)/.test(q)) {
       if (!isNativeTauri()) return null;
       const report = await invoke<CoachReport | null>("lap_coach", { freshOnly: false }).catch(() => null);
       return report ? coachText(report, true) : "Aún no tengo dos vueltas limpias aquí con este coche para comparar.";
     }
-    const rejoinQ = /\b(donde|en que posicion|como)\b.*\b(salgo|saldria|quedo|quedaria)\b|\bsi (paro|entro)\b/.test(q);
+    if (coachOnly) return null;
+    const rejoinQ =
+      /\b(donde|en que posicion|que posicion|como)\b.*\b(salgo|saldria|saldriamos|salimos|quedo|quedaria|quedariamos)\b|\bsi (paro|paramos|entro|entramos)\b|\b(parar|entrar) (ahora|esta vuelta|ya)\b/.test(q);
     const saveQ = /\b(llego|llegamos|llegaria)\b.*\b(sin parar|al final|sin entrar)\b|\b(cuanto|que)\b.*\b(ahorrar|ahorro)\b/.test(q);
     if (!rejoinQ && !saveQ) return null;
     const snap = await api.getSnapshot().catch(() => null);
@@ -2164,14 +2288,24 @@ class AiEngineerEngine {
 
   private async rejoinText(snap: Snapshot | null): Promise<string> {
     const standing = (await pitMenu.estimate()) ?? 0;
-    const { loss, measured } = this.pitLoss.loss(snap?.session.track ?? "", standing);
-    const r = rejoinAfterStop(snap, loss, measured);
+    const { lane, measured } = this.field.laneLoss(snap?.session.track ?? "");
+    const r = rejoinAfterStop(snap, lane, standing, measured, this.field);
     if (!r) return "Aún no tengo datos para calcularlo: dame una vuelta lanzada.";
+    // Radio length: where you rejoin, then the one thing that matters most.
     const one = (s: number) => String(Math.round(s * 10) / 10).replace(".", " coma ");
-    const parts = [`Si paras esta vuelta saldrías P${r.classPlace} de tu clase`];
-    if (r.ahead) parts.push(`${one(r.ahead.gap)} segundos detrás de ${r.ahead.driver}`);
-    if (r.behind) parts.push(`${one(r.behind.gap)} por delante de ${r.behind.driver}`);
-    return `${parts.join(", ")}. La parada te cuesta unos ${Math.round(loss)} segundos${measured ? "" : ", estimado hasta que midamos una parada aquí"}.`;
+    const head = r.ahead
+      ? `Sales P${r.classPlace}, a ${one(r.ahead.gap)} de ${r.ahead.driver}.`
+      : `Sales P${r.classPlace}${r.behind ? `, ${one(r.behind.gap)} por delante de ${r.behind.driver}` : ""}.`;
+    let extra = "";
+    if (r.nextLap?.reaches === false) extra = "No te da para otra vuelta.";
+    else if (r.threat) extra = `Ojo, ${r.threat.driver} sale detrás y te atacará.`;
+    else if (r.virtualPlace != null) extra = `P${r.virtualPlace} cuando paren los de delante.`;
+    else if (r.nextLap && r.nextLap.classPlace < r.classPlace) extra = `Esperando una vuelta, P${r.nextLap.classPlace}.`;
+    else if (r.traffic && r.traffic.count > 1) extra = "Sales con tráfico.";
+    else if (r.traffic) extra = `Sales con ${r.traffic.sameClass ? r.traffic.driver : `un ${r.traffic.cls}`} encima.`;
+    else extra = `Parada de ${Math.round(r.loss)} segundos.`;
+    const out = [head, extra];
+    return out.join(" ");
   }
 
   /** Something offered on the radio that waits for the driver's "sí" ("¿te subo el TC?"). */
@@ -2253,12 +2387,15 @@ class AiEngineerEngine {
   }
 
   /** Asks the local AI Race Engineer a question (or executes a hands-free voice command) and speaks the reply. */
-  async ask(question = "", snap: Snapshot | null = null): Promise<string> {
+  async ask(question = "", snap: Snapshot | null = null, fromPtt = false): Promise<string> {
     const cfg = config.value.aiEngineer;
     if (!cfg) return "";
-    if (this.busy) return this.lastAnswer;
+    // A stuck earlier request never locks the radio: after 45 s it no longer counts as busy.
+    if (this.busy && !fromPtt && Date.now() - this.busySince < 45000) return this.lastAnswer;
 
+    const token = ++this.askToken;
     this.busy = true;
+    this.busySince = Date.now();
     this.lastError = "";
     this.lastQuestion = question.trim() || "Informe táctico de carrera";
 
@@ -2266,16 +2403,22 @@ class AiEngineerEngine {
     try {
       // A yes/no to something the engineer offered ("¿lo aplico?"), then the voice commands:
       // the pit menu, the electronics, then app actions.
+      // With a language model, a question goes to it (whatever the words); the rules only take
+      // orders, so a loosely matching rule never answers something else.
+      const llm = cfg.brainMode !== "local_rules" && isNativeTauri();
+      const order = isOrderPhrase(question);
       const cmdReply = question.trim()
         ? (await this.answerOffer(question)) ??
           this.radioAndRepeat(question) ??
-          (await this.strategyQuestion(question)) ??
+          (await this.strategyQuestion(question, llm)) ??
           (await this.executePitVoiceCommand(question, snap)) ??
           (await this.executeElecVoiceCommand(question)) ??
-          this.executeVoiceCommand(question, snap)
+          (!llm || order ? this.executeVoiceCommand(question, snap) : null)
         : null;
       if (cmdReply) {
         answer = cmdReply;
+      } else if (cfg.brainMode === "mdt_ia" && isNativeTauri()) {
+        answer = await this.intentReply(question, snap);
       } else if (cfg.brainMode !== "local_rules" && isNativeTauri()) {
         const customPers = cfg.customPersonalities?.[cfg.personality];
         const basePrompt =
@@ -2283,20 +2426,21 @@ class AiEngineerEngine {
           PERSONALITY_PROMPTS[cfg.personality] ||
           PERSONALITY_PROMPTS.wec_pro;
         const pilotName = config.value.spotter?.driverName?.trim();
-        const sysPrompt = pilotName
-          ? `${basePrompt}\nEl piloto se llama ${pilotName}. Dirígete a él por su nombre de forma natural en algunas respuestas de radio.`
-          : basePrompt;
-        const ctx = this.buildTelemetryContext(snap);
+        const sysPrompt =
+          (pilotName
+            ? `${basePrompt}\nEl piloto se llama ${pilotName}. Dirígete a él por su nombre de forma natural en algunas respuestas de radio.`
+            : basePrompt) + SHEET_RULES;
+        const ctx = await this.sessionSheet(snap);
         const userPrompt = question.trim()
-          ? `Telemetría actual: ${ctx}\nPregunta del piloto por radio: "${question.trim()}"`
-          : `Telemetría actual: ${ctx}\nDame un informe breve de radio con lo más importante ahora mismo.`;
+          ? `HOJA DE LA SESIÓN (datos de este instante):\n${ctx}\n\nPregunta del piloto por radio: "${question.trim()}"`
+          : `HOJA DE LA SESIÓN (datos de este instante):\n${ctx}\n\nDame un informe breve de radio con lo más importante ahora mismo.`;
         try {
           answer = await invoke<string>("ai_engineer_chat", {
             endpoint: cfg.endpoint || (cfg.brainMode === "ollama" ? "http://127.0.0.1:11434" : "http://127.0.0.1:1234"),
             model: cfg.model || "gemma3:4b",
             systemPrompt: sysPrompt,
             userPrompt,
-          });
+          }).then(cleanLlmReply);
         } catch (e) {
           this.lastError = `LLM local no disponible (${String(e)}). Usando motor integrado.`;
           answer = this.generateLocalBrief(snap, question);
@@ -2306,10 +2450,13 @@ class AiEngineerEngine {
       }
 
       this.lastAnswer = answer;
-      await this.speakWithRadio(answer);
+      if (token === this.askToken) await this.speakWithRadio(answer, { answer: true });
       return answer;
     } finally {
-      this.busy = false;
+      if (token === this.askToken) {
+        this.busy = false;
+        if (fromPtt) this.pttUntil = 0;
+      }
     }
   }
 
@@ -2352,7 +2499,17 @@ class AiEngineerEngine {
    * Call `beginPushToTalk(snap)` on button PRESS — records until `endPushToTalk()` is called on RELEASE!
    */
   async beginPushToTalk(snap: Snapshot | null = null) {
-    if (typeof window === "undefined" || this.listening || this.busy) return;
+    if (typeof window === "undefined" || this.listening) return;
+    // The talk button always wins: whatever the radio was saying (or still working on) stops.
+    this.askToken++;
+    this.busy = false;
+    this.stopSpeaking();
+    this.pttUntil = Date.now() + 30000;
+    for (const fn of this.pttStartHooks) {
+      try {
+        fn();
+      } catch {}
+    }
     this.listening = true;
     this.pttReleasedEarly = false;
     this.activePttSnap = snap;
@@ -2375,6 +2532,7 @@ class AiEngineerEngine {
         await session.stop();
         this.broadcastMicLevel(0);
         this.listening = false;
+        this.pttUntil = 0;
         this.broadcastTeamRadio(null, false);
         return;
       }
@@ -2390,6 +2548,7 @@ class AiEngineerEngine {
       this.listening = false;
       this.activePttSession = null;
       this.lastError = `No se pudo abrir el micrófono: ${String(e)}`;
+      this.pttUntil = 0;
       this.broadcastTeamRadio(null, false);
     }
   }
@@ -2406,6 +2565,7 @@ class AiEngineerEngine {
       // Released before getUserMedia resolved
       this.pttReleasedEarly = true;
       this.listening = false;
+      this.pttUntil = 0;
       this.broadcastTeamRadio(null, false);
       return;
     }
@@ -2422,35 +2582,44 @@ class AiEngineerEngine {
       if (!wavBase64 || durationMs < 260) {
         this.lastError = "Mantén pulsado el botón mientras hablas y suéltalo al terminar.";
         this.broadcastTeamRadio(null, false);
+        this.pttUntil = 0;
         return;
       }
       if (peak < 0.0025) {
         this.lastError = "El micrófono no captó sonido (nivel 0%). Revisa el micrófono en 'Audio y Micrófono' o desmutéalo.";
         this.broadcastTeamRadio(null, false);
+        this.pttUntil = 0;
         return;
       }
       if (!isNativeTauri()) {
         this.lastError = "El reconocimiento de voz PTT offline está disponible en la app de escritorio.";
         this.broadcastTeamRadio(null, false);
+        this.pttUntil = 0;
         return;
       }
       this.busy = true;
+      this.busySince = Date.now();
+      this.pttUntil = Date.now() + 30000;
       this.broadcastTeamRadio("Procesando transmisión del piloto...", true, {
         speaker: "driver",
         folder: "PILOTO · ENVIANDO",
         label: "Procesando voz",
         profile: driverName,
       });
+      const myTurn = this.askToken;
       const transcript = await invoke<string>("listen_voice_command", {
         sttModel: config.value.general.sttModel ?? "base",
         timeoutSecs: 6,
         wavBase64,
       });
+      // Pressed again while this was being transcribed: the newer question wins.
+      if (myTurn !== this.askToken) return;
       this.busy = false;
       const clean = (transcript || "").trim();
       if (!clean) {
         this.lastError = "No se entendió ninguna frase. Mantén pulsado el botón, habla claro y suéltalo al acabar.";
         this.broadcastTeamRadio(null, false);
+        this.pttUntil = 0;
         return;
       }
       this.lastQuestion = clean;
@@ -2460,9 +2629,10 @@ class AiEngineerEngine {
         label: "Mensaje del piloto",
         profile: driverName,
       });
-      await this.ask(clean, snap);
+      await this.ask(clean, snap, true);
     } catch (e) {
       this.busy = false;
+      this.pttUntil = 0;
       this.lastError = String(e);
       this.broadcastTeamRadio(null, false);
     }
@@ -2494,7 +2664,6 @@ class AiEngineerEngine {
     this.lastPitReadAt = Date.now();
     void (async () => {
       const secs = await pitMenu.estimate();
-      this.standing = secs;
       if (!radio.allows("pitEntry", true)) return;
       const menu = await pitMenu.read().catch(() => null);
       if (!menu) return;
@@ -2559,8 +2728,57 @@ class AiEngineerEngine {
     void this.speakWithRadio(`${changed.map(say).join(", ")}.`);
   }
 
-  private pitLoss = new PitLossTracker();
-  private standing: number | null = null;
+  private field = new FieldTracker();
+  private log = new SessionLog();
+
+  private llmWarmAt = 0;
+  /** On track with MDT IA: start its server ahead of the first question (loading takes seconds). */
+  private warmLlm(cfg: NonNullable<typeof config.value.aiEngineer>) {
+    if (cfg.brainMode !== "mdt_ia" || !isNativeTauri() || Date.now() - this.llmWarmAt < 60_000) return;
+    this.llmWarmAt = Date.now();
+    void invoke("llm_local_ensure").catch(() => {});
+  }
+
+  /** What MDT IA understood last ("gap_behind 0.97"), for the settings page. */
+  lastIntent = $state("");
+
+  /**
+   * MDT IA: the small model says what was asked, the app answers it with the real numbers.
+   * Unsure (low confidence) = ask again, never answer something else.
+   */
+  private async intentReply(question: string, snap: Snapshot | null): Promise<string> {
+    const live = (await api.getSnapshot().catch(() => null)) ?? snap;
+    const q = normalizeQueryText(question).replace(/[^a-z0-9ñ ]+/g, " ").replace(/s+/g, " ").trim();
+    if (!q) return answerIntent("summary", { snap: live, field: this.field, log: this.log, standing: 0 }) ?? "";
+    let r: { label: string; confidence: number; ms: number };
+    try {
+      r = await invoke("intent_classify", { question: q });
+    } catch (e) {
+      this.lastError = `MDT IA no disponible (${String(e)}). Usando frases programadas.`;
+      return this.generateLocalBrief(live, question);
+    }
+    this.lastIntent = `${r.label} · ${Math.round(r.confidence * 100)}% · ${r.ms} ms`;
+    if (r.confidence < INTENT_MIN_CONFIDENCE) return "No te he entendido, repite.";
+    const label = r.label;
+    if (label === "repeat") return this.radioAndRepeat("repite") ?? this.lastAnswer;
+    if (label === "thanks") return "Recibido.";
+    if (label === "corners") return (await this.strategyQuestion("en que curva pierdo")) ?? "No tengo el análisis de curvas.";
+    if (label === "pit_plan") return (await this.executePitVoiceCommand("que tengo en la parada", live)) ?? "No puedo leer la parada.";
+    const standing = label.startsWith("pit") || label.startsWith("stops")
+      ? ((await Promise.race([pitMenu.estimate().catch(() => null), new Promise<null>((res) => setTimeout(() => res(null), 400))])) ?? 0)
+      : 0;
+    return answerIntent(label, { snap: live, field: this.field, log: this.log, standing }) ?? "No tengo ese dato.";
+  }
+
+  /** The session sheet for the language model, with the stop as programmed in LMU's pit menu. */
+  private async sessionSheet(snap: Snapshot | null): Promise<string> {
+    // The pit menu is read over LMU's local API: never let it hold the answer up.
+    const within = <T,>(p: Promise<T>, ms: number) =>
+      Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+    const [standing, menu] = await Promise.all([within(pitMenu.estimate(), 400), within(pitMenu.read(), 400)]);
+    const pitPlan = menu ? describePitMenu(menu).join(", ") : undefined;
+    return buildSessionSheet(snap, this.field, this.log, { standing: standing ?? 0, pitPlan });
+  }
   private rivalInLane = new Map<number, boolean>();
   private coach = { lap: -1, active: false, said: 0 };
   private damageSeen = 0;
@@ -2689,7 +2907,9 @@ class AiEngineerEngine {
   onTelemetry(snap: Snapshot | null) {
     const cfg = config.value.aiEngineer;
     if (cfg?.enabled && snap?.player && snap.inRealtime && snap.source === "lmu") {
-      this.pitLoss.update(snap, this.standing);
+      this.field.update(snap);
+      this.log.update(snap);
+      this.warmLlm(cfg);
       this.watchPitEntry(snap);
       this.watchRain(snap);
       this.watchElectronics(snap);

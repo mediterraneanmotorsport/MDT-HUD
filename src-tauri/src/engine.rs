@@ -176,6 +176,11 @@ fn run_loop(app: AppHandle, shared: Arc<Shared>, mut recorder: Recorder) {
     let mut last_change = Instant::now();
     let mut last_key = (f64::NAN, f64::NAN);
     let mut frame = 0u64;
+    // Same folder as AppState.data_dir (lib.rs): what LMU reports at each race start.
+    let mut start_log = crate::start_log::StartLog::new(app.path().app_data_dir().ok().map(|d| {
+        let d = d.with_file_name("MDT-HUD");
+        if cfg!(debug_assertions) { d.join("dev") } else { d }
+    }));
 
     loop {
         if shared.reload_reference.swap(false, Ordering::AcqRel) {
@@ -249,6 +254,8 @@ fn run_loop(app: AppHandle, shared: Arc<Shared>, mut recorder: Recorder) {
         }
         snap.frame = frame;
         recorder.update(&mut snap);
+        start_log.update(&snap);
+        crate::haptics::feed(&snap);
 
         let hz = shared.emit_hz.load(Ordering::Relaxed).clamp(1, 120);
         if last_emit.elapsed() >= Duration::from_secs_f64(1.0 / hz as f64) {

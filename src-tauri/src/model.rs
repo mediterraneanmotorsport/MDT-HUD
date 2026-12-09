@@ -192,6 +192,9 @@ pub struct Player {
 
     pub gap_ahead: f64,
     pub gap_behind: f64,
+    /// Vertical acceleration, m/s² (haptics only, not sent to the UI).
+    #[serde(skip)]
+    pub accel_vert: f64,
 
     pub front_compound: String,
     pub rear_compound: String,
@@ -225,6 +228,14 @@ pub struct Wheel {
     pub flat: bool,
     pub detached: bool,
     pub surface_type: u8,
+    // Haptics only (haptics.rs), not sent to the UI.
+    #[serde(skip)]
+    pub susp_deflection: f64,
+    /// Contact patch slide along / across the tyre, m/s (lock-up, wheelspin, slides).
+    #[serde(skip)]
+    pub long_patch_vel: f64,
+    #[serde(skip)]
+    pub lat_patch_vel: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

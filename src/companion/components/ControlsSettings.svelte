@@ -54,6 +54,7 @@
     { key: "toggleBroadcast", title: "Modo broadcast", desc: "Cambia al perfil de broadcast y mantiene el HUD para OBS / streaming." },
     { key: "resetFocus", title: "Volver a mi coche", desc: "Devuelve el HUD a tu coche si estabas mirando los datos de un rival." },
     { key: "fxEditor", title: "Editor FX en el juego", desc: "Abre el panel flotante para ajustar el filtro visual mientras conduces." },
+    { key: "quickMenu", title: "Menú rápido en el juego", desc: "Abre un menú tipo videojuego sobre el juego con los ajustes importantes: HUD, radio, sonidos, vibración, imagen y retransmisión." },
   ];
 
   const sc = $derived(config.value.general.shortcuts ?? DEFAULT_SHORTCUTS);

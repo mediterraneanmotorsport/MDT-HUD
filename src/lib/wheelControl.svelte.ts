@@ -5,7 +5,7 @@ import { aiEngineer } from "./aiEngineer.svelte";
 import { applyCompleteOverlayTheme, config, cycleNextProfile, DEFAULT_ONBOARD_FX, saveConfig, type PresetThemeId } from "./config.svelte";
 import { electronics } from "./electronics.svelte";
 import { fuelPage } from "./fuelPage.svelte";
-import { pitMenu, type PitNav } from "./pitMenu.svelte";
+import { mfdFollow, pitMenu, type PitNav } from "./pitMenu.svelte";
 import { toasts } from "./toasts.svelte";
 import type { Snapshot } from "./types";
 
@@ -355,6 +355,10 @@ class WheelController {
     if (typeof window !== "undefined") {
       this.loadStored();
     }
+    // The driver changed something in LMU's own MFD: show the matching MDT page (if it has it).
+    mfdFollow.go = (page) => {
+      if (this.activePages.some((p) => p.id === page) && this.page !== page) this.setPage(page as MfdPageId);
+    };
   }
 
   formatBinding(b: WheelButtonBind | null): string {
@@ -645,6 +649,7 @@ class WheelController {
         }
         config.value.general.onboardFx.enabled = !config.value.general.onboardFx.enabled;
         saveConfig();
+        if (isNativeTauri()) void invoke("fx_set_enabled", { enabled: config.value.general.onboardFx.enabled }).catch(() => {});
         toasts.push(
           config.value.general.onboardFx.enabled ? "🎥 FX Onboard ACTIVADO" : "🎥 FX Onboard DESACTIVADO",
           { kind: "info", durationMs: 2000 },

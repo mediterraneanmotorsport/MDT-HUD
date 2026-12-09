@@ -64,14 +64,14 @@ class FuelPageController {
       this.cursor = this.cursor === "margin" ? "apply" : "margin";
       return;
     }
-    // LMU's hidden MFD may take the same left/right on its own page: put that back first.
+    // LMU's MFD may take the same left/right on its own page: then the driver is using the game's
+    // menu, so MDT follows it to that page and leaves the change alone.
     const pressAt = performance.now();
     const base: PitMenuEntry[] = pitMenu.gameMenu;
-    if (this.cursor === "margin") this.setMargin(this.margin + (dir === "right" ? 0.5 : -0.5));
     await new Promise((r) => setTimeout(r, LMU_REACTION_MS));
-    await pitMenu.undoLmuChange(base);
-    await electronics.undoLmuChange(pressAt);
-    // Applied after the undo, so the undo never takes MDT's own change for LMU's.
+    if ((await pitMenu.followLmuChange(base)) || (await electronics.followLmuChange(pressAt))) return;
+    if (this.cursor === "margin") this.setMargin(this.margin + (dir === "right" ? 0.5 : -0.5));
+    // Applied after the check, so MDT's own change is never taken for LMU's.
     if (this.cursor === "apply" && dir === "right") {
       this.message = await this.applyEnergy((await api.getSnapshot().catch(() => null)) ?? null);
     }

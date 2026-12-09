@@ -4,6 +4,7 @@ import { aiEngineer } from "./aiEngineer.svelte";
 import { applyOutputSink } from "./audioDevices.svelte";
 import { config } from "./config.svelte";
 import { api, isNativeTauri } from "./api";
+import { invoke } from "@tauri-apps/api/core";
 import { pickSpotterPhrase, type SpotterEventContext } from "./spotterPhrases";
 import type { Snapshot } from "./types";
 
@@ -309,6 +310,13 @@ class SpotterEngine {
     if (typeof window !== "undefined") {
       void this.refreshManifest();
 
+      // Talk button pressed: drop what the spotter was saying and what it had waiting.
+      aiEngineer.onPttStart(() => {
+        this.queue = [];
+        this.deferredCornerQueue = [];
+        if (this.playing) this.stopCurrent();
+      });
+
       // Sincronización entre ventanas (Companion <-> Overlay)
       if (isNativeTauri()) {
         void listen<{ transmission: ActiveSpotterTransmission | null; playing: boolean }>(
@@ -425,6 +433,8 @@ class SpotterEngine {
 
     const def = EVENT_MAP.get(folder);
     if (!def) return;
+    // The driver is talking or waiting for the answer: the radio is theirs.
+    if (!force && aiEngineer.radioHeld) return;
 
     if (!force) {
       if (def.category === "traffic" && !cfg.traffic) return;
@@ -681,7 +691,10 @@ class SpotterEngine {
       void aiEngineer
         .prepareAudio(ttsText)
         .then(async (wavReady) => {
-          if (gen !== this.playGen || !wavReady) return;
+          if (gen !== this.playGen || !wavReady || aiEngineer.radioHeld) return;
+          // The voice took too long: the message is no longer true (a gap, a car alongside).
+          const age = performance.now() - this.currentStartedAt;
+          if (age > (def.priority <= 2 ? 3000 : 7000)) return;
           this.broadcastState();
           await ensureRadioOpen();
           if (gen !== this.playGen) return;
@@ -827,7 +840,7 @@ class SpotterEngine {
       this.inFastCorner = true;
     } else if (straightAndCalm) {
       this.inFastCorner = false;
-      if (this.deferredCornerQueue.length > 0 && !this.playing) {
+      if (this.deferredCornerQueue.length > 0 && !this.playing && !aiEngineer.radioHeld) {
         while (this.deferredCornerQueue.length > 0) {
           const item = this.deferredCornerQueue.shift()!;
           if (now - item.enqueuedAt <= 14000) {
@@ -885,6 +898,12 @@ class SpotterEngine {
           if (nextState === "three") this.trigger("Tres en Paralelo");
           else if (nextState === "left") this.trigger("Coche Izquierda");
           else if (nextState === "right") this.trigger("Coche Derecha");
+          // Felt in the seat too: a tap on that shoulder (both when three-wide).
+          if (config.value.general.haptics?.enabled && isNativeTauri()) {
+            for (const kind of nextState === "three" ? ["left", "right"] : [nextState]) {
+              void invoke("haptics_event", { kind }).catch(() => {});
+            }
+          }
         }
       } else if (this.lateralState !== "clear") {
         if (this.clearCandidateSince === 0) {
@@ -1480,6 +1499,9 @@ class SpotterEngine {
       this.rearLockupCount = 0;
       this.advisedLiftCoast = false;
       this.raceStartPlace = null;
+      // Every race has its own start call (it stayed "called" after the first race of the run).
+      this.calledRaceStart = false;
+      this.lastPhase = null;
       this.tyresWereCold = false;
       this.tempAt = 0;
       this.brakeEma = 0;

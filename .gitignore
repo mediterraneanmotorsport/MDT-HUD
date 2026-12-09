@@ -41,3 +41,5 @@ VocesMDTQwen/.venv/
 VocesMDTQwen/*.log
 VocesMDTQwen/*/.cache/
 training/.venv/
+training/intents/data/
+training/intents/data2/

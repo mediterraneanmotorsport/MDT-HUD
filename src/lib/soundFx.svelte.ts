@@ -28,6 +28,9 @@ class SoundFxEngine {
   private lastTcAt = 0;
   private lastPitPulseAt = 0;
   private prevStartLight = 0;
+  private prevPhase = -1;
+  /** When the lights-out sound last played (the start light or the green flag, whichever first). */
+  private lightsOutAt = 0;
   private prevS1 = -1;
   private prevS2 = -1;
   private prevYellow = false;
@@ -259,6 +262,7 @@ class SoundFxEngine {
       this.sessionKey = key;
       this.lastElecSig = `${p.tc}|${p.tcSlip}|${p.tcCut}|${p.abs}|${p.motorMap}|${(p.brakeBiasFront * 100).toFixed(1)}|${p.migration}|${p.frontArb}|${p.rearArb}`;
       this.prevStartLight = s.startLight || 0;
+      this.prevPhase = s.phase;
       this.prevS1 = me?.curS1 ?? -1;
       this.prevS2 = me?.curS2 ?? -1;
       this.prevYellow = s.yellowFlagState > 0 || s.phase === 6;
@@ -320,12 +324,21 @@ class SoundFxEngine {
     if (cfg.startLightsBeep) {
       const total = Math.max(5, Math.min(6, s.numRedLights || 5));
       const sl = s.startLight || 0;
-      if (sl > this.prevStartLight && sl >= 1 && sl <= total) {
+      // Red lights only in the countdown (phase 4): LMU also runs the start light frames when the
+      // formation lap begins, and beeping there made it sound like the race had started.
+      if (s.phase === 4 && sl > this.prevStartLight && sl >= 1 && sl <= total) {
         this.playStartLight(false);
-      } else if (this.prevStartLight >= 1 && this.prevStartLight <= total && (sl === 0 || sl > total)) {
+      } else if (s.phase >= 4 && this.prevStartLight >= 1 && this.prevStartLight <= total && (sl === 0 || sl > total)) {
         this.playStartLight(true);
+        this.lightsOutAt = now;
+      }
+      // The race goes green (formation or countdown -> green): the real start, rolling or standing.
+      if (s.kind === "race" && s.phase === 5 && (this.prevPhase === 3 || this.prevPhase === 4) && now - this.lightsOutAt > 15_000) {
+        this.playStartLight(true);
+        this.lightsOutAt = now;
       }
       this.prevStartLight = sl;
+      this.prevPhase = s.phase;
     }
 
     // 7. Purple / Green Sector Broadcast Chime

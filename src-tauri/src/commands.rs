@@ -11,7 +11,7 @@ use crate::online::{BoardSummary, Leaderboard, LeaderboardQuery, Me};
 use crate::schedule::Schedule;
 use crate::AppState;
 
-type CmdResult<T> = Result<T, String>;
+pub type CmdResult<T> = Result<T, String>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,7 +169,8 @@ pub fn apply_edit_mode(app: &AppHandle, enabled: bool) {
     if let Some(overlay) = app.get_webview_window("overlay") {
         let broadcast = state.shared.broadcast_mode.load(Ordering::Acquire);
         let fx_ed = state.fx_editor_mode.load(Ordering::Acquire);
-        let _ = overlay.set_ignore_cursor_events(!enabled && !fx_ed && !broadcast);
+        let quick = state.quick_menu_mode.load(Ordering::Acquire);
+        let _ = overlay.set_ignore_cursor_events(!enabled && !fx_ed && !quick && !broadcast);
         let mon = state.overlay_monitor.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if mon == "__all__" {
             // Span across all monitors ONLY if the user explicitly configured "__all__"
@@ -195,13 +196,36 @@ pub fn apply_fx_editor_mode(app: &AppHandle, enabled: bool) {
     if let Some(overlay) = app.get_webview_window("overlay") {
         let broadcast = state.shared.broadcast_mode.load(Ordering::Acquire);
         let edit = state.edit_mode.load(Ordering::Acquire);
-        let _ = overlay.set_ignore_cursor_events(!enabled && !edit && !broadcast);
+        let quick = state.quick_menu_mode.load(Ordering::Acquire);
+        let _ = overlay.set_ignore_cursor_events(!enabled && !edit && !quick && !broadcast);
         if enabled {
             let _ = overlay.show();
             let _ = overlay.set_focus();
         }
     }
     let _ = app.emit("fx-editor-mode", enabled);
+}
+
+/// Opens or closes the in-game quick settings menu: the overlay takes clicks and keys while it is open.
+pub fn apply_quick_menu_mode(app: &AppHandle, enabled: bool) {
+    let state = app.state::<AppState>();
+    state.quick_menu_mode.store(enabled, Ordering::Release);
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let broadcast = state.shared.broadcast_mode.load(Ordering::Acquire);
+        let edit = state.edit_mode.load(Ordering::Acquire);
+        let fx_ed = state.fx_editor_mode.load(Ordering::Acquire);
+        let _ = overlay.set_ignore_cursor_events(!enabled && !edit && !fx_ed && !broadcast);
+        if enabled {
+            let _ = overlay.show();
+            let _ = overlay.set_focus();
+        }
+    }
+    let _ = app.emit("quick-menu-mode", enabled);
+}
+
+#[tauri::command]
+pub fn set_quick_menu_mode(app: AppHandle, enabled: bool) {
+    apply_quick_menu_mode(&app, enabled);
 }
 
 #[tauri::command]
@@ -814,7 +838,9 @@ pub fn set_broadcast_mode(app: AppHandle, enabled: bool) {
     let state = app.state::<AppState>();
     state.shared.broadcast_mode.store(enabled, Ordering::Release);
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let editing = state.edit_mode.load(Ordering::Acquire);
+        let editing = state.edit_mode.load(Ordering::Acquire)
+            || state.fx_editor_mode.load(Ordering::Acquire)
+            || state.quick_menu_mode.load(Ordering::Acquire);
         let _ = overlay.set_ignore_cursor_events(!editing && !enabled);
     }
 }
@@ -1377,6 +1403,9 @@ pub async fn ai_engineer_chat(
     if !base.starts_with("http://") && !base.starts_with("https://") {
         return Err("URL del servidor IA local no válida".into());
     }
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
@@ -1388,7 +1417,7 @@ pub async fn ai_engineer_chat(
         let body = serde_json::json!({
             "model": model,
             "stream": false,
-            "options": { "temperature": 0.45, "num_predict": 110 },
+            "options": { "temperature": 0.25, "num_predict": 110 },
             "messages": [
                 { "role": "system", "content": system_prompt },
                 { "role": "user", "content": user_prompt }
@@ -1405,7 +1434,7 @@ pub async fn ai_engineer_chat(
         };
         let body = serde_json::json!({
             "model": model,
-            "temperature": 0.45,
+            "temperature": 0.25,
             "max_tokens": 110,
             "messages": [
                 { "role": "system", "content": system_prompt },
@@ -2277,8 +2306,31 @@ pub async fn start_qwen3_tts_server(
     {
         if let Ok(r) = client.get(format!("{base}/health")).send().await {
             if r.status().is_success() {
-                let _ = client.post(format!("{base}/reload")).send().await;
-                return list_qwen3_voices(state, Some(base)).await;
+                use sha2::Digest;
+                let ours: String = sha2::Sha256::digest(QWEN3_SERVER_SCRIPT.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()[..16]
+                    .to_string();
+                let theirs = r
+                    .json::<serde_json::Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("scriptSha").and_then(|s| s.as_str()).map(str::to_owned))
+                    .unwrap_or_default();
+                if theirs == ours {
+                    let _ = client.post(format!("{base}/reload")).send().await;
+                    return list_qwen3_voices(state, Some(base)).await;
+                }
+                // A server from an older MDT-HUD is still running (it outlives the app): stop it so
+                // the one started below runs this version's fixes.
+                let _ = client.post(format!("{base}/shutdown")).send().await;
+                for _ in 0..20 {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    if client.get(format!("{base}/health")).send().await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -2492,9 +2544,25 @@ pub async fn stream_qwen3_tts(
     profile: String,
     endpoint: Option<String>,
     language: Option<String>,
+    stream_id: Option<u64>,
     on_event: tauri::ipc::Channel<serde_json::Value>,
 ) -> CmdResult<()> {
     use base64::Engine;
+    // Cancellable: a phrase nobody will play any more (interrupted, too late) closes its connection,
+    // so the server stops generating it instead of making the next phrases wait behind it.
+    let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
+    if let Some(id) = stream_id {
+        qwen_streams().lock().unwrap_or_else(|e| e.into_inner()).insert(id, cancel.clone());
+    }
+    struct Unregister(Option<u64>);
+    impl Drop for Unregister {
+        fn drop(&mut self) {
+            if let Some(id) = self.0 {
+                qwen_streams().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            }
+        }
+    }
+    let _unregister = Unregister(stream_id);
 
     let clean = text.trim().to_string();
     if clean.is_empty() {
@@ -2513,13 +2581,15 @@ pub async fn stream_qwen3_tts(
         "profile": profile,
         "language": language.unwrap_or_else(|| "Spanish".to_string()),
     });
-    let mut resp = client
+    let send = client
         .post(format!("{base}/synthesize_stream"))
         .header("Content-Type", "application/json")
         .body(payload.to_string())
-        .send()
-        .await
-        .map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e}). Inícialo en Ajustes."))?;
+        .send();
+    let mut resp = tokio::select! {
+        r = send => r.map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e}). Inícialo en Ajustes."))?,
+        _ = cancel.notified() => return Ok(()),
+    };
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let err = resp.text().await.unwrap_or_default();
@@ -2537,7 +2607,14 @@ pub async fn stream_qwen3_tts(
 
     // Network pieces can split a 16-bit sample: carry the odd byte over to the next one.
     let mut carry: Option<u8> = None;
-    while let Some(bytes) = resp.chunk().await.map_err(|e| format!("Error leyendo audio de Qwen3-TTS: {e}"))? {
+    loop {
+        let bytes = tokio::select! {
+            r = resp.chunk() => match r.map_err(|e| format!("Error leyendo audio de Qwen3-TTS: {e}"))? {
+                Some(b) => b,
+                None => break,
+            },
+            _ = cancel.notified() => return Ok(()),
+        };
         let mut buf = Vec::with_capacity(bytes.len() + 1);
         buf.extend(carry.take());
         buf.extend_from_slice(&bytes);
@@ -2555,6 +2632,20 @@ pub async fn stream_qwen3_tts(
     }
     let _ = on_event.send(serde_json::json!({ "event": "end" }));
     Ok(())
+}
+
+fn qwen_streams() -> &'static std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<tokio::sync::Notify>>> {
+    static STREAMS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<tokio::sync::Notify>>>> =
+        std::sync::OnceLock::new();
+    STREAMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Stops a Qwen3-TTS stream started with `stream_qwen3_tts` (its phrase will not be played).
+#[tauri::command]
+pub fn cancel_qwen3_stream(stream_id: u64) {
+    if let Some(n) = qwen_streams().lock().unwrap_or_else(|e| e.into_inner()).get(&stream_id) {
+        n.notify_one();
+    }
 }
 
 /// 1-Click Automatic Installer for MDT-QWEN (uv + Python 3.12 + PyTorch CUDA/ROCm + qwen-tts + soundfile)
@@ -3051,6 +3142,12 @@ pub fn update_native_fx(
     params: crate::fx_engine::NativeFxParams,
 ) {
     state.fx.update_params(params);
+}
+
+/// FX ON/OFF from a wheel button, the voice or a menu: reaches the engine even while the overlay is hidden.
+#[tauri::command]
+pub fn fx_set_enabled(state: State<'_, AppState>, enabled: bool) {
+    state.fx.set_enabled(enabled);
 }
 
 #[tauri::command]

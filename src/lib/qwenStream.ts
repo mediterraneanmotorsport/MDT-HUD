@@ -18,8 +18,15 @@ function decodePcm16(b64: string): Float32Array {
   return out;
 }
 
+let nextStreamId = 1;
+/** No audio after this long: the phrase is given up (server stuck or busy). */
+const FIRST_AUDIO_TIMEOUT_MS = 15000;
+/** A phrase is never waited for longer than this, even if pieces keep trickling in. */
+const WHOLE_PHRASE_TIMEOUT_MS = 45000;
+
 /** One phrase arriving piece by piece. Pieces are kept, so a late listener can replay them. */
 export class QwenAudioStream {
+  readonly id = nextStreamId++;
   sampleRate = 24000;
   readonly pieces: Float32Array[] = [];
   finished = false;
@@ -54,9 +61,26 @@ export class QwenAudioStream {
       }
     };
 
-    this.done = invoke<void>("stream_qwen3_tts", { ...args, onEvent: channel })
+    // Never wait forever: a stuck server must not leave the radio (and the talk button) hanging.
+    const firstTimer = setTimeout(() => {
+      if (this.pieces.length === 0) {
+        failFirst(new Error("Qwen3-TTS no respondió a tiempo."));
+        this.cancel();
+      }
+    }, FIRST_AUDIO_TIMEOUT_MS);
+    const wholeTimer = setTimeout(() => this.cancel(), WHOLE_PHRASE_TIMEOUT_MS);
+    this.giveUp = () => {
+      gotEnd();
+      failFirst(new Error("Frase cancelada."));
+    };
+
+    this.done = invoke<void>("stream_qwen3_tts", { ...args, streamId: this.id, onEvent: channel })
       // Channel messages may still be in flight when the command returns: wait for "end".
       .then(() => Promise.race([ended, new Promise<void>((r) => setTimeout(r, 3000))]))
+      .finally(() => {
+        clearTimeout(firstTimer);
+        clearTimeout(wholeTimer);
+      })
       .then(
         () => {
           this.finished = true;
@@ -72,6 +96,17 @@ export class QwenAudioStream {
       );
     this.done.catch(() => {});
     this.firstAudio.catch(() => {});
+  }
+
+  private giveUp: () => void = () => {};
+  cancelled = false;
+
+  /** Stops generating this phrase (nobody will play it): the server moves on to the next one. */
+  cancel() {
+    if (this.cancelled || this.finished) return;
+    this.cancelled = true;
+    this.giveUp();
+    void invoke("cancel_qwen3_stream", { streamId: this.id }).catch(() => {});
   }
 
   /** Called on every new piece and once at the end. Returns the unsubscribe function. */
@@ -129,15 +164,22 @@ export class PcmStreamPlayer {
   private sources = new Set<AudioBufferSourceNode>();
   private unsubscribe: (() => void) | null = null;
   private stopped = false;
+  /** Ends the pending play() promise (also when stopped: whoever awaits it must go on). */
+  private settle: (() => void) | null = null;
 
   constructor(
     private ctx: AudioContext,
     private output: AudioNode,
   ) {}
 
-  /** Resolves when the whole phrase has been played (never, if stop() is called first). */
+  /** Resolves when the whole phrase has been played, or as soon as stop() is called. */
   play(stream: QwenAudioStream): Promise<void> {
-    return new Promise<void>((resolve) => {
+    return new Promise<void>((done) => {
+      const resolve = () => {
+        this.settle = null;
+        done();
+      };
+      this.settle = resolve;
       let next = this.ctx.currentTime + 0.06;
       let scheduled = 0;
       const maybeDone = () => {
@@ -188,5 +230,6 @@ export class PcmStreamPlayer {
       } catch {}
     }
     this.sources.clear();
+    this.settle?.();
   }
 }

@@ -112,7 +112,9 @@ impl Tracker {
             {
                 // GTK can reset input regions when the client is resized.
                 let state = app.state::<crate::AppState>();
-                let editing = state.edit_mode.load(std::sync::atomic::Ordering::Acquire);
+                let editing = state.edit_mode.load(std::sync::atomic::Ordering::Acquire)
+                    || state.fx_editor_mode.load(std::sync::atomic::Ordering::Acquire)
+                    || state.quick_menu_mode.load(std::sync::atomic::Ordering::Acquire);
                 let broadcast = state.shared.broadcast_mode.load(std::sync::atomic::Ordering::Acquire);
                 let _ = window.set_ignore_cursor_events(!editing && !broadcast);
                 self.previous = Some(bounds);

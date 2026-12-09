@@ -10,7 +10,7 @@ export interface RankedLap {
   s3: number;
 }
 
-export type SettingsTab = "general" | "spotter" | "ai" | "controls" | "integrations" | "all";
+export type SettingsTab = "general" | "spotter" | "ai" | "controls" | "devices" | "integrations" | "all";
 
 export type Page = "live" | "livestream" | "overlays" | "dashstudio" | "fx" | "sessions" | "analysis" | "records" | "rankings" | "schedule" | "settings";
 

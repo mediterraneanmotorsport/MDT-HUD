@@ -11,6 +11,9 @@ mod engine;
 pub mod audio3d_engine;
 pub mod dlssnr_amd;
 pub mod nr_nvidia;
+pub mod llm_local;
+pub mod start_log;
+pub mod haptics;
 pub mod amf_frc;
 pub mod veyra_dx12;
 pub mod fg_worker;
@@ -35,6 +38,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static LAST_FX_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_FX_EDITOR_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_QUICK_MENU_MS: AtomicU64 = AtomicU64::new(0);
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -68,6 +72,15 @@ pub fn trigger_fx_editor(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let enabled = !state.fx_editor_mode.load(Ordering::Acquire);
     commands::apply_fx_editor_mode(app, enabled);
+}
+
+pub fn trigger_quick_menu(app: &tauri::AppHandle) {
+    if !debounce_hit(&LAST_QUICK_MENU_MS, 250) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let enabled = !state.quick_menu_mode.load(Ordering::Acquire);
+    commands::apply_quick_menu_mode(app, enabled);
 }
 
 #[cfg(target_os = "windows")]
@@ -140,6 +153,7 @@ fn spawn_fx_hotkey_poller(app: tauri::AppHandle) {
         .spawn(move || {
             let mut prev_tog_down = false;
             let mut prev_ed_down = false;
+            let mut prev_qm_down = false;
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(30));
                 let sc_map = {
@@ -176,6 +190,17 @@ fn spawn_fx_hotkey_poller(app: tauri::AppHandle) {
                     } else {
                         prev_ed_down = false;
                     }
+
+                    if let Some((c, s, a, vk)) = parse_vk_combo(&sc_map.quick_menu) {
+                        let key_down = (GetAsyncKeyState(vk) as u16 & 0x8000) != 0;
+                        let matched = key_down && ctrl_down == c && shift_down == s && alt_down == a;
+                        if matched && !prev_qm_down {
+                            trigger_quick_menu(&app);
+                        }
+                        prev_qm_down = matched;
+                    } else {
+                        prev_qm_down = false;
+                    }
                 }
             }
         })
@@ -204,6 +229,8 @@ pub struct AppShortcuts {
     pub fx_editor: String,
     #[serde(default = "default_fx_toggle_sc", alias = "fxToggle")]
     pub fx_toggle: String,
+    #[serde(default = "default_quick_menu_sc", alias = "quickMenu")]
+    pub quick_menu: String,
 }
 
 fn default_edit_mode_sc() -> String { "Ctrl+Shift+F9".into() }
@@ -214,6 +241,7 @@ fn default_toggle_broadcast_sc() -> String { "Ctrl+Shift+F6".into() }
 fn default_reset_focus_sc() -> String { "Ctrl+Shift+F5".into() }
 fn default_fx_editor_sc() -> String { "Ctrl+Shift+F4".into() }
 fn default_fx_toggle_sc() -> String { "F9".into() }
+fn default_quick_menu_sc() -> String { "Ctrl+Shift+F3".into() }
 
 impl Default for AppShortcuts {
     fn default() -> Self {
@@ -226,6 +254,7 @@ impl Default for AppShortcuts {
             reset_focus: default_reset_focus_sc(),
             fx_editor: default_fx_editor_sc(),
             fx_toggle: default_fx_toggle_sc(),
+            quick_menu: default_quick_menu_sc(),
         }
     }
 }
@@ -264,6 +293,7 @@ pub fn update_global_shortcuts(app: &tauri::AppHandle, shortcuts: &AppShortcuts)
         &shortcuts.reset_focus,
         &shortcuts.fx_editor,
         &shortcuts.fx_toggle,
+        &shortcuts.quick_menu,
     ];
     for s in sc_list {
         let trimmed = s.trim();
@@ -285,6 +315,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub edit_mode: AtomicBool,
     pub fx_editor_mode: AtomicBool,
+    /// In-game quick settings menu open (the overlay takes clicks and keys).
+    pub quick_menu_mode: AtomicBool,
     pub overlay_visible: AtomicBool,
     /// Created on first use by the companion's widget previews.
     pub preview: Mutex<Option<engine::PreviewSim>>,
@@ -505,6 +537,12 @@ pub fn run() {
                             return;
                         }
                     }
+                    if let Ok(qm_sc) = sc_map.quick_menu.parse::<Shortcut>() {
+                        if shortcut == &qm_sc {
+                            trigger_quick_menu(app);
+                            return;
+                        }
+                    }
                     if let Ok(fx_tog_sc) = sc_map.fx_toggle.parse::<Shortcut>() {
                         if shortcut == &fx_tog_sc {
                             trigger_fx_toggle(app);
@@ -591,6 +629,7 @@ pub fn run() {
                 data_dir,
                 edit_mode: AtomicBool::new(false),
                 fx_editor_mode: AtomicBool::new(false),
+                quick_menu_mode: AtomicBool::new(false),
                 overlay_visible: AtomicBool::new(true),
                 preview: Mutex::new(None),
                 uploads: uploads.clone(),
@@ -730,6 +769,7 @@ pub fn run() {
             commands::open_mobile_firewall,
             commands::set_edit_mode,
             commands::set_fx_editor_mode,
+            commands::set_quick_menu_mode,
             commands::set_overlay_visible,
             commands::set_demo_mode,
             commands::list_monitors,
@@ -798,7 +838,9 @@ pub fn run() {
             app_close_finish,
             commands::synthesize_qwen3_tts,
             commands::stream_qwen3_tts,
+            commands::cancel_qwen3_stream,
             commands::update_native_fx,
+            commands::fx_set_enabled,
             commands::get_native_fx_status,
             commands::load_native_fx_lut,
             commands::clear_native_fx_lut,
@@ -815,6 +857,17 @@ pub fn run() {
             commands::update_dlssnr_config,
             commands::open_dlssnr_folder,
             commands::pick_nvngx_dll,
+            llm_local::llm_local_status,
+            llm_local::llm_local_install,
+            llm_local::llm_local_remove,
+            llm_local::llm_local_ensure,
+            llm_local::llm_local_stop,
+            llm_local::intent_classify,
+            haptics::haptics_config,
+            haptics::haptics_status,
+            haptics::haptics_test,
+            haptics::haptics_event,
+            haptics::haptics_ports,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

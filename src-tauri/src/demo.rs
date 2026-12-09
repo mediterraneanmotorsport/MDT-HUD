@@ -365,6 +365,7 @@ impl DemoSim {
             ignition: 1,
             anti_stall: false,
             ffb: (steering * 1.6).clamp(-1.0, 1.0),
+            accel_vert: 0.0,
             overheating: false,
             detached: false,
             dents: [0, 0, 1, 0, 0, 0, 0, 2],

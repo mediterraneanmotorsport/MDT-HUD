@@ -4,6 +4,8 @@
   import { classColor, lapTime } from "../../lib/format";
   import { useLive } from "../../lib/live.svelte";
   import CarLogo from "../CarLogo.svelte";
+  import TvDriverCard from "./TvDriverCard.svelte";
+  import { config } from "../../lib/config.svelte";
 
   const live = useLive();
 
@@ -13,6 +15,9 @@
   const displaySeconds = $derived(Number(opts.displaySeconds ?? 6));
   const showLogo = $derived(opts.showLogo ?? true);
   const showStats = $derived(opts.showStats ?? true);
+  /** "tv": broadcast card in the team's colours; "classic": the original dark card. */
+  const cardStyle = $derived((opts.cardStyle as string) ?? "tv");
+  const tag = $derived(((opts.tag as string) ?? "ONBOARD").trim());
 
   let lastFocusedId = $state<number | null>(null);
   let visibleUntil = $state(0);
@@ -51,6 +56,7 @@
     if (!edit) return null;
     return {
       id: 51,
+      isPlayer: true,
       place: 2,
       classPlace: 2,
       driver: "Alessandro Pier Guidi",
@@ -71,7 +77,10 @@
   const show = $derived(Boolean(driver) && (edit || alwaysVisible || now < visibleUntil));
 </script>
 
-{#if show && driver}
+{#if show && driver && cardStyle === "tv"}
+  {@const mine = config.value.general.myCard}
+  <TvDriverCard {driver} {showLogo} {tag} design={mine?.enabled && driver.isPlayer ? mine : null} />
+{:else if show && driver}
   {@const cColor = classColor(driver.class)}
   {@const posDelta = driver.qualification > 0 ? driver.qualification - driver.place : 0}
   <div

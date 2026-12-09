@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.5.5](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.4...v1.5.5) (2026-12-09) - MDT IA, tarjetas de piloto TV, menú rápido y vibración en el asiento
+
+### Novedades
+* **MDT IA (ingeniero que entiende tus palabras)**: un modelo propio y ligero (470 MB, funciona en el procesador, sin usar la gráfica) que entiende la pregunta aunque no uses las palabras exactas. Las respuestas se calculan en el momento con los datos reales de la sesión. Se descarga desde Ajustes › Ingeniero.
+* **Preguntas de ingeniero profesional**: «¿en qué posición salgo si entro ahora?» tiene en cuenta el tiempo que se pierde en el pit lane (medido en cada circuito), la parada, el tráfico al salir y la diferencia con parar en la vuelta siguiente.
+* **Menú rápido en el juego (Ctrl+Shift+F3)**: un menú tipo videojuego sobre el juego con lo importante ordenado por apartados (HUD, radio, sonidos, vibración, imagen y retransmisión). Se maneja con teclado, ratón o mando.
+* **Tarjetas de piloto estilo TV**: la tarjeta del onboard con el degradado de cada equipo o marca, como en las retransmisiones del WEC. Los avisos de vuelta rápida, líder, podio, boxes, FCY y el nuevo aviso de **adelantamiento** usan el mismo estilo.
+* **Mi tarjeta**: diseña la tuya (colores, textura, logo, tu foto con tamaño y posición, textos) en Ajustes › General.
+* **Vibración en el asiento (experimental)**: Next Level Racing HF8 / HF8 Pro por USB, con los 8 motores (motor, cambios, ABS, TC, pianos, baches, bloqueos, derrapes, golpes y coche al lado). En Ajustes › Dispositivos solo aparecen los dispositivos conectados.
+
+### Correcciones
+* **Botón para hablar**: ya no se queda bloqueado. Si un aviso del spotter cortaba la respuesta del ingeniero, el botón dejaba de responder hasta reiniciar la app.
+* **Prioridad de la radio**: al pulsar el botón para hablar, el spotter se calla y no habla hasta que oyes la respuesta.
+* **Avisos atrasados**: los mensajes que tardan demasiado en generarse se descartan en lugar de sonar todos seguidos con datos viejos.
+* **Menú de boxes**: cambiar la parada con el menú del propio juego ya no se deshace. MDT sigue al juego y muestra su página de boxes.
+* **Semáforo de salida**: suena al ponerse verde también en las salidas lanzadas (LMU pasa de la formación al verde sin cuenta atrás), y los pitidos de luces rojas solo en la cuenta atrás de las salidas paradas.
+* **Respuestas largas**: ya no se cortan; se dicen por frases.
+* **Atajo de los FX (teclado, volante y voz)**: enciende y apaga el efecto también con el HUD oculto.
+* **Voces MDT-QWEN**: una recarga de voces fallida ya no deja la radio sin voz, y tras actualizar se reinicia el servidor de voz antiguo.
+
 ## [1.5.4](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.3...v1.5.4) (2026-12-09) - DLSS 5 en NVIDIA (experimental), FX en grabaciones y animación de apertura
 
 ### Novedades

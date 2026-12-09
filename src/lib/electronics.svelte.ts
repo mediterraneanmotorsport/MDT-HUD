@@ -9,7 +9,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, isNativeTauri } from "./api";
 import { config, saveConfig } from "./config.svelte";
 import { ELEC_LABELS, type ElecId, type ElecOrder } from "./elecVoice";
-import { LMU_REACTION_MS, pitMenu, type PitNav } from "./pitMenu.svelte";
+import { LMU_REACTION_MS, mfdFollow, pitMenu, type PitNav } from "./pitMenu.svelte";
 import type { Player, Snapshot } from "./types";
 
 /** Presses closer than this to the previous one are the repeats of a held button. */
@@ -133,13 +133,14 @@ class ElectronicsController {
   }
 
   /**
-   * After a wheel press on the pit page: if LMU's hidden MFD was on its electronics page and changed
-   * something there, presses the opposite key to put it back. Returns true if it did.
+   * After a wheel press on another MDT page: if LMU's MFD was on its electronics page and changed
+   * something there, the driver is using the game's menu: keep it and show MDT's electronics page.
+   * Returns true if it did. (It used to press the opposite key, which fought the driver.)
    */
-  async undoLmuChange(pressAt: number): Promise<boolean> {
-    const changed = this.changedSince(pressAt);
-    for (const c of changed) await this.press(c.id, -c.dir).catch(() => {});
-    return changed.length > 0;
+  async followLmuChange(pressAt: number): Promise<boolean> {
+    if (!this.changedSince(pressAt).length) return false;
+    mfdFollow.go("elecctl");
+    return true;
   }
 
   /** Reads which actions have a keyboard key in LMU (cached for 10 s unless forced). */
@@ -203,8 +204,8 @@ class ElectronicsController {
     if (!firstOfHold && this.lmuDrives === true) return;
     if (!firstOfHold && this.lmuDrives === false) {
       await this.press(id, d).catch(() => {});
-      // LMU's pit page may be taking every repeat too: keep putting it back.
-      setTimeout(() => void pitMenu.undoLmuChange(this.pitGuard), LMU_REACTION_MS);
+      // LMU's pit page may be taking the repeats: then follow the game there.
+      setTimeout(() => void pitMenu.followLmuChange(this.pitGuard), LMU_REACTION_MS);
       return;
     }
     await sleep(LMU_REACTION_MS);
@@ -215,8 +216,13 @@ class ElectronicsController {
       if (this.rows(p).some((r) => r.id === changed[0].id)) this.cursor = changed[0].id;
       return;
     }
+    // LMU's MFD was on its pit page and the press changed the stop there: the driver is setting up
+    // the stop in the game, so keep it and follow to the pit page instead of pressing a key.
+    if (await pitMenu.followLmuChange(this.pitGuard)) {
+      this.lmuDrives = null;
+      return;
+    }
     this.lmuDrives = false;
-    await pitMenu.undoLmuChange(this.pitGuard);
     await this.press(id, d).catch(() => {});
   }
 

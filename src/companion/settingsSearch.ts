@@ -39,6 +39,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { title: "Atajos de teclado globales", where: C, keys: "atajos teclado combinacion ctrl shift hotkeys shortcuts teclas", tab: "controls" },
   { title: "Modo edición del HUD", where: `${C} › Atajos`, keys: "editar mover widgets arrastrar ctrl shift f9", tab: "controls" },
   { title: "Modo HUD limpio", where: `${C} › Atajos`, keys: "panico limpio f10 esencial ocultar widgets", tab: "controls" },
+  { title: "Menú rápido en el juego", where: `${C} › Atajos`, keys: "menu rapido pausa juego videojuego ctrl shift f3 ajustes overlay mando", tab: "controls" },
   { title: "Electrónica del coche (teclas de LMU)", where: C, keys: "preparar teclas tc abs mapa motor reparto frenos migracion regeneracion barras electronica keyboard", tab: "controls" },
 
   // ---- Ingeniero IA ----
@@ -49,7 +50,9 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { title: "MDT-QWEN · Servidor", where: `${AI} › Voz`, keys: "qwen gpu cuda rocm clonar voz servidor instalar", tab: "ai", find: "MDT-QWEN · Servidor" },
   { title: "Exportar / importar voz", where: `${AI} › Voz`, keys: "exportar importar voz paquete mdtvoice compartir audios cache", tab: "ai", find: "Exportar voz" },
   { title: "Efecto de radio", where: `${AI} › Voz`, keys: "efecto radio filtro sonido wec f1 walkie", tab: "ai", find: "Efecto de Radio" },
-  { title: "Cerebro IA", where: AI, keys: "cerebro llm ollama lm studio modelo inteligencia", tab: "ai", find: "CEREBRO IA" },
+  { title: "Mi tarjeta de piloto", where: `${G} › Mi tarjeta`, keys: "tarjeta piloto onboard lower third colores logo foto dorsal broadcast tv", tab: "general", section: "settings-mycard", find: "Mi tarjeta de piloto" },
+  { title: "Vibración en el asiento (HF8)", where: "Ajustes › Dispositivos", keys: "vibracion asiento hf8 next level racing haptico bass shaker motores dispositivos", tab: "devices", find: "Vibración en el asiento" },
+  { title: "Cerebro IA", where: AI, keys: "cerebro llm ollama lm studio modelo inteligencia mdt ia preguntas qwen", tab: "ai", find: "CEREBRO IA" },
   { title: "Personalidad del ingeniero", where: AI, keys: "personalidad estilo ingeniero motivador estratega showman", tab: "ai", find: "Personalidad" },
   { title: "Dispositivos de audio (micrófono y salida)", where: AI, keys: "micro microfono auriculares altavoces salida entrada audio sonido", tab: "ai", find: "Dispositivos de Audio" },
   { title: "Reconocimiento de voz", where: `${AI} › Audio`, keys: "whisper transcripcion entender voz reconocimiento probar micro alta precision modelo small", tab: "ai", find: "Reconocimiento de voz" },

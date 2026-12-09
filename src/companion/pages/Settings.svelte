@@ -42,6 +42,9 @@
   import { audioDevices } from "../../lib/audioDevices.svelte";
   import Toggle from "../components/Toggle.svelte";
   import VoiceRecognitionCard from "../components/VoiceRecognitionCard.svelte";
+  import MdtIaCard from "../components/MdtIaCard.svelte";
+  import HapticsCard from "../components/HapticsCard.svelte";
+  import MyCardEditor from "../components/MyCardEditor.svelte";
   import ControlsSettings from "../components/ControlsSettings.svelte";
   import FxSection from "../components/FxSection.svelte";
   import SettingsSearch from "../components/SettingsSearch.svelte";
@@ -327,6 +330,7 @@
     {#each [
       { id: "general", label: "⚙️ General" },
       { id: "controls", label: "🎮 Volante y teclado" },
+      { id: "devices", label: "🪑 Dispositivos (experimental)" },
       { id: "ai", label: "🧠 Ingeniero IA (MDT-QWEN)" },
       { id: "spotter", label: "🎙️ Spotter de Voz" },
       { id: "integrations", label: "🌐 Discord y Directo" },
@@ -1454,8 +1458,9 @@
                 }}
               >
                 <option value="local_rules"
-                  >Motor Integrado MDT (incluido, sin programas extra)</option
+                  >Frases programadas (incluido, sin descargas)</option
                 >
+                <option value="mdt_ia">🧠 MDT IA (entiende cualquier pregunta)</option>
                 <option value="ollama">Ollama Local (LLM libre en tu PC)</option
                 >
                 <option value="lmstudio">LM Studio / OpenAI Local</option>
@@ -1511,7 +1516,9 @@
             </div>
           </div>
 
-          {#if ai.brainMode !== "local_rules"}
+          {#if ai.brainMode === "mdt_ia"}
+            <MdtIaCard />
+          {:else if ai.brainMode !== "local_rules"}
             <div class="grid gap-3 sm:grid-cols-2">
               <label class="flex flex-col gap-1 text-xs">
                 <span class="text-muted">Endpoint local</span>
@@ -2109,8 +2116,21 @@
   <ControlsSettings />
   {/if}
 
+  {#if nav.settingsTab === "devices" || nav.settingsTab === "all"}
+  <div id="settings-devices" class="mb-6 flex flex-col gap-3">
+    <div class="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      🧪 <b>Fase experimental.</b> El control de dispositivos (asiento HF8…) es nuevo y aún se está probando: si algo no
+      responde como esperas, apágalo aquí y cuéntanoslo.
+    </div>
+    <HapticsCard />
+  </div>
+  {/if}
+
   {#if nav.settingsTab === "general" || nav.settingsTab === "all"}
   <div class="flex flex-col gap-3">
+  <FxSection id="settings-mycard" title="🪪 Mi tarjeta de piloto" subtitle="Tu tarjeta de estilo TV: colores, textura, logo, foto y textos">
+    <MyCardEditor />
+  </FxSection>
   <FxSection id="settings-look" title="🎨 Aspecto del HUD" subtitle="Tema y colores, unidades, monitor, compañeros de equipo, modo noche y luces" defaultOpen>
     <div class="-mx-4 -mt-3.5 -mb-4 divide-y divide-line text-sm">
       <div class="flex items-center justify-between gap-6 p-4">
@@ -2518,6 +2538,7 @@
             { key: "liveMicWaveform", title: "Ondas Reales del Micrófono (PTT)", desc: "Las barras del Team Radio reaccionan al volumen real de tu voz al hablar." },
             { key: "pitStopLiveAnim", title: "Animación de Pit Stop en Vivo", desc: "Panel con crono parado, cambio de las 4 ruedas y barra de repostaje/VE." },
             { key: "startLightsAnim", title: "Semáforo de Salida TV (5 Luces)", desc: "Barra superior sincronizada con las luces rojas y el apagado de salida." },
+            { key: "tvEventCards", title: "Avisos de retransmisión estilo TV", desc: "Vuelta rápida, podio, boxes, FCY y adelantamientos como tarjeta TV con los colores de tu equipo (o tu tarjeta personalizada)." },
             { key: "absTcLockupPulse", title: "Pulso ABS / TC / Bloqueo", desc: "Destello reactivo en las ruedas y chips cuando actúa el ABS o el TC." },
             { key: "liftAndCoastAnim", title: "Animación Lift & Coast Dinámica", desc: "Aviso luminoso animado en el Dashboard al entrar en zona de levantar el pie." },
             { key: "dayNightTransition", title: "Transición Día → Atardecer → Noche", desc: "Brillo ambiental suave en el HUD adaptado a la hora del circuito." },
@@ -2544,6 +2565,7 @@
                       liveMicWaveform: true,
                       pitStopLiveAnim: true,
                       startLightsAnim: true,
+                      tvEventCards: true,
                       absTcLockupPulse: true,
                       liftAndCoastAnim: true,
                       dayNightTransition: true,

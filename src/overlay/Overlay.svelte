@@ -14,6 +14,7 @@
   import Logo from "../lib/Logo.svelte";
   import EditStudioDrawer from "./EditStudioDrawer.svelte";
   import FxOverlayEditor from "./FxOverlayEditor.svelte";
+  import QuickMenu from "./QuickMenu.svelte";
   import PerfHudOverlay from "./PerfHudOverlay.svelte";
   import BroadcastAlertToast from "./BroadcastAlertToast.svelte";
   import OnboardFxLayer from "./OnboardFxLayer.svelte";
@@ -35,6 +36,7 @@
   let selectedWidgetId = $state<string | null>(null);
   let studioDrawerMode = $state<"widget" | "theme" | null>(null);
   let fxEditorOpen = $state(false);
+  let quickMenuOpen = $state(false);
   let panicMode = $state(false);
   let toolbarOffsetX = $state(0);
   let toolbarOffsetY = $state(0);
@@ -97,6 +99,23 @@
         return;
       }
     }
+
+    // Quick menu (browser fallback; the desktop app opens it from the global shortcut)
+    if (!isNativeTauri()) {
+      const qm = (config.value.general.shortcuts?.quickMenu || "Ctrl+Shift+F3").toLowerCase().split("+");
+      const key = qm[qm.length - 1];
+      if (
+        e.key.toLowerCase() === key &&
+        e.ctrlKey === qm.includes("ctrl") &&
+        e.shiftKey === qm.includes("shift") &&
+        e.altKey === qm.includes("alt")
+      ) {
+        e.preventDefault();
+        quickMenuOpen = !quickMenuOpen;
+        return;
+      }
+    }
+    if (quickMenuOpen) return;
 
     // Close In-Game FX Editor on Escape
     if (fxEditorOpen && e.key === "Escape") {
@@ -175,6 +194,7 @@
     let unlistenEntry: (() => void) | null = null;
     let unlistenFxEd: (() => void) | null = null;
     let unlistenFxTog: (() => void) | null = null;
+    let unlistenQuick: (() => void) | null = null;
     if (isNativeTauri()) {
       void listen("panic-mode-toggle", () => {
         panicMode = !panicMode;
@@ -188,6 +208,11 @@
         fxEditorOpen = Boolean(ev.payload);
       }).then((fn) => {
         unlistenFxEd = fn;
+      });
+      void listen<boolean>("quick-menu-mode", (ev) => {
+        quickMenuOpen = Boolean(ev.payload);
+      }).then((fn) => {
+        unlistenQuick = fn;
       });
       void listen<boolean>("shortcut-toggle-fx", (ev) => {
         const nextEnabled = typeof ev.payload === "boolean"
@@ -207,6 +232,7 @@
       unlistenEntry?.();
       unlistenFxEd?.();
       unlistenFxTog?.();
+      unlistenQuick?.();
     };
   });
 
@@ -576,8 +602,10 @@
   {/if}
 {/if}
 
+<!-- Always mounted: it is what passes the FX settings to the engine, also while the HUD is hidden. -->
+<OnboardFxLayer snap={live.snap} {edit} {trackOk} {focusOk} active={show} />
+
 {#if show}
-  <OnboardFxLayer snap={live.snap} {edit} {trackOk} {focusOk} />
   {@const tod = live.snap?.session?.timeOfDay ?? 43200}
   {@const dayPhase =
     !(config.value.general.animations?.dayNightTransition ?? true)
@@ -634,6 +662,10 @@
 
 {#if fxEditorOpen}
   <FxOverlayEditor onClose={() => (fxEditorOpen = false)} />
+{/if}
+
+{#if quickMenuOpen && !edit}
+  <QuickMenu panic={panicMode} onPanic={(v) => (panicMode = v)} onClose={() => (quickMenuOpen = false)} />
 {/if}
 
 <PerfHudOverlay />

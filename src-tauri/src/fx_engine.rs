@@ -577,6 +577,14 @@ impl FxEngineHandle {
         false
     }
 
+    /// Turns native FX ON/OFF directly (wheel button, voice, quick menu), without waiting for the
+    /// overlay to push the whole parameter set.
+    pub fn set_enabled(&self, on: bool) {
+        if let Ok(mut g) = self.params.lock() {
+            g.enabled = on;
+        }
+    }
+
     pub fn set_overlay_hwnd(&self, hwnd: isize) {
         if let Ok(mut g) = self.overlay_hwnd.lock() {
             *g = hwnd;

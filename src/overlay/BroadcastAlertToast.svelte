@@ -5,18 +5,22 @@
   import { isNativeTauri } from "../lib/api";
   import { config } from "../lib/config.svelte";
   import { lapTime } from "../lib/format";
-  import type { Snapshot } from "../lib/types";
+  import type { Snapshot, Vehicle } from "../lib/types";
+  import TvDriverCard from "./widgets/TvDriverCard.svelte";
 
   let { snap, edit }: { snap: Snapshot | null; edit: boolean } = $props();
 
   interface TvAlert {
     id: number;
-    kind: "fastest" | "podium" | "pit" | "fcy";
+    kind: "fastest" | "podium" | "pit" | "fcy" | "overtake";
     kicker: string;
     title: string;
     subtitle: string;
     badge: string;
     accent: string;
+    /** TV card: the car it is about (team colours) and the tag on its tab. */
+    car?: Vehicle | null;
+    tag?: string;
   }
 
   interface CheckeredBanner {
@@ -64,6 +68,8 @@
   let startLightsTimer: ReturnType<typeof setTimeout> | null = null;
   let startLightsTestInterval: ReturnType<typeof setInterval> | null = null;
   let prevStartLight = 0;
+  let prevPhase = -1;
+  let lightsOutAt = 0;
 
   // #7 Penalty Alert state
   let penaltyTest = $state<PenaltyAlertState | null>(null);
@@ -102,6 +108,16 @@
   let lastInPits: boolean | null = null;
   let lastFcy = false;
   let sessionKey = "";
+  let lastOvertakeAt = 0;
+
+  const tvCards = $derived(config.value.general.animations?.tvEventCards ?? true);
+  /** The driver's own card design, when they made one. */
+  const myDesign = $derived(config.value.general.myCard?.enabled ? config.value.general.myCard : null);
+  /** Full Course Yellow card: yellow, dark text, no team. */
+  const FCY_DESIGN = {
+    enabled: true, from: "#ffd400", to: "#b38f00", accent: "#111111", tagColor: "#111111", textColor: "dark" as const,
+    pattern: "chevrons" as const, logo: "mdt" as const, logoImage: "", photo: "", name: "", team: "", number: "FCY", tag: "",
+  };
 
   function showAlert(alert: Omit<TvAlert, "id">, durationMs = 5200) {
     if (!(config.value.general.broadcastAlerts ?? true)) return;
@@ -296,13 +312,20 @@
     if ((config.value.general.animations?.startLightsAnim ?? true) && !startLightsTestInterval) {
       const total = Math.max(5, Math.min(6, s.numRedLights || 5));
       const sl = s.startLight || 0;
-      if (sl >= 1 && sl <= total) {
+      const greenNow = s.kind === "race" && s.phase === 5 && (prevPhase === 3 || prevPhase === 4);
+      // Red lights only in the countdown (phase 4), not when the formation lap begins.
+      if (s.phase === 4 && sl >= 1 && sl <= total) {
         if (startLightsTimer) {
           clearTimeout(startLightsTimer);
           startLightsTimer = null;
         }
         startLights = { total, lit: sl, lightsOut: false };
-      } else if (prevStartLight >= 1 && prevStartLight <= total && (sl === 0 || sl > total)) {
+      } else if (
+        (s.phase >= 4 && prevStartLight >= 1 && prevStartLight <= total && (sl === 0 || sl > total)) ||
+        (greenNow && Date.now() - lightsOutAt > 15_000)
+      ) {
+        // Lights out, or the race going green (rolling start): the real start.
+        lightsOutAt = Date.now();
         startLights = { total, lit: 0, lightsOut: true };
         if (startLightsTimer) clearTimeout(startLightsTimer);
         startLightsTimer = setTimeout(() => {
@@ -311,6 +334,9 @@
         }, 1700);
       }
       prevStartLight = sl;
+      prevPhase = s.phase;
+    } else {
+      prevPhase = s.phase;
     }
 
     // #4 Cinematic Checkered Flag / Victory / Podium Top Banner
@@ -406,6 +432,8 @@
         subtitle: isPurple ? "RÉCORD ABSOLUTO DE CATEGORÍA" : "NUEVA MARCA PERSONAL",
         badge: lapTime(sb),
         accent: isPurple ? "#a855f7" : "#10b981",
+        car: me,
+        tag: isPurple ? "VUELTA RÁPIDA" : "MEJOR VUELTA",
       });
     }
     if (sb > 10) lastSessionBest = sb;
@@ -419,7 +447,30 @@
         subtitle: curPos === 1 ? "ASALTO AL LIDERATO EN PISTA" : `ADELANTAMIENTO HACIA P${curPos}`,
         badge: `P${curPos}`,
         accent: "#f59e0b",
+        car: me,
+        tag: curPos === 1 ? "LÍDER" : "PODIO",
       });
+    } else if (
+      // Any other place gained on track: name the car just passed (now right behind, close).
+      s.kind === "race" && p.lapNumber >= 1 && !p.inPits && lastPlace != null && curPos > 3 && curPos < lastPlace &&
+      Date.now() - lastOvertakeAt > 6000 && me
+    ) {
+      const passed = snap.vehicles.find(
+        (v) => !v.isPlayer && v.class === me.class && v.classPlace === curPos + 1 && !v.inPits && v.lapsBehindNext === 0 && v.timeBehindNext < 2.5,
+      );
+      if (passed) {
+        lastOvertakeAt = Date.now();
+        showAlert({
+          kind: "overtake",
+          kicker: `ADELANTAMIENTO · ${cls}`,
+          title: `${num} ${drv}`.trim(),
+          subtitle: `ADELANTA A #${passed.number || passed.id} ${passed.driver}`.toUpperCase(),
+          badge: `P${curPos}`,
+          accent: "#22c55e",
+          car: me,
+          tag: "ADELANTAMIENTO",
+        }, 4200);
+      }
     }
     if (curPos > 0) lastPlace = curPos;
 
@@ -432,6 +483,8 @@
         subtitle: "ENTRADA A CALLE DE BOXES · SERVICIO DE EQUIPO",
         badge: "BOX",
         accent: "#06b6d4",
+        car: me,
+        tag: "PIT STOP",
       });
     }
     lastInPits = p.inPits;
@@ -446,6 +499,8 @@
         subtitle: "VELOCIDAD LIMITADA A 80 KM/H · PROHIBIDO ADELANTAR",
         badge: "FCY",
         accent: "#eab308",
+        car: me,
+        tag: "BANDERA",
       });
     }
     lastFcy = isFcy;
@@ -637,7 +692,22 @@
   </div>
 {/if}
 
-{#if current}
+{#if current && tvCards && current.car}
+  {#key current.id}
+    <div class="pointer-events-none fixed inset-x-0 bottom-8 z-40 flex justify-center px-4">
+      <TvDriverCard
+        driver={current.car}
+        design={current.kind === "fcy" ? FCY_DESIGN : myDesign}
+        pill={{ text: current.kicker, color: current.accent }}
+        title={current.title.replace(/^#\S+\s+/, "")}
+        subtitle={current.subtitle}
+        tabText={current.kind === "fcy" ? "80 KM/H" : current.badge}
+        tag={current.tag ?? ""}
+        tagColor={current.accent}
+      />
+    </div>
+  {/key}
+{:else if current}
   <div class="pointer-events-none fixed inset-x-0 bottom-10 z-40 flex justify-center px-4">
     <div
       transition:fly={{ y: 36, duration: 320 }}

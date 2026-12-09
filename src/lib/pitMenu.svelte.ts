@@ -20,6 +20,13 @@ export type PitNav = "up" | "down" | "left" | "right";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Shows an MDT MFD page ("pitmenu", "elecctl"). Set by wheelControl (which imports this module, so
+ * it cannot be imported from here). Used when the driver changes something in LMU's own MFD: MDT
+ * follows the game to that page instead of undoing what the driver did.
+ */
+export const mfdFollow: { go: (page: string) => void } = { go: () => {} };
+
 /** How long after a wheel press LMU's own reaction is looked for. */
 export const LMU_REACTION_MS = 170;
 /** Presses closer than this to the previous one are the repeats of a held button. */
@@ -175,20 +182,16 @@ class PitMenuController {
   }
 
   /**
-   * After a wheel press on another MDT page: if LMU's hidden menu took the press (its MFD was on the
-   * pit page), puts the menu back as it was and returns true.
+   * After a wheel press on another MDT page: if LMU's own menu took the press (its MFD was on the
+   * pit page), the driver is setting up the stop in the game. MDT keeps that change and shows its
+   * pit page; returns true. (It used to put the menu back, which fought the driver.)
    */
-  async undoLmuChange(base: PitMenuEntry[]): Promise<boolean> {
+  async followLmuChange(base: PitMenuEntry[]): Promise<boolean> {
     if (!isNativeTauri() || !base.length) return false;
     const after = await invoke<PitMenuEntry[]>("lmu_pit_menu").catch(() => null);
-    if (!after) return false;
-    const changed = menuDiff(base, after);
-    if (!changed.length) return false;
-    const back = new Map(base.map((e) => [e["PMC Value"], e.currentSetting]));
-    const wheels = [PMC.tireFL, PMC.tireFR, PMC.tireRL, PMC.tireRR] as number[];
-    // TIRES is derived from the wheels: put the wheels back, not the summary.
-    const changes = changed.filter((c) => c !== PMC.tires || !changed.some((w) => wheels.includes(w))).map((c) => [c, back.get(c)!] as [number, number]);
-    await this.write(() => invoke<PitMenuEntry[]>("lmu_pit_menu_apply", { changes })).catch(() => {});
+    if (!after || !menuDiff(base, after).length) return false;
+    this.applyMenu(after);
+    mfdFollow.go("pitmenu");
     return true;
   }
 
@@ -236,11 +239,12 @@ class PitMenuController {
       return;
     }
     if (!firstOfHold && this.lmuDrives === false) {
-      // LMU's electronics page may be taking every repeat too: put it back.
-      setTimeout(() => void electronics.undoLmuChange(pressAt), LMU_REACTION_MS);
+      // LMU's electronics page may be taking the repeats: then follow the game there.
+      setTimeout(() => void electronics.followLmuChange(pressAt), LMU_REACTION_MS);
       return this.ownStep(entry, d);
     }
     const base = this.gameMenu;
+    let followed = false;
     const run = this.queue.then(async () => {
       await sleep(LMU_REACTION_MS);
       const after = await invoke<PitMenuEntry[]>("lmu_pit_menu").catch(() => null);
@@ -250,11 +254,13 @@ class PitMenuController {
         return;
       }
       this.lmuDrives = false;
-      // LMU's hidden MFD was on its electronics page and took the press there: undo it.
-      await electronics.undoLmuChange(pressAt);
+      // LMU's MFD was on its electronics page and the press changed something there: the driver
+      // is using the game's menu, so keep it and follow to the electronics page.
+      followed = await electronics.followLmuChange(pressAt);
+      if (followed) this.lmuDrives = null;
     });
     this.queue = run.catch(() => {});
-    return run.then(() => (this.lmuDrives === false ? this.ownStep(entry, d) : undefined));
+    return run.then(() => (this.lmuDrives === false && !followed ? this.ownStep(entry, d) : undefined));
   }
 
   private syncTimer: ReturnType<typeof setTimeout> | null = null;

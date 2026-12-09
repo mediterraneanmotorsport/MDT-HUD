@@ -47,6 +47,8 @@ export interface AppShortcutsConfig {
   toggleBroadcast: string;
   resetFocus: string;
   fxEditor: string;
+  /** In-game quick settings menu. */
+  quickMenu?: string;
 }
 
 export const DEFAULT_SHORTCUTS: AppShortcutsConfig = {
@@ -57,6 +59,7 @@ export const DEFAULT_SHORTCUTS: AppShortcutsConfig = {
   toggleBroadcast: "Ctrl+Shift+F6",
   resetFocus: "Ctrl+Shift+F5",
   fxEditor: "Ctrl+Shift+F4",
+  quickMenu: "Ctrl+Shift+F3",
 };
 
 export interface HudAnimationsConfig {
@@ -74,6 +77,8 @@ export interface HudAnimationsConfig {
   pitStopLiveAnim: boolean;
   /** Semáforo de Salida TV (5 Luces Rojas → Apagado) */
   startLightsAnim: boolean;
+  /** Avisos de retransmisión (vuelta rápida, podio, boxes, FCY, adelantamientos) con estilo de tarjeta TV en los colores del equipo */
+  tvEventCards?: boolean;
   /** Pulso de Bloqueo de Frenos / ABS / TC Activo */
   absTcLockupPulse: boolean;
   /** Animación dinámica de Lift & Coast */
@@ -98,6 +103,7 @@ export const DEFAULT_ANIMATIONS: HudAnimationsConfig = {
   liveMicWaveform: true,
   pitStopLiveAnim: true,
   startLightsAnim: true,
+  tvEventCards: true,
   absTcLockupPulse: true,
   liftAndCoastAnim: true,
   dayNightTransition: true,
@@ -939,6 +945,92 @@ export interface DlssNrConfig {
   nvidiaInterval?: number;
 }
 
+/** A driver's own broadcast card (TvDriverCard). Empty texts = the game's. */
+export interface CardDesign {
+  enabled: boolean;
+  from: string;
+  to: string;
+  accent: string;
+  tagColor: string;
+  textColor: "light" | "dark";
+  pattern: "stripes" | "carbon" | "chevrons" | "plain";
+  /** "brand" = the car make's logo, "mdt", "none", or "image" = logoImage. */
+  logo: "brand" | "mdt" | "none" | "image";
+  /** Data URLs (resized on upload). */
+  logoImage: string;
+  photo: string;
+  /** Photo height in px (the card is 92 px high; bigger sticks out of it). Default 92. */
+  photoSize?: number;
+  /** Photo left edge in px from the card's left (0–620). Default 230. */
+  photoX?: number;
+  /** Vertical shift in px: negative = up, out of the top of the card. Default 0. */
+  photoY?: number;
+  /** Fade the photo's sides into the card. Default on. */
+  photoFade?: boolean;
+  name: string;
+  team: string;
+  number: string;
+  tag: string;
+}
+
+/** Mediterranean Motorsport colours: blue into black, orange stripe, white text. */
+export const DEFAULT_MY_CARD: CardDesign = {
+  enabled: false,
+  from: "#0b4fd6",
+  to: "#05070c",
+  accent: "#ff7a00",
+  tagColor: "#ff7a00",
+  textColor: "light",
+  pattern: "stripes",
+  logo: "mdt",
+  logoImage: "",
+  photo: "",
+  name: "",
+  team: "Mediterranean Motorsport",
+  number: "",
+  tag: "ONBOARD",
+};
+
+/** Seat haptics: per-effect gains 0..1 and zone gains (thighs, buttocks, back, shoulders). */
+export interface HapticsConfig {
+  enabled: boolean;
+  /** "COM5"; empty = none. */
+  port: string;
+  master: number;
+  engine: number;
+  shift: number;
+  abs: number;
+  tc: number;
+  kerbs: number;
+  road: number;
+  slip: number;
+  slide: number;
+  impact: number;
+  gForce: number;
+  limiter: number;
+  spotter: number;
+  zones: [number, number, number, number];
+}
+
+export const DEFAULT_HAPTICS: HapticsConfig = {
+  enabled: false,
+  port: "",
+  master: 0.8,
+  engine: 0.35,
+  shift: 0.8,
+  abs: 0.7,
+  tc: 0.6,
+  kerbs: 0.8,
+  road: 0.5,
+  slip: 0.7,
+  slide: 0.5,
+  impact: 1,
+  gForce: 0.4,
+  limiter: 0.4,
+  spotter: 0.7,
+  zones: [1, 1, 1, 1],
+};
+
 export const DEFAULT_DLSS_NR: DlssNrConfig = {
   enabled: false,
   model: "CC_SMALL_FP8_OPTIMIZED",
@@ -1169,6 +1261,10 @@ export interface AppConfig {
     audio3d?: Audio3DConfig;
     /** DLSS 5 Neural Rendering en AMD RDNA4/RDNA3 vía Vulkan ACO (externo en MDT-FX) */
     dlssNr?: DlssNrConfig;
+    /** Seat haptics (Next Level Racing HF8) driven from the telemetry (src-tauri/src/haptics.rs). */
+    haptics?: HapticsConfig;
+    /** The driver's own TV card design, used when the camera is on the player. */
+    myCard?: CardDesign;
     /** Personalización visual global en vivo (#11): radio, grosor, desenfoque y textura */
     hudRadius?: number;
     hudBorderWidth?: number;
@@ -1254,7 +1350,8 @@ export interface AppConfig {
   };
   aiEngineer?: {
     enabled: boolean;
-    brainMode: "local_rules" | "ollama" | "lmstudio";
+    /** "mdt_ia": own model, downloaded from Ajustes and run locally (src-tauri/src/llm_local.rs). */
+    brainMode: "local_rules" | "mdt_ia" | "ollama" | "lmstudio";
     endpoint: string;
     model: string;
     personality: string;
@@ -2092,6 +2189,26 @@ export const WIDGETS: WidgetMeta[] = [
     description: "Gráfico inferior estilo WEC/F1 que aparece automáticamente al enfocar a cualquier piloto en Standings o Broadcast.",
     defaults: { enabled: false, x: 725, y: 890 },
     options: [
+      {
+        key: "cardStyle",
+        label: "Estilo de la tarjeta",
+        type: "select",
+        choices: [
+          { value: "tv", label: "TV (colores del equipo)" },
+          { value: "classic", label: "Clásica (oscura)" },
+        ],
+      },
+      {
+        key: "tag",
+        label: "Etiqueta bajo la tarjeta (estilo TV)",
+        type: "select",
+        choices: [
+          { value: "ONBOARD", label: "ONBOARD" },
+          { value: "EN DIRECTO", label: "EN DIRECTO" },
+          { value: "LIVE", label: "LIVE" },
+          { value: "", label: "Ninguna" },
+        ],
+      },
       { key: "alwaysVisible", label: "Mantener siempre visible (en lugar de auto-ocultar)", type: "boolean" },
       { key: "displaySeconds", label: "Segundos visible al cambiar de piloto", type: "number", min: 3, max: 15, step: 1 },
       { key: "showLogo", label: "Mostrar logo de marca del coche", type: "boolean" },
@@ -2102,6 +2219,8 @@ export const WIDGETS: WidgetMeta[] = [
       displaySeconds: 6,
       showLogo: true,
       showStats: true,
+      cardStyle: "tv",
+      tag: "ONBOARD",
     },
   },
   {
@@ -2248,6 +2367,8 @@ function defaults(): AppConfig {
       soundFx: { ...DEFAULT_SOUND_FX },
       audio3d: { ...DEFAULT_AUDIO3D },
       dlssNr: { ...DEFAULT_DLSS_NR },
+      haptics: { ...DEFAULT_HAPTICS, zones: [...DEFAULT_HAPTICS.zones] },
+      myCard: { ...DEFAULT_MY_CARD },
       hudRadius: 10,
       hudBorderWidth: 1,
       hudBlur: 0,
@@ -2339,6 +2460,8 @@ function merge(stored: any): AppConfig {
     soundFx: { ...DEFAULT_SOUND_FX, ...(stored.general?.soundFx ?? {}) },
     audio3d: { ...DEFAULT_AUDIO3D, ...(stored.general?.audio3d ?? {}) },
     dlssNr: { ...DEFAULT_DLSS_NR, ...(stored.general?.dlssNr ?? {}) },
+    haptics: { ...DEFAULT_HAPTICS, zones: [...DEFAULT_HAPTICS.zones], ...(stored.general?.haptics ?? {}) },
+    myCard: { ...DEFAULT_MY_CARD, ...(stored.general?.myCard ?? {}) },
   };
   if (general.theme !== "custom" && !(general.theme in HUD_THEMES)) {
     general.theme = "mdt-aura";

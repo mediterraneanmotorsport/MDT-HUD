@@ -2,6 +2,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
+  import { pushHaptics } from "../lib/haptics";
   import { isNativeTauri } from "../lib/api";
   import { aiEngineer } from "../lib/aiEngineer.svelte";
   import {
@@ -83,6 +84,7 @@
     startLive();
     void loadConfig()
       .then(() => {
+        pushHaptics();
         const ai = config.value.aiEngineer;
         if (
           ai?.enabled &&
