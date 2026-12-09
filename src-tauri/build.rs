@@ -26,9 +26,48 @@ fn main() {
         println!("cargo:rustc-link-lib=dxgi");
 
         agility_sdk();
+        nvnr_host_dll();
     }
     compile_shaders();
     tauri_build::build()
+}
+
+/// `nvngx.dll_mdtnr.dll`: our DLSS 5 NR host for NVIDIA (cpp/nvnr_host.cpp). It must be its own DLL
+/// with "nvngx.dll" in its name because NVIDIA's NR snippet only answers callers named like that.
+/// Built with the same MSVC cc uses; written to src-tauri/NvNr (bundled) and next to the dev exe.
+#[cfg(target_os = "windows")]
+fn nvnr_host_dll() {
+    println!("cargo:rerun-if-changed=cpp/nvnr_host.cpp");
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let compiler = cc::Build::new().cpp(true).get_compiler();
+    let dll = out_dir.join("nvngx.dll_mdtnr.dll");
+    let obj = out_dir.join("nvnr_host.obj");
+    let status = compiler
+        .to_command()
+        .args(["/nologo", "/LD", "/O2", "/EHa", "/MT", "/std:c++17", "/W3"])
+        .arg(format!("/Fo{}", obj.display()))
+        .arg(format!("/Fe{}", dll.display()))
+        .arg("cpp/nvnr_host.cpp")
+        .args(["/link", "d3d11.lib", "d3d12.lib", "dxgi.lib", "d3dcompiler.lib"])
+        .status();
+    match status {
+        Ok(s) if s.success() && dll.is_file() => {}
+        other => {
+            println!("cargo:warning=nvngx.dll_mdtnr.dll no se compiló ({other:?}): DLSS 5 en NVIDIA no estará disponible");
+            return;
+        }
+    }
+    let _ = std::fs::create_dir_all("NvNr");
+    let _ = std::fs::copy(&dll, "NvNr/nvngx.dll_mdtnr.dll");
+    let profile = std::env::var("PROFILE").unwrap_or_default();
+    if let Some(profile_dir) = out_dir
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == profile.as_str()) && p.parent().is_some_and(|q| q.join(&profile).is_dir()))
+    {
+        let dst = profile_dir.join("NvNr");
+        let _ = std::fs::create_dir_all(&dst);
+        let _ = std::fs::copy(&dll, dst.join("nvngx.dll_mdtnr.dll"));
+    }
 }
 
 /// DirectX 12 Agility SDK (scripts/fetch-agility.ps1). Copies the runtime next to the dev exe;

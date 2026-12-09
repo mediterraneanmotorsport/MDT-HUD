@@ -95,6 +95,9 @@ pub mod win {
         pub low1_x10: AtomicU32,
         pub frame_ms_x10: AtomicU32,
         pub frame_ms_max_x10: AtomicU32,
+        /// 1 = the presenter window may be seen by OBS/Discord/recorders (the host captures LMU's
+        /// window with WGC, so there is no feedback loop); 0 = exclude it (Desktop Duplication).
+        pub capture_visible: AtomicU32,
     }
 
     fn wide_z(s: &str) -> Vec<u16> {
@@ -135,6 +138,7 @@ pub mod win {
             latency_boost: bool,
             overlay_hwnd: isize,
             companion_hwnd: isize,
+            capture_visible: bool,
         ) -> Result<Self, String> {
             let pid = std::process::id();
             let session = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -168,6 +172,7 @@ pub mod win {
                 (*shm_ptr).latency_boost.store(if latency_boost { 1 } else { 0 }, Ordering::Release);
                 (*shm_ptr).overlay_hwnd.store(overlay_hwnd, Ordering::Release);
                 (*shm_ptr).companion_hwnd.store(companion_hwnd, Ordering::Release);
+                (*shm_ptr).capture_visible.store(capture_visible as u32, Ordering::Release);
 
                 // 2. Create named Win32 Event for zero-latency wakeup
                 let e_name = wide_z(&evt_name(pid, session));
@@ -690,7 +695,7 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
         DefWindowProcW(hwnd, msg, wp, lp)
     }
 
-    fn create_worker_window(w: i32, h: i32, x: i32, y: i32) -> Result<HWND, String> {
+    fn create_worker_window(w: i32, h: i32, x: i32, y: i32, exclude_from_capture: bool) -> Result<HWND, String> {
         unsafe {
             let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
             let class = w!("MDT_FG_WORKER_WND");
@@ -722,7 +727,9 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
             )
             .map_err(|e| format!("CreateWindowExW: {e}"))?;
             let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if exclude_from_capture {
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
             Ok(hwnd)
         }
     }
@@ -899,7 +906,7 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                 .map_err(|e| format!("OpenSharedResourceByName[1]: {e}"))?;
             let shared_tex = [shared_tex0, shared_tex1];
 
-            let hwnd = create_worker_window(width as i32, height as i32, rect.left, rect.top)?;
+            let hwnd = create_worker_window(width as i32, height as i32, rect.left, rect.top, shm.capture_visible.load(Ordering::Relaxed) == 0)?;
             place_below_overlay(hwnd, shm.overlay_hwnd.load(Ordering::Relaxed), &rect);
 
             let factory: IDXGIFactory2 = CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
@@ -1289,6 +1296,21 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                 ctx.Draw(3, 0);
                 dx11_finish();
             };
+            // Lightweight color-only interop for Intel XeSS-FG (zero-motion mode like Veyra default):
+            // skips the entire DX11 optical-flow pyramid + 3440x1440 R16G16F MV conversion.
+            let prep_dx12_color_only = || {
+                ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                ctx.VSSetShader(&vs, None);
+                ctx.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
+                ctx.PSSetConstantBuffers(0, Some(&[Some(cbuffer.clone())]));
+                ctx.RSSetViewports(Some(&[vp_full]));
+                ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+                ctx.OMSetRenderTargets(Some(&[Some(dx12_in_rt.clone())]), None);
+                ctx.PSSetShader(&ps_copy_rgba, None);
+                ctx.PSSetShaderResources(0, Some(&[Some(fg_curr_srv.clone())]));
+                ctx.Draw(3, 0);
+                dx11_finish();
+            };
             let run_nis_sr_srv = |src_srv: &ID3D11ShaderResourceView, dst: &ID3D11Texture2D, sharp: f32| {
                 upload_cb_ex(1.0 / w_f, 1.0 / h_f, sharp, 0.0);
                 ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1533,12 +1555,15 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                     };
                     if need_xess_init {
                         xess_fg = None;
-                        if xess_hwnd.is_none() {
-                            if let Ok(xh) = create_worker_window(width as i32, height as i32, rect.left, rect.top) {
-                                place_below_overlay(xh, shm.overlay_hwnd.load(Ordering::Relaxed), &rect);
-                                let _ = ShowWindow(hwnd, SW_HIDE);
-                                xess_hwnd = Some(xh);
-                            }
+                        if let Some(old_xh) = xess_hwnd.take() {
+                            let _ = ShowWindow(old_xh, SW_HIDE);
+                            let _ = DestroyWindow(old_xh);
+                        }
+                        xess_last_cutout = None;
+                        if let Ok(xh) = create_worker_window(width as i32, height as i32, rect.left, rect.top, shm.capture_visible.load(Ordering::Relaxed) == 0) {
+                            place_below_overlay(xh, shm.overlay_hwnd.load(Ordering::Relaxed), &rect);
+                            let _ = ShowWindow(hwnd, SW_HIDE);
+                            xess_hwnd = Some(xh);
                         }
                         if let Some(xh) = xess_hwnd {
                             match crate::veyra_dx12::win::XessFgEngine::try_new(
@@ -1615,10 +1640,9 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                         let sr_mode_x = (shm.sr_mode.load(Ordering::Relaxed) as u8).min(4);
                         let sr_sharp_x = (shm.sr_sharpness_x100.load(Ordering::Relaxed).min(100) as f32) / 100.0;
                         ingest_real_with_sr(&shared_tex[read_slot], &fg_curr_tex, sr_mode_x, sr_sharp_x, real_dt_ms, &mut amf_sr, amf_sr_failed, &mut fsr_dx12);
-                        if has_prev {
-                            run_ffx_optical_flow();
-                        }
-                        prep_dx12_inputs();
+                        // Intel XeSS-FG estimates motion internally (Veyra zero-motion default),
+                        // so we skip our redundant DX11 optical flow pass and only copy the color frame.
+                        prep_dx12_color_only();
                         let presented = xess.present(real_dt_ms, adaptive_vsync).max(1);
                         has_prev = true;
                         // Record true real frame + XeSS-generated frames for accurate HUD telemetry

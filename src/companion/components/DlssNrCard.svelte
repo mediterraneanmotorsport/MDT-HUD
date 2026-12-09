@@ -9,15 +9,19 @@
     type DlssNrConfig,
   } from "../../lib/config.svelte";
   import Toggle from "./Toggle.svelte";
+  import NvidiaNrPanel from "./NvidiaNrPanel.svelte";
 
   let {
     fxEnabled = false,
     onEnsureFxEnabled = () => {},
     onEnablePerformanceMode = () => {},
+    monitorHz = 0,
   }: {
     fxEnabled?: boolean;
     onEnsureFxEnabled?: () => void;
     onEnablePerformanceMode?: () => void;
+    /** Refresh rate of the monitor MDT-FX presents on (0 = unknown). */
+    monitorHz?: number;
   } = $props();
 
   interface DlssNrStatus {
@@ -31,6 +35,9 @@
     gpuMs: number;
     lastLogLines: string[];
     lastError: string;
+    gpuNames: string[];
+    gpuSupport: string;
+    nvidia?: { running: boolean; gpuMs: number; networkMs: number; lastError: string };
   }
 
   let status = $state<DlssNrStatus>({
@@ -44,7 +51,13 @@
     gpuMs: 0,
     lastLogLines: [],
     lastError: "",
+    gpuNames: [],
+    gpuSupport: "unknown",
   });
+  // DLSSNR-AMD only runs on AMD RX 9000 / RX 7000: on other GPUs keep MDT-FG / MDT-SR, hide DLSS 5.
+  const gpuUnsupported = $derived(status.gpuSupport === "unsupported");
+  // NVIDIA RTX: DLSS 5 through our host + the user's nvngx_dlssnr.dll (nr_nvidia.rs).
+  const isNvidia = $derived(status.gpuSupport.startsWith("nvidia"));
 
   let pkgPath = $state("");
   let dllPath = $state("");
@@ -362,7 +375,8 @@
       >
         📖 Guía y Ajustes GPU
       </button>
-      {#if status.installed}
+      {#if (status.installed || isNvidia) && !gpuUnsupported}
+        {#if !isNvidia}
         <button
           type="button"
           class="btn border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-muted hover:text-fg cursor-pointer"
@@ -377,6 +391,7 @@
         >
           📂 Carpeta
         </button>
+        {/if}
         <div
           class="flex items-center gap-2.5 rounded-xl border border-violet-400/35 bg-surface-2 px-3.5 py-2"
         >
@@ -385,7 +400,13 @@
           </span>
           <Toggle
             checked={nr.enabled}
-            onchange={(v) => updateField("enabled", v, true)}
+            onchange={(v) => {
+              if (v && isNvidia && !(nr.nvidiaDllPath ?? "").trim()) {
+                feedbackErr = "Primero elige tu nvngx_dlssnr.dll en el panel de NVIDIA.";
+                return;
+              }
+              updateField("enabled", v, true);
+            }}
           />
         </div>
       {/if}
@@ -407,8 +428,35 @@
     </div>
   {/if}
 
+  {#if gpuUnsupported}
+    <div class="mt-3 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-100 leading-relaxed">
+      ℹ️ <strong>DLSS 5 no es compatible con tu tarjeta</strong>{status.gpuNames.length ? ` (${status.gpuNames.join(", ")})` : ""}.
+      DLSS 5 funciona en <strong>NVIDIA RTX 20/30/40/50</strong> y en <strong>AMD Radeon RX 9000 y RX 7000</strong>.
+      Puedes usar <strong>🤖 Realismo IA</strong> (nuestra red propia, funciona en cualquier GPU), <strong>MDT-FG</strong>, <strong>MDT-SR</strong> y la <strong>Baja Latencia</strong> de abajo.
+    </div>
+  {/if}
+
   <!-- Panel de instalación 1-clic -->
-  {#if !status.installed || showSetup}
+  {#if isNvidia}
+    <NvidiaNrPanel
+      tier={status.gpuSupport}
+      gpuNames={status.gpuNames}
+      nv={status.nvidia}
+      detectedDll={status.detectedNvngxDll}
+      dllPath={nr.nvidiaDllPath ?? ""}
+      preset={nr.nvidiaPreset ?? -1}
+      style={nr.style}
+      enabled={nr.enabled}
+      onDll={(p) => updateField("nvidiaDllPath", p, true)}
+      onPreset={(p) => updateField("nvidiaPreset", p, true)}
+      onStyle={(v) => updateField("style", v, true)}
+      interval={nr.nvidiaInterval ?? 1}
+      onInterval={(v) => updateField("nvidiaInterval", v, true)}
+    />
+  {/if}
+
+  <!-- Panel de instalación 1-clic -->
+  {#if (!status.installed || showSetup) && !gpuUnsupported && !isNvidia}
     <div
       class="mt-4 rounded-xl border border-white/10 bg-black/25 p-4 space-y-3"
     >
@@ -468,7 +516,7 @@
   {/if}
 
   <!-- Controles en tiempo real (hot-reload dlssnr-amd.ini) -->
-  {#if status.installed}
+  {#if status.installed || gpuUnsupported || isNvidia}
     <div class="mt-4 space-y-4">
       {#if nr.enabled && !fxEnabled}
         <div
@@ -503,6 +551,7 @@
 
         <!-- Switches de Máximo Rendimiento y Contador FPS Real -->
         <div class="grid gap-2.5 md:grid-cols-2">
+          {#if !gpuUnsupported && !isNvidia}
           <div class="flex items-center justify-between gap-3 rounded-lg border border-emerald-400/30 bg-black/30 px-3 py-2.5">
             <div>
               <div class="text-xs font-bold text-emerald-200">
@@ -517,6 +566,7 @@
               onchange={(v) => updateField("turboBypass", v, true)}
             />
           </div>
+          {/if}
 
           <div class="flex items-center justify-between gap-3 rounded-lg border border-sky-400/30 bg-black/30 px-3 py-2.5">
             <div>
@@ -538,6 +588,14 @@
         <div class="space-y-3">
           <!-- 1. GENERACIÓN DE FOTOGRAMAS (MDT-FG) -->
           <div class="rounded-xl border border-white/12 bg-black/30 p-3.5 space-y-3">
+            {#if (nr.fgMultiplier ?? 1) >= 2 && monitorHz > 0 && monitorHz < 100}
+              <div class="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+                ⚠️ <strong>Tu monitor va a {Math.round(monitorHz)} Hz.</strong> Con MDT-FG {nr.fgMultiplier}x la pantalla no puede
+                mostrar más de {Math.round(monitorHz)} FPS, así que solo {Math.round(monitorHz / (nr.fgMultiplier ?? 2))} por segundo
+                son fotogramas reales de LMU y el resto, generados: se nota peor que sin MDT-FG. La generación de fotogramas solo
+                compensa en monitores de 120 Hz o más, cuando LMU va por debajo de ese refresco. Con {Math.round(monitorHz)} Hz, déjala en OFF.
+              </div>
+            {/if}
             <!-- Cabecera + Multiplicador -->
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -632,7 +690,7 @@
                     <span class="font-semibold text-fg">🎯 Estabilizador FPS Base</span>
                     <span class="font-mono text-cyan-300">
                       {#if (nr.baseFpsCap ?? 0) === 0}
-                        Auto (VBlank Lock)
+                        {(nr.fgEngine ?? 0) === 4 ? "Auto (FreeSync ≤ Hz)" : "Auto (VBlank Lock)"}
                       {:else if (nr.baseFpsCap ?? 0) === 999}
                         Sin límite
                       {:else}
@@ -640,9 +698,12 @@
                       {/if}
                     </span>
                   </div>
-                  <div class="grid grid-cols-7 gap-1">
+                  <div class="grid grid-cols-5 gap-1">
                     {#each [
                       { v: 0, l: "Auto" },
+                      { v: 40, l: "40" },
+                      { v: 48, l: "48" },
+                      { v: 54, l: "54" },
                       { v: 60, l: "60" },
                       { v: 72, l: "72" },
                       { v: 80, l: "80" },
@@ -823,6 +884,7 @@
             </div>
           </div>
         </div>
+        {#if !gpuUnsupported}
         <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {#each SPEED_PRESETS as sp}
             {@const isCurrent =
@@ -843,8 +905,10 @@
             </button>
           {/each}
         </div>
+        {/if}
       </div>
 
+      {#if !gpuUnsupported && !isNvidia}
       <!-- Selector de Red Neuronal -->
       <div>
         <div class="mb-2 flex items-center justify-between">
@@ -982,6 +1046,8 @@
         </div>
       </div>
 
+      {/if}
+      {#if !gpuUnsupported}
       <!-- Sliders en vivo -->
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <label class="flex flex-col gap-1.5 rounded-xl border border-white/10 bg-black/20 p-3">
@@ -1065,6 +1131,8 @@
         </label>
       </div>
 
+      {/if}
+      {#if !gpuUnsupported && !isNvidia}
       <!-- Detalle Visual Avanzado & Fast Passes (0 pérdida de FPS) -->
       <div class="rounded-xl border border-violet-400/25 bg-violet-950/15 p-3.5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1312,6 +1380,7 @@
             {/each}
           {/if}
         </div>
+      {/if}
       {/if}
     </div>
   {/if}

@@ -267,7 +267,9 @@
       {@render compoundTag()}
     </div>
     {#if p}
-      <div class="relative h-[176px]">
+      <!-- Full 330 px width (cancelling the panel's padding): the tyres and callouts are placed in
+           the SVG's 330×176 coordinates, so the box must match it or the car shrinks under them. -->
+      <div class="relative -mx-3 h-[176px] w-[330px]">
         <!-- wireframe car -->
         <svg viewBox="0 0 330 176" class="absolute inset-0">
           <path d="M140 18 Q165 6 190 18 L196 70 L200 120 Q200 160 165 168 Q130 160 130 120 L134 70 Z" fill="rgb(168 85 247 / 0.07)" stroke="rgb(34 211 238 / 0.55)" stroke-width="1.2" />

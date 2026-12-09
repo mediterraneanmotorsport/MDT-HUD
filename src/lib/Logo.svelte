@@ -6,6 +6,7 @@
   <img
     src="/mdt-logo.png"
     alt="MDT-HUD"
+    data-app-logo
     class="w-auto shrink-0 object-contain"
     style:height="{size * 1.25}px"
     draggable="false"

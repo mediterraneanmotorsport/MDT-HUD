@@ -10,6 +10,7 @@ pub mod demo;
 mod engine;
 pub mod audio3d_engine;
 pub mod dlssnr_amd;
+pub mod nr_nvidia;
 pub mod amf_frc;
 pub mod veyra_dx12;
 pub mod fg_worker;
@@ -229,6 +230,28 @@ impl Default for AppShortcuts {
     }
 }
 
+/// A close of the main window waiting for its closing animation.
+static CLOSE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Hides the main window to the tray, or quits.
+fn finish_close(app: &tauri::AppHandle, to_tray: bool) {
+    if to_tray {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.hide();
+        }
+    } else {
+        app.exit(0);
+    }
+}
+
+/// The closing animation has played: carry out the close it was holding.
+#[tauri::command]
+fn app_close_finish(app: tauri::AppHandle, to_tray: bool) {
+    if CLOSE_PENDING.swap(false, Ordering::AcqRel) {
+        finish_close(&app, to_tray);
+    }
+}
+
 pub fn update_global_shortcuts(app: &tauri::AppHandle, shortcuts: &AppShortcuts) {
     let global_shortcut = app.global_shortcut();
     let _ = global_shortcut.unregister_all();
@@ -414,6 +437,15 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        // Must be the first plugin: a second MDT-HUD exits here and the running one comes forward
+        // (two copies fought over the overlay, the wheel input and the shared memory).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
         .register_asynchronous_uri_scheme_protocol(car_render::SCHEME, car_render::handle)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -660,16 +692,30 @@ pub fn run() {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let st = window.app_handle().state::<AppState>();
-                    let minimize_to_tray = std::fs::read_to_string(&st.config_path)
+                    let general = std::fs::read_to_string(&st.config_path)
                         .ok()
                         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                        .and_then(|v| v.pointer("/general/minimizeToTray").and_then(|b| b.as_bool()))
-                        .unwrap_or(false);
-                    if minimize_to_tray {
-                        api.prevent_close();
-                        let _ = window.hide();
+                        .and_then(|v| v.get("general").cloned());
+                    let flag = |key: &str, default: bool| {
+                        general.as_ref().and_then(|g| g.get(key)).and_then(|b| b.as_bool()).unwrap_or(default)
+                    };
+                    let minimize_to_tray = flag("minimizeToTray", false);
+                    api.prevent_close();
+                    if flag("appAnimations", true) && window.is_visible().unwrap_or(false) {
+                        // The window plays its closing animation and then calls app_close_finish.
+                        // If it never does (webview stuck), close anyway after a few seconds.
+                        if !CLOSE_PENDING.swap(true, Ordering::AcqRel) {
+                            let _ = window.emit_to("main", "app-close-requested", minimize_to_tray);
+                            let app = window.app_handle().clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_secs(4));
+                                if CLOSE_PENDING.swap(false, Ordering::AcqRel) {
+                                    finish_close(&app, minimize_to_tray);
+                                }
+                            });
+                        }
                     } else {
-                        window.app_handle().exit(0);
+                        finish_close(window.app_handle(), minimize_to_tray);
                     }
                 }
             }
@@ -749,6 +795,7 @@ pub fn run() {
             lmu_keys::lmu_add_electronics_keys,
             wheel_input::wheel_input_devices,
             wheel_input::set_watched_keys,
+            app_close_finish,
             commands::synthesize_qwen3_tts,
             commands::stream_qwen3_tts,
             commands::update_native_fx,
@@ -767,6 +814,7 @@ pub fn run() {
             commands::install_dlssnr_amd,
             commands::update_dlssnr_config,
             commands::open_dlssnr_folder,
+            commands::pick_nvngx_dll,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

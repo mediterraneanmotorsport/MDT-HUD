@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.5.4](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.3...v1.5.4) (2026-12-09) - DLSS 5 en NVIDIA (experimental), FX en grabaciones y animación de apertura
+
+### Novedades
+* **DLSS 5 en NVIDIA RTX 20/30/40/50 (experimental)**: en FX Studio, elige tu `nvngx_dlssnr.dll` (la oficial en RTX 50, o una de la comunidad en RTX 20/30/40) y MDT-HUD la usa directamente. Incluye modelo (Auto, Original, Comunidad Calidad/Rendimiento), estilo y frecuencia de la red (cada frame, media velocidad o un tercio) para ganar FPS en gráficas modestas. MDT-HUD no incluye ninguna DLL de NVIDIA.
+* **Detección de gráfica en DLSS 5**: la tarjeta muestra si tu GPU es compatible. En AMD RX 7000/9000 sigue igual que antes; en gráficas no compatibles (p. ej. RX 6000) aparece un aviso en vez de fallar sin decir nada.
+* **Prioridad de GPU**: con DLSS 5 activo, MDT-HUD pide prioridad alta a Windows para no perder FPS cuando Le Mans Ultimate está en primer plano.
+* **Animación al abrir y cerrar la app**: presentación estilo retransmisión WEC con el toro de MDT. Se puede desactivar en Ajustes › Animaciones y se salta con un clic o Esc.
+* **Una sola instancia**: abrir MDT-HUD otra vez trae al frente la ventana que ya estaba abierta.
+* **Aviso de monitor a 60 Hz** en MDT-FG.
+
+### Correcciones
+* **Efectos FX en grabaciones**: los efectos ya salen al grabar en pantalla completa o al compartir en Discord.
+* **Widget de neumáticos**: el coche ya no se ve encogido debajo de las temperaturas.
+
 ## [1.5.3](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.2...v1.5.3) (2026-12-08) - Volante y teclado, voz de alta precisión y voces importadas
 
 ### Novedades

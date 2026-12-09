@@ -75,6 +75,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { title: "Guías magnéticas y cuadrícula", where: `${G} › Edición`, keys: "snap cuadricula alinear guias mover widgets", tab: "general", section: "settings-edit", find: "Guías magnéticas" },
   { title: "Animaciones del HUD", where: `${G} › Animaciones`, keys: "animaciones efectos adelantamiento banderas semaforo", tab: "general", section: "settings-anim", find: "Centro de Animaciones" },
   { title: "Animación de arranque al salir a pista", where: `${G} › Animaciones`, keys: "arranque salir pista animacion sonido encendido", tab: "general", section: "settings-anim", find: "Animación de arranque" },
+  { title: "Animación al abrir y cerrar la app", where: `${G} › Animaciones`, keys: "abrir cerrar inicio salida intro animacion arranque app", tab: "general", section: "settings-anim", find: "Animación al abrir y cerrar" },
   { title: "Animación al actualizar", where: `${G} › Animaciones`, keys: "actualizacion update animacion broadcast nueva version", tab: "general", section: "settings-anim", find: "Animación al actualizar" },
   { title: "Modo broadcast", where: `${G} › Broadcast`, keys: "broadcast streaming espectador obs retransmision", tab: "general", section: "settings-broadcast", find: "Modo Broadcast" },
   { title: "Iniciar con Windows", where: `${G} › Sistema`, keys: "arranque inicio windows automatico", tab: "general", section: "settings-system", find: "Iniciar automáticamente" },

@@ -2614,6 +2614,23 @@
       </div>
       <div class="flex items-center justify-between p-4">
         <div>
+          <div class="font-medium">🎬 Animación al abrir y cerrar la app</div>
+          <div class="text-muted">
+            Presentación estilo retransmisión WEC con el toro de MDT y el estado de los sistemas al abrir, y «fin de la
+            transmisión» al cerrar (o la ventana encogiéndose hacia la bandeja). Se salta con un clic o Esc.
+          </div>
+        </div>
+        <Toggle
+          checked={g.appAnimations ?? true}
+          label="Animación al abrir y cerrar"
+          onchange={(v) => {
+            g.appAnimations = v;
+            saveConfig();
+          }}
+        />
+      </div>
+      <div class="flex items-center justify-between p-4">
+        <div>
           <div class="font-medium">📺 Animación al actualizar</div>
           <div class="text-muted">
             Gráficos estilo retransmisión WEC mientras se descarga una actualización, y presentación de la nueva

@@ -9,6 +9,7 @@
   import { onMount } from "svelte";
   import { config } from "../../lib/config.svelte";
   import { endReveal, updater } from "../../lib/updater.svelte";
+  import { appFx } from "../../lib/appFx.svelte";
 
   const LOGO = "/mdt-logo.png";
   const enabled = $derived(config.value.general.updateAnimation !== false);
@@ -112,7 +113,8 @@
     };
   });
   $effect(() => {
-    if (updater.revealFrom && !reveal) playReveal();
+    // After the opening animation, never on top of it.
+    if (updater.revealFrom && !reveal && !appFx.introPlaying) playReveal();
   });
 </script>
 

@@ -25,6 +25,8 @@
   import { nav, type Page } from "./nav.svelte";
   import ChangelogDialog from "./components/ChangelogDialog.svelte";
   import UpdateBroadcast from "./components/UpdateBroadcast.svelte";
+  import AppBroadcast from "./components/AppBroadcast.svelte";
+  import { appFx } from "../lib/appFx.svelte";
   import QwenActivity from "./components/QwenActivity.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import OnboardingWizard from "./components/OnboardingWizard.svelte";
@@ -53,7 +55,7 @@
   /** Step to open the assistant at once nothing else is on screen; null = not pending. */
   let onboardingPending = $state<number | null>(null);
   $effect(() => {
-    if (onboardingPending == null || updater.revealFrom || updater.changelogOpen) return;
+    if (onboardingPending == null || appFx.introPlaying || updater.revealFrom || updater.changelogOpen) return;
     const start = onboardingPending;
     // Clearing it re-runs this effect: no cleanup here, or it would cancel the timer just set.
     onboardingPending = null;
@@ -743,6 +745,7 @@
 
 <ChangelogDialog />
 <UpdateBroadcast />
+<AppBroadcast />
 <StarPrompt />
 <CommandPalette
   bind:open={showCommandPalette}

@@ -3367,6 +3367,9 @@ pub async fn install_dlssnr_amd(
     package_dir: Option<String>,
     nvngx_dll: Option<String>,
 ) -> CmdResult<crate::dlssnr_amd::DlssNrStatus> {
+    if crate::dlssnr_amd::is_nvidia_tier(&crate::dlssnr_amd::gpu_info().1) {
+        return Err("En NVIDIA no hace falta instalar el paquete DLSSNR-AMD: elige tu nvngx_dlssnr.dll y activa DLSS 5.".into());
+    }
     tokio::task::spawn_blocking(move || crate::dlssnr_amd::install_runtime(package_dir, nvngx_dll))
         .await
         .map_err(|e| format!("Error hilo instalación DLSSNR-AMD: {e}"))?
@@ -3377,6 +3380,13 @@ pub fn update_dlssnr_config(
     state: State<'_, AppState>,
     config: crate::dlssnr_amd::DlssNrConfig,
 ) -> CmdResult<crate::dlssnr_amd::DlssNrStatus> {
+    // DLSS 5 needs an AMD RX 9000 / RX 7000: never load dlssnr-amd.asi on other GPUs
+    // (MDT-FG and MDT-SR below still apply).
+    let mut config = config;
+    let unsupported = crate::dlssnr_amd::unsupported_gpu_message();
+    if config.enabled && unsupported.is_some() {
+        config.enabled = false;
+    }
     state.fx.set_turbo_bypass(config.enabled && config.turbo_bypass);
     state.fx.set_fg_multiplier(config.fg_multiplier);
     state.fx.set_latency_boost(config.latency_boost);
@@ -3388,6 +3398,38 @@ pub fn update_dlssnr_config(
         config.amf_hud_protect,
     );
     state.fx.set_sr_options(config.sr_mode, config.sr_sharpness);
+    let (_, tier) = crate::dlssnr_amd::gpu_info();
+    if crate::dlssnr_amd::is_nvidia_tier(&tier) {
+        // NVIDIA RTX: our host + the user's nvngx_dlssnr.dll; dlssnr-amd.asi is never loaded here.
+        let dll = config.nvidia_dll_path.trim().to_string();
+        let on = config.enabled && !dll.is_empty();
+        if config.enabled && dll.is_empty() {
+            crate::nr_nvidia::log_line(&format!("{tier}: DLSS 5 activado pero sin nvngx_dlssnr.dll elegida"));
+            crate::nr_nvidia::set_error("DLSS 5 está activado pero falta elegir tu nvngx_dlssnr.dll (botón «Elegir archivo…»).");
+        } else if config.enabled && !std::path::Path::new(&dll).is_file() {
+            crate::nr_nvidia::log_line(&format!("{tier}: la DLL elegida no existe: {dll}"));
+        }
+        crate::nr_nvidia::configure(on.then(|| crate::nr_nvidia::NvNrSettings {
+            preset: match config.nvidia_preset {
+                p @ 0..=2 => p,
+                // Auto: NVIDIA's original on RTX 50 and the community model's fast variant elsewhere.
+                _ if tier == "nvidia50" || tier == "nvidia40" => 0,
+                _ => 2,
+            },
+            dll_path: dll,
+            scale: config.resolution_scale,
+            style: config.style as i32,
+            intensity: config.intensity,
+            local_tone: config.local_tone,
+            local_structure: config.local_structure,
+            interval: config.nvidia_interval.clamp(1, 3),
+        }));
+        state.fx.set_turbo_bypass(false);
+        let mut st = crate::dlssnr_amd::get_status();
+        st.enabled = on;
+        return Ok(st);
+    }
+    crate::nr_nvidia::configure(None);
     if config.enabled {
         let just_loaded = crate::dlssnr_amd::ensure_asi_loaded()?;
         crate::dlssnr_amd::write_ini_config(&config)?;
@@ -3398,7 +3440,36 @@ pub fn update_dlssnr_config(
     } else if crate::dlssnr_amd::is_installed_in(&crate::dlssnr_amd::install_dir()) {
         crate::dlssnr_amd::write_ini_config(&config)?;
     }
-    Ok(crate::dlssnr_amd::get_status())
+    let mut st = crate::dlssnr_amd::get_status();
+    st.enabled = st.enabled && unsupported.is_none();
+    Ok(st)
+}
+
+/// Windows file dialog to choose nvngx_dlssnr.dll (NVIDIA DLSS 5). Returns None if cancelled.
+#[tauri::command]
+pub async fn pick_nvngx_dll() -> CmdResult<Option<String>> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.OpenFileDialog; \
+            $d.Title = 'Elige tu nvngx_dlssnr.dll'; \
+            $d.Filter = 'nvngx_dlssnr.dll|nvngx_dlssnr*.dll|DLL|*.dll'; \
+            if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.FileName) }";
+        let out = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .creation_flags(0x0800_0000)
+                .output()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Ok((!path.is_empty()).then_some(path));
+    }
+    #[allow(unreachable_code)]
+    Ok(None)
 }
 
 #[tauri::command]

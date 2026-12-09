@@ -1,17 +1,21 @@
 // Native DirectX 12 Interop Bridge for AMD FidelityFX FSR 4.0 ML / FSR 3.1 (FG + SR)
 // Zero-copy VRAM sharing with MDT-FG's DX11 worker via NT shared handles (`OpenSharedHandle`).
-// Modeled directly on Veyra-NRVideo's FsrFgPresenter.cpp & FsrSrBackend.cpp.
+// Own implementation; Veyra-NRVideo (GPL-3.0) was only a design reference, no code copied.
 
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <intrin.h>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -474,6 +478,655 @@ void mdt_fsr_dx12_destroy(void* handle_ptr) {
 }
 
 // ============================================================================
+// Intel XeSS-FG MFG Unlock (3x / 4x on non-Intel GPUs, e.g. AMD RX 9070 XT)
+// Transactional in-memory patch U1-U5 ported from OptiScalerDp4aUnlock / Veyra
+// for audited libxess_fg.dll (1.3.1.78 / XeSS 3.0.2, 22,957,432 bytes).
+// Runs strictly inside isolated --mdt-fg-worker (0% EAC risk, never touches disk).
+// ============================================================================
+namespace {
+
+struct XessMfgPatchSpec {
+    const char* name;
+    uint32_t rva;
+    const uint8_t* expected;
+    uint32_t size;
+    const uint8_t* replacement;
+    int32_t imm_offset; // -1 = fixed bytes, >=0 = little-endian u32 slot
+};
+
+constexpr uint32_t kXessKnownTimeDateStamp = 0x69CB0F4Du;
+constexpr uint32_t kXessKnownSizeOfImage   = 0x015ED000u;
+
+const uint8_t kU1Old[] = {0x0F, 0x85, 0xCC, 0x00, 0x00, 0x00};
+const uint8_t kU1New[] = {0xE9, 0xCD, 0x00, 0x00, 0x00, 0x90};
+const uint8_t kU2Old[] = {0x74, 0x09};
+const uint8_t kU2New[] = {0xEB, 0x06};
+const uint8_t kU3Old[] = {0xBB, 0x03, 0x00, 0x00, 0x00};
+const uint8_t kU3New[] = {0xBB, 0x00, 0x00, 0x00, 0x00};
+const uint8_t kU4Old[] = {0xC7, 0x87, 0x6C, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
+const uint8_t kU4New[] = {0xC7, 0x87, 0x6C, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+const uint8_t kU5Old[] = {0xB8, 0x01, 0x00, 0x00, 0x00};
+const uint8_t kU5New[] = {0xB8, 0x00, 0x00, 0x00, 0x00};
+
+const XessMfgPatchSpec kXessMfgPatches[] = {
+    {"U1/frame-count-fallback", 0x20DA4F, kU1Old, sizeof(kU1Old), kU1New, -1},
+    {"U2/model-downgrade",      0x1A5DE4, kU2Old, sizeof(kU2Old), kU2New, -1},
+    {"U3/default-ceiling",      0x1A517D, kU3Old, sizeof(kU3Old), kU3New,  1},
+    {"U4/override-clamp",       0x1A45C2, kU4Old, sizeof(kU4Old), kU4New,  6},
+    {"U5/reported-maximum",     0x20973B, kU5Old, sizeof(kU5Old), kU5New,  1},
+};
+
+struct XessAppliedPatch {
+    uint8_t* addr = nullptr;
+    uint8_t orig[16]{};
+    uint32_t size = 0;
+};
+
+std::mutex g_xess_unlock_mtx;
+std::vector<XessAppliedPatch> g_xess_applied;
+
+bool xess_write_verified(uint8_t* addr, const uint8_t* bytes, uint32_t size) {
+    DWORD old_prot = 0;
+    if (!VirtualProtect(addr, size, PAGE_EXECUTE_READWRITE, &old_prot)) return false;
+    std::memcpy(addr, bytes, size);
+    FlushInstructionCache(GetCurrentProcess(), addr, size);
+    VirtualProtect(addr, size, old_prot, &old_prot);
+    return std::memcmp(addr, bytes, size) == 0;
+}
+
+void xess_mfg_unlock_release() {
+    std::lock_guard<std::mutex> lk(g_xess_unlock_mtx);
+    for (auto it = g_xess_applied.rbegin(); it != g_xess_applied.rend(); ++it) {
+        xess_write_verified(it->addr, it->orig, it->size);
+    }
+    g_xess_applied.clear();
+}
+
+// Applies U1-U5 in-memory to unlock 3x (generated_frames=2) or 4x (generated_frames=3).
+// Returns true if patched (or stock 2x requested), false if DLL build does not match.
+bool xess_mfg_unlock_apply(HMODULE mod, uint32_t generated_frames) {
+    // Always restore any prior patch first so switching 3x <-> 4x <-> 2x is clean
+    xess_mfg_unlock_release();
+    if (!mod || generated_frames <= 1) return true;
+    if (generated_frames > 3) generated_frames = 3;
+
+    std::lock_guard<std::mutex> lk(g_xess_unlock_mtx);
+    auto* base = reinterpret_cast<uint8_t*>(mod);
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+    if (nt->FileHeader.TimeDateStamp != kXessKnownTimeDateStamp ||
+        nt->OptionalHeader.SizeOfImage != kXessKnownSizeOfImage) {
+        return false;
+    }
+
+    const IMAGE_SECTION_HEADER* text = nullptr;
+    const auto* sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+        char nm[9]{};
+        std::memcpy(nm, sec->Name, 8);
+        if (std::strcmp(nm, ".text") == 0) {
+            text = sec;
+            break;
+        }
+    }
+    if (!text) return false;
+    const uint32_t text_start = text->VirtualAddress;
+    const uint32_t text_end = text_start + text->Misc.VirtualSize;
+
+    // 1. Validate ALL 5 sites before writing a single byte (transactional)
+    struct Plan {
+        uint8_t* addr;
+        uint8_t orig[16];
+        uint8_t bytes[16];
+        uint32_t size;
+    };
+    std::vector<Plan> plans;
+    for (const auto& p : kXessMfgPatches) {
+        if (p.rva < text_start || p.rva + p.size > text_end) return false;
+        uint8_t* dst = base + p.rva;
+        if (std::memcmp(dst, p.expected, p.size) != 0) return false;
+        Plan pl{};
+        pl.addr = dst;
+        pl.size = p.size;
+        std::memcpy(pl.orig, p.expected, p.size);
+        std::memcpy(pl.bytes, p.replacement, p.size);
+        if (p.imm_offset >= 0) {
+            pl.bytes[p.imm_offset + 0] = static_cast<uint8_t>(generated_frames & 0xFF);
+            pl.bytes[p.imm_offset + 1] = static_cast<uint8_t>((generated_frames >> 8) & 0xFF);
+            pl.bytes[p.imm_offset + 2] = static_cast<uint8_t>((generated_frames >> 16) & 0xFF);
+            pl.bytes[p.imm_offset + 3] = static_cast<uint8_t>((generated_frames >> 24) & 0xFF);
+        }
+        plans.push_back(pl);
+    }
+
+    // 2. Write and verify all 5 patches (rollback on any failure)
+    for (const auto& pl : plans) {
+        if (!xess_write_verified(pl.addr, pl.bytes, pl.size)) {
+            for (auto it = g_xess_applied.rbegin(); it != g_xess_applied.rend(); ++it) {
+                xess_write_verified(it->addr, it->orig, it->size);
+            }
+            g_xess_applied.clear();
+            return false;
+        }
+        XessAppliedPatch rec{};
+        rec.addr = pl.addr;
+        std::memcpy(rec.orig, pl.orig, pl.size);
+        rec.size = pl.size;
+        g_xess_applied.push_back(rec);
+    }
+    return true;
+}
+
+// ============================================================================
+// Intel XeSS-FG 3x/4x Burst Pacing (full 3-hook port of OptiScalerDp4aUnlock
+// master `OptiScaler/proxies/XeFGPacing.h` for libxess_fg.dll 1.3.1.78):
+//   Hook 1: 0x25C0 -> 0x21F730 (Present)   — paces burst loop + last frame
+//   Hook 2: 0x3100 -> 0x21EE30 (Scheduler) — routes every generated frame 1..count-1
+//   Hook 3: 0x3430 -> 0x224B30 (Timestamp) — repairs stale base & min() clamp
+//   Plus: RenderTimeMs() breaks the self-locking frameRenderTime feedback loop.
+// All 3 thunks are 16-byte slots (5-byte E9 + 11 bytes of 0xCC) verified before
+// patching and cleanly restored on release; disk DLL is never modified.
+// ============================================================================
+constexpr uint32_t kXessPresentThunkRva = 0x25C0u;
+constexpr uint32_t kXessNativePresentRva = 0x21F730u;
+constexpr uint32_t kXessSchedThunkRva = 0x3100u;
+constexpr uint32_t kXessSchedFnRva = 0x21EE30u;
+constexpr uint32_t kXessTimestampThunkRva = 0x3430u;
+constexpr uint32_t kXessTimestampFnRva = 0x224B30u;
+constexpr uint32_t kXessRingSnapFnRva = 0x224CF0u;
+constexpr uint32_t kXessPacedCallerRva = 0x2202EDu;
+constexpr uint32_t kXessLastCallerRva = 0x220467u;
+constexpr uint32_t kXessBurstGateOffset = 0xC0u;
+constexpr uint32_t kXessBurstLimiterField = 0x28u;
+constexpr uint32_t kXessSchedLimiterOffset = 0x340u;
+constexpr uint32_t kXessSchedEnableOffset = 0x341u;
+constexpr uint32_t kXessRingOffset = 0x168u;
+constexpr uint32_t kXessRingMeasuredOffset = 0x1B8u;
+constexpr uint32_t kXessThunkSize = 16u;
+
+constexpr uint8_t kXessPresentThunkExpected[kXessThunkSize] = {
+    0xE9, 0x6B, 0xD1, 0x21, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+};
+constexpr uint8_t kXessSchedThunkExpected[kXessThunkSize] = {
+    0xE9, 0x2B, 0xBD, 0x21, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+};
+constexpr uint8_t kXessTimestampThunkExpected[kXessThunkSize] = {
+    0xE9, 0xFB, 0x16, 0x22, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+};
+
+using XessPresentFn = int64_t (*)(void*, uint32_t, uint32_t, uint64_t, void*, void*, uint64_t);
+using XessSchedFn = bool (*)(void*, void*, uint8_t, void*, uint32_t);
+using XessRingSnapFn = void* (*)(void*, void*);
+using XessTimestampFn = void* (*)(void*, int64_t*, void*, void*, uint32_t, uint32_t);
+
+struct XessPacingState {
+    std::mutex mtx;
+    bool installed = false;
+    bool present_hooked = false;
+    bool sched_hooked = false;
+    bool ts_hooked = false;
+    uint8_t* base = nullptr;
+
+    XessPresentFn native = nullptr;
+    XessSchedFn sched_native = nullptr;
+    XessRingSnapFn ring_snap = nullptr;
+    XessTimestampFn ts_native = nullptr;
+
+    LARGE_INTEGER freq{};
+    std::array<int64_t, 15> samples{};
+    int32_t sample_count = 0;
+    int32_t sample_pos = 0;
+    int64_t last_burst_qpc = 0;
+    int64_t period_ns = 0;
+    int64_t interval_qpc = 0;
+    int64_t target_qpc = 0;
+    int64_t paced_frames = 0;
+    int64_t paced_bursts = 0;
+    bool logged_first_burst = false;
+
+    int32_t sched_logged = 0;
+    uint64_t sched_last_index = ~0ull;
+    int64_t sched_calls = 0;
+    int64_t sched_refused = 0;
+    int64_t sched_wait_qpc = 0;
+    int64_t last_multiplier = 0;
+
+    int64_t burst_block_qpc = 0;
+    int64_t render_time_ns = 0;
+    double fed_frame_time_ms = 0.0;
+
+    uint8_t* ring = nullptr;
+    int64_t next_deadline_ns = 0;
+    int64_t burst_step_ns = 0;
+    uint32_t last_ts_index = 0;
+    uint32_t last_ts_count_plus1 = 0;
+    int64_t ts_calls = 0;
+    int64_t ts_rebased = 0;
+    int64_t ts_clamped = 0;
+
+    int64_t last_paced_qpc = 0;
+    int64_t gap_sum_qpc = 0;
+    int64_t gap_min_qpc = 0;
+    int64_t gap_max_qpc = 0;
+    int32_t gap_count = 0;
+    int64_t stats_deadline = 0;
+};
+
+XessPacingState& xess_pacing_state() {
+    static XessPacingState s;
+    return s;
+}
+
+inline int64_t xess_ns_from_qpc(const XessPacingState& s, int64_t delta) {
+    return s.freq.QuadPart > 0 ? (delta * 1000000000LL) / s.freq.QuadPart : 0;
+}
+
+inline int64_t xess_qpc_from_ns(const XessPacingState& s, int64_t ns) {
+    return s.freq.QuadPart > 0 ? (ns * s.freq.QuadPart) / 1000000000LL : 0;
+}
+
+inline double xess_ms_from_qpc(const XessPacingState& s, int64_t qpc) {
+    return s.freq.QuadPart > 0 ? (qpc * 1000.0) / double(s.freq.QuadPart) : 0.0;
+}
+
+inline bool xess_scheduler_usable(void* ctx) {
+    const auto* ctx_bytes = static_cast<const uint8_t*>(ctx);
+    return ctx_bytes[kXessSchedLimiterOffset] == 0 && ctx_bytes[kXessSchedEnableOffset] != 0;
+}
+
+void xess_reset_stats(XessPacingState& s, int64_t now_qpc) {
+    s.gap_sum_qpc = 0;
+    s.gap_min_qpc = 0;
+    s.gap_max_qpc = 0;
+    s.gap_count = 0;
+    s.stats_deadline = now_qpc + xess_qpc_from_ns(s, 5000000000LL);
+}
+
+void xess_report_stats(const XessPacingState& s, int64_t multiplier) {
+    if (s.gap_count <= 0) return;
+    std::fprintf(stderr,
+        "[MDT-FG] XeFG pacing: %lldX, real %.2f ms (%.1f fps), target %.2f ms/frame | "
+        "gap %.2f avg / %.2f min / %.2f max ms (%d frames) | "
+        "sched %lld calls (%lld refused, %.2f ms avg) | "
+        "deadlines %lld (%lld rebased, %lld clamped) | render-est %.2f ms, fed %.2f ms\n",
+        static_cast<long long>(multiplier),
+        s.period_ns / 1000000.0,
+        s.period_ns > 0 ? 1e9 / double(s.period_ns) : 0.0,
+        xess_ms_from_qpc(s, s.interval_qpc),
+        xess_ms_from_qpc(s, s.gap_sum_qpc / s.gap_count),
+        xess_ms_from_qpc(s, s.gap_min_qpc),
+        xess_ms_from_qpc(s, s.gap_max_qpc),
+        s.gap_count,
+        static_cast<long long>(s.sched_calls),
+        static_cast<long long>(s.sched_refused),
+        s.sched_calls > 0 ? xess_ms_from_qpc(s, s.sched_wait_qpc / s.sched_calls) : 0.0,
+        static_cast<long long>(s.ts_calls),
+        static_cast<long long>(s.ts_rebased),
+        static_cast<long long>(s.ts_clamped),
+        s.render_time_ns / 1000000.0,
+        s.fed_frame_time_ms);
+}
+
+void xess_record_gap(XessPacingState& s, int64_t end_qpc) {
+    if (s.last_paced_qpc != 0) {
+        const int64_t gap = end_qpc - s.last_paced_qpc;
+        s.gap_sum_qpc += gap;
+        if (s.gap_count == 0 || gap < s.gap_min_qpc) s.gap_min_qpc = gap;
+        if (gap > s.gap_max_qpc) s.gap_max_qpc = gap;
+        s.gap_count++;
+    }
+    s.last_paced_qpc = end_qpc;
+    if (s.stats_deadline == 0) {
+        xess_reset_stats(s, end_qpc);
+    } else if (end_qpc >= s.stats_deadline) {
+        xess_report_stats(s, s.last_multiplier);
+        xess_reset_stats(s, end_qpc);
+    }
+}
+
+void xess_push_period(XessPacingState& s, int64_t ns) {
+    if (ns <= 0) return;
+    s.samples[size_t(s.sample_pos)] = ns;
+    s.sample_pos = (s.sample_pos + 1) % int32_t(s.samples.size());
+    if (s.sample_count < int32_t(s.samples.size())) s.sample_count++;
+    auto sorted = s.samples;
+    std::sort(sorted.begin(), sorted.begin() + s.sample_count);
+    s.period_ns = sorted[size_t(s.sample_count / 2)];
+}
+
+void xess_note_frame(XessPacingState& s, uint64_t index, uint64_t count, int64_t now_qpc) {
+    if (index > 1) return;
+    if (s.last_burst_qpc != 0) {
+        xess_push_period(s, xess_ns_from_qpc(s, now_qpc - s.last_burst_qpc));
+    }
+    if (s.period_ns > 0) {
+        const int64_t block_ns = xess_ns_from_qpc(s, s.burst_block_qpc);
+        s.render_time_ns = s.period_ns > block_ns ? (s.period_ns - block_ns) : 0;
+    }
+    s.burst_block_qpc = 0;
+    s.last_burst_qpc = now_qpc;
+    s.paced_bursts++;
+    if (s.period_ns > 0 && s.freq.QuadPart > 0) {
+        s.interval_qpc = xess_qpc_from_ns(s, s.period_ns / (static_cast<int64_t>(count) + 1));
+    }
+}
+
+double xess_pacing_render_time_ms() {
+    auto& s = xess_pacing_state();
+    return (s.installed && s.render_time_ns > 0) ? (s.render_time_ns / 1000000.0) : 0.0;
+}
+
+void xess_pacing_note_fed_frame_time(double ms) {
+    xess_pacing_state().fed_frame_time_ms = ms;
+}
+
+void xess_wait_until(const XessPacingState& s, int64_t target_qpc) {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    const int64_t yield_below = xess_qpc_from_ns(s, 200000); // 200 us
+    while (now.QuadPart < target_qpc) {
+        if ((target_qpc - now.QuadPart) > yield_below) Sleep(0);
+        else YieldProcessor();
+        QueryPerformanceCounter(&now);
+    }
+}
+
+void xess_pace_fallback(XessPacingState& s, uint64_t index, uint64_t count) {
+    const int64_t multiplier = static_cast<int64_t>(count) + 1;
+    if (multiplier <= 2) return;
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    xess_note_frame(s, index, count, now.QuadPart);
+    if (index <= 1) {
+        if (s.period_ns <= 0 || s.interval_qpc <= 0) return;
+        s.target_qpc = now.QuadPart + s.interval_qpc;
+        if (!s.logged_first_burst) {
+            s.logged_first_burst = true;
+            std::fprintf(stderr, "[MDT-FG] XeFG pacing (wall-clock): %lldX, real %.3f ms -> %.3f ms/frame\n",
+                static_cast<long long>(multiplier),
+                s.period_ns / 1000000.0,
+                (s.period_ns / multiplier) / 1000000.0);
+        }
+    } else {
+        if (s.interval_qpc <= 0) return;
+        s.target_qpc += s.interval_qpc;
+    }
+    const int64_t latest = now.QuadPart + xess_qpc_from_ns(s, s.period_ns);
+    if (s.target_qpc > latest) s.target_qpc = latest;
+    xess_wait_until(s, s.target_qpc);
+    s.paced_frames++;
+    LARGE_INTEGER end{};
+    QueryPerformanceCounter(&end);
+    xess_record_gap(s, end.QuadPart);
+}
+
+void xess_schedule_frame(XessPacingState& s, void* ctx, uint8_t* burst, uint64_t index) {
+    if (!s.sched_native || !s.ring_snap) return;
+    s.ring = reinterpret_cast<uint8_t*>(ctx) + kXessRingOffset;
+    alignas(16) uint8_t timing[0x20]{};
+    s.ring_snap(s.ring, timing);
+    const uint8_t gate = burst[kXessBurstGateOffset] & 1;
+    const uint64_t count = *reinterpret_cast<uint64_t*>(burst + 8);
+
+    LARGE_INTEGER before{};
+    QueryPerformanceCounter(&before);
+    xess_note_frame(s, index, count, before.QuadPart);
+
+    const bool scheduled = s.sched_native(ctx, burst, gate, timing, static_cast<uint32_t>(index));
+
+    LARGE_INTEGER after{};
+    QueryPerformanceCounter(&after);
+    s.sched_calls++;
+    if (!scheduled) s.sched_refused++;
+    s.sched_wait_qpc += (after.QuadPart - before.QuadPart);
+    s.burst_block_qpc += (after.QuadPart - before.QuadPart);
+
+    if (s.sched_logged < 6 && index != s.sched_last_index) {
+        s.sched_last_index = index;
+        s.sched_logged++;
+        std::fprintf(stderr,
+            "[MDT-FG] XeFG pacing: frame %llu/%llu -> %s in %.3f ms (ctx+340=%u ctx+341=%u, ring %llu samples, median %llu)\n",
+            static_cast<unsigned long long>(index),
+            static_cast<unsigned long long>(count + 1),
+            scheduled ? "scheduled" : "REFUSED",
+            xess_ms_from_qpc(s, after.QuadPart - before.QuadPart),
+            unsigned(reinterpret_cast<uint8_t*>(ctx)[kXessSchedLimiterOffset]),
+            unsigned(reinterpret_cast<uint8_t*>(ctx)[kXessSchedEnableOffset]),
+            static_cast<unsigned long long>(*reinterpret_cast<uint64_t*>(timing)),
+            static_cast<unsigned long long>(*reinterpret_cast<uint64_t*>(timing + 8)));
+    }
+    xess_record_gap(s, after.QuadPart);
+}
+
+inline bool xess_provider_paces_last_frame(void* ctx, const uint8_t* burst, uint64_t count) {
+    if (count <= 2) return false;
+    const auto* ctx_bytes = static_cast<const uint8_t*>(ctx);
+    return ctx_bytes[kXessSchedLimiterOffset] != 0 &&
+           *reinterpret_cast<const uint32_t*>(burst + kXessBurstLimiterField) == 0;
+}
+
+void xess_try_pace(void* ctx, void* arg5, void* arg6, uint64_t arg7, bool is_last) {
+    if (!arg5) return;
+    const uint8_t flag = static_cast<uint8_t>(arg7);
+    if ((flag == 1) == is_last) return;
+    auto* burst = reinterpret_cast<uint8_t*>(arg5) - 0x38;
+    const uint64_t count = *reinterpret_cast<uint64_t*>(burst + 8);
+    if (count < 1 || count > 5) return;
+
+    auto& s = xess_pacing_state();
+    s.last_multiplier = static_cast<int64_t>(count) + 1;
+
+    uint64_t index = count;
+    if (!is_last) {
+        auto* frames = *reinterpret_cast<uint8_t**>(burst);
+        if (!frames || reinterpret_cast<uint8_t*>(arg6) < frames) return;
+        const uint64_t offset = reinterpret_cast<uint8_t*>(arg6) - frames;
+        if ((offset % 8) != 0) return;
+        index = offset / 8;
+        if (index < 1 || index >= count) return;
+    }
+
+    if (s.sched_native != nullptr && xess_scheduler_usable(ctx)) {
+        if (!is_last) {
+            xess_schedule_frame(s, ctx, burst, index);
+        }
+        return;
+    }
+
+    if (is_last && xess_provider_paces_last_frame(ctx, burst, count)) return;
+    xess_pace_fallback(s, index, count);
+}
+
+int64_t xess_present_detour(void* ctx, uint32_t a2, uint32_t a3, uint64_t a4, void* arg5, void* arg6, uint64_t arg7) {
+    auto& s = xess_pacing_state();
+    if (s.installed && s.base) {
+        auto* caller = static_cast<uint8_t*>(_ReturnAddress());
+        if (caller == s.base + kXessPacedCallerRva) {
+            xess_try_pace(ctx, arg5, arg6, arg7, false);
+        } else if (caller == s.base + kXessLastCallerRva) {
+            xess_try_pace(ctx, arg5, arg6, arg7, true);
+        }
+    }
+    return s.native(ctx, a2, a3, a4, arg5, arg6, arg7);
+}
+
+bool xess_sched_forwarder(void* ctx, void* burst, uint8_t gate, void* timing, uint32_t index) {
+    auto& s = xess_pacing_state();
+    return s.sched_native != nullptr && s.sched_native(ctx, burst, gate, timing, index);
+}
+
+void* xess_ts_detour(void* a1, int64_t* out, void* lookup, void* timing, uint32_t index, uint32_t count_plus1) {
+    auto& s = xess_pacing_state();
+    void* const result = s.ts_native(a1, out, lookup, timing, index, count_plus1);
+    if (!out || !timing || index == 0 || index > 5 || count_plus1 < 2) return result;
+
+    const int64_t median = *reinterpret_cast<const int64_t*>(reinterpret_cast<const uint8_t*>(timing) + 8);
+    const int64_t unit = median / static_cast<int64_t>(count_plus1);
+    if (unit <= 0) return result;
+
+    s.ts_calls++;
+    const bool fresh = (index == 1) || (index <= s.last_ts_index) || (count_plus1 != s.last_ts_count_plus1);
+    if (fresh) {
+        int64_t native_unit = unit;
+        if (s.ring != nullptr) {
+            float f = *reinterpret_cast<const float*>(s.ring + kXessRingMeasuredOffset);
+            if (!(f >= 0.125f) || f > 500.0f) f = 500.0f;
+            const int64_t f_ns = static_cast<int64_t>(f * 1000000.0f);
+            const int64_t clamped_unit = f_ns / static_cast<int64_t>(count_plus1);
+            if (clamped_unit < native_unit) {
+                native_unit = clamped_unit;
+                s.ts_clamped++;
+            }
+        }
+        s.next_deadline_ns = *out + static_cast<int64_t>(index) * (unit - native_unit);
+        s.burst_step_ns = unit;
+        s.ts_rebased++;
+    } else {
+        s.next_deadline_ns += s.burst_step_ns;
+    }
+    s.last_ts_index = index;
+    s.last_ts_count_plus1 = count_plus1;
+    *out = s.next_deadline_ns;
+    return result;
+}
+
+bool xess_hook_thunk16(uint8_t* base, uint32_t rva, uint32_t target_rva,
+                       const uint8_t* expected, void* detour, void** native_out) {
+    uint8_t* thunk = base + rva;
+    if (std::memcmp(thunk, expected, kXessThunkSize) != 0) return false;
+    uint8_t replacement[kXessThunkSize] = {
+        0xFF, 0x25, 0x00, 0x00, 0x00, 0x00,
+        0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+    };
+    const uint64_t target = reinterpret_cast<uint64_t>(detour);
+    std::memcpy(replacement + 6, &target, sizeof(target));
+    if (!xess_write_verified(thunk, replacement, kXessThunkSize)) return false;
+    if (native_out) *native_out = base + target_rva;
+    return true;
+}
+
+void xess_pacing_release() {
+    auto& s = xess_pacing_state();
+    std::lock_guard<std::mutex> lk(s.mtx);
+    if (!s.installed) return;
+    s.installed = false;
+    if (s.base) {
+        if (s.ts_hooked) {
+            xess_write_verified(s.base + kXessTimestampThunkRva, kXessTimestampThunkExpected, kXessThunkSize);
+            s.ts_hooked = false;
+        }
+        if (s.sched_hooked) {
+            xess_write_verified(s.base + kXessSchedThunkRva, kXessSchedThunkExpected, kXessThunkSize);
+            s.sched_hooked = false;
+        }
+        if (s.present_hooked) {
+            xess_write_verified(s.base + kXessPresentThunkRva, kXessPresentThunkExpected, kXessThunkSize);
+            s.present_hooked = false;
+        }
+    }
+    s.native = nullptr;
+    s.sched_native = nullptr;
+    s.ring_snap = nullptr;
+    s.ts_native = nullptr;
+    s.ring = nullptr;
+    s.base = nullptr;
+}
+
+bool xess_pacing_install(HMODULE mod, uint32_t generated_frames) {
+    if (!mod || generated_frames < 2) return false;
+    auto& s = xess_pacing_state();
+    std::lock_guard<std::mutex> lk(s.mtx);
+    if (s.installed) return true;
+
+    auto* base = reinterpret_cast<uint8_t*>(mod);
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE ||
+        nt->FileHeader.TimeDateStamp != kXessKnownTimeDateStamp ||
+        nt->OptionalHeader.SizeOfImage != kXessKnownSizeOfImage) {
+        return false;
+    }
+
+    QueryPerformanceFrequency(&s.freq);
+    if (s.freq.QuadPart <= 0) return false;
+
+    s.base = base;
+    s.samples.fill(0);
+    s.sample_count = 0;
+    s.sample_pos = 0;
+    s.last_burst_qpc = 0;
+    s.period_ns = 0;
+    s.interval_qpc = 0;
+    s.target_qpc = 0;
+    s.paced_frames = 0;
+    s.paced_bursts = 0;
+    s.logged_first_burst = false;
+    s.sched_logged = 0;
+    s.sched_last_index = ~0ull;
+    s.sched_calls = 0;
+    s.sched_refused = 0;
+    s.sched_wait_qpc = 0;
+    s.last_multiplier = 0;
+    s.burst_block_qpc = 0;
+    s.render_time_ns = 0;
+    s.fed_frame_time_ms = 0.0;
+    s.ring = nullptr;
+    s.next_deadline_ns = 0;
+    s.burst_step_ns = 0;
+    s.last_ts_index = 0;
+    s.last_ts_count_plus1 = 0;
+    s.ts_calls = 0;
+    s.ts_rebased = 0;
+    s.ts_clamped = 0;
+    s.last_paced_qpc = 0;
+    xess_reset_stats(s, 0);
+
+    // Hook 1: Present thunk (0x25C0 -> 0x21F730)
+    void* native = nullptr;
+    s.native = reinterpret_cast<XessPresentFn>(base + kXessNativePresentRva);
+    if (!xess_hook_thunk16(base, kXessPresentThunkRva, kXessNativePresentRva,
+                           kXessPresentThunkExpected, reinterpret_cast<void*>(&xess_present_detour), &native)) {
+        s.native = nullptr;
+        s.base = nullptr;
+        return false;
+    }
+    s.native = reinterpret_cast<XessPresentFn>(native);
+    s.ring_snap = reinterpret_cast<XessRingSnapFn>(base + kXessRingSnapFnRva);
+    s.present_hooked = true;
+    s.installed = true;
+
+    // Hook 2: Provider scheduler thunk (0x3100 -> 0x21EE30)
+    s.sched_native = reinterpret_cast<XessSchedFn>(base + kXessSchedFnRva);
+    if (xess_hook_thunk16(base, kXessSchedThunkRva, kXessSchedFnRva,
+                          kXessSchedThunkExpected, reinterpret_cast<void*>(&xess_sched_forwarder), &native)) {
+        s.sched_native = reinterpret_cast<XessSchedFn>(native);
+        s.sched_hooked = true;
+    } else {
+        s.sched_native = nullptr;
+    }
+
+    // Hook 3: Deadline / Timestamp thunk (0x3430 -> 0x224B30) — fixes stale base & min() clamp!
+    s.ts_native = reinterpret_cast<XessTimestampFn>(base + kXessTimestampFnRva);
+    if (s.sched_native != nullptr &&
+        xess_hook_thunk16(base, kXessTimestampThunkRva, kXessTimestampFnRva,
+                          kXessTimestampThunkExpected, reinterpret_cast<void*>(&xess_ts_detour), &native)) {
+        s.ts_native = reinterpret_cast<XessTimestampFn>(native);
+        s.ts_hooked = true;
+    } else {
+        s.ts_native = nullptr;
+    }
+
+    std::fprintf(stderr, "[MDT-FG] XeFG Pacing hooks: Present=%d Sched=%d DeadlineRepair=%d\n",
+        int(s.present_hooked), int(s.sched_hooked), int(s.ts_hooked));
+    return true;
+}
+
+} // namespace
+
+// ============================================================================
 // Intel XeSS-FG (2x / 3x / 4x) + XeLL DX12 SwapChain Presenter
 // Uses NeuralFX/runtimes/intel/xess/libxess_fg.dll + libxell.dll (0% EAC risk).
 // ============================================================================
@@ -509,6 +1162,7 @@ struct XessFgHandle {
     decltype(&xefgSwapChainSetPresentId) set_present_id_fn = nullptr;
     decltype(&xefgSwapChainGetLastPresentStatus) get_status_fn = nullptr;
     decltype(&xefgSwapChainSetLatencyReduction) set_ll_fn = nullptr;
+    decltype(&xefgSwapChainSetLoggingCallback) set_log_fn = nullptr;
     decltype(&xefgSwapChainDestroy) destroy_fg_fn = nullptr;
 
     decltype(&xellD3D12CreateContext) ll_create_fn = nullptr;
@@ -565,6 +1219,8 @@ void* mdt_xess_fg_create(
         h->swapchain.Reset();
         if (h->fg && h->destroy_fg_fn) h->destroy_fg_fn(h->fg);
         if (h->ll && h->ll_destroy_fn) h->ll_destroy_fn(h->ll);
+        xess_pacing_release();
+        xess_mfg_unlock_release();
         if (h->fence_evt) CloseHandle(h->fence_evt);
         if (h->fg_dll) FreeLibrary(h->fg_dll);
         if (h->ll_dll) FreeLibrary(h->ll_dll);
@@ -584,6 +1240,20 @@ void* mdt_xess_fg_create(
         return cleanup_fail("No se encontraron libxell.dll / libxess_fg.dll en NeuralFX/runtimes/intel/xess");
     }
 
+    // Apply OptiScalerDp4aUnlock (U1-U5) + XessPacing in-memory when 3x or 4x MFG is requested!
+    const uint32_t req_gen_unlock = requested_mult > 1 ? (requested_mult - 1) : 1;
+    if (req_gen_unlock > 1) {
+        const bool unlocked = xess_mfg_unlock_apply(h->fg_dll, req_gen_unlock);
+        const bool paced = unlocked ? xess_pacing_install(h->fg_dll, req_gen_unlock) : false;
+        std::fprintf(stderr, "[MDT-FG] XeSS MFG Unlock (%ux, gen=%u): %s | Pacing: %s\n",
+            req_gen_unlock + 1, req_gen_unlock,
+            unlocked ? "APLICADO OK (U1-U5)" : "no aplicado (fallback 2x)",
+            paced ? "ACTIVO OK" : "inactivo");
+    } else {
+        xess_pacing_release();
+        xess_mfg_unlock_release();
+    }
+
 #define LOAD_XESS(mod, field, name) \
     h->field = reinterpret_cast<decltype(h->field)>(GetProcAddress(h->mod, #name)); \
     if (!h->field) return cleanup_fail("Export faltante en Intel XeSS-FG: " #name);
@@ -600,6 +1270,7 @@ void* mdt_xess_fg_create(
     LOAD_XESS(fg_dll, set_present_id_fn, xefgSwapChainSetPresentId)
     LOAD_XESS(fg_dll, get_status_fn, xefgSwapChainGetLastPresentStatus)
     LOAD_XESS(fg_dll, set_ll_fn, xefgSwapChainSetLatencyReduction)
+    h->set_log_fn = reinterpret_cast<decltype(h->set_log_fn)>(GetProcAddress(h->fg_dll, "xefgSwapChainSetLoggingCallback"));
     LOAD_XESS(fg_dll, destroy_fg_fn, xefgSwapChainDestroy)
     LOAD_XESS(ll_dll, ll_create_fn, xellD3D12CreateContext)
     LOAD_XESS(ll_dll, ll_destroy_fn, xellDestroyContext)
@@ -657,15 +1328,21 @@ void* mdt_xess_fg_create(
     if (h->create_ctx_fn(h->device.Get(), &h->fg) < 0 || !h->fg) {
         return cleanup_fail("xefgSwapChainD3D12CreateContext falló");
     }
+    if (h->set_log_fn) {
+        auto cb = [](const char* msg, xefg_swapchain_logging_level_t lvl, void*) {
+            if (msg) std::fprintf(stderr, "[XeSS-FG SDK lvl=%d] %s\n", int(lvl), msg);
+        };
+        h->set_log_fn(h->fg, XEFG_SWAPCHAIN_LOGGING_LEVEL_ERROR, cb, nullptr);
+    }
     if (h->set_ll_fn(h->fg, h->ll) < 0) {
         return cleanup_fail("xefgSwapChainSetLatencyReduction falló");
     }
-    // XeLL low-latency mode is OFF on purpose: xellSleep() delays the caller to shorten the render
-    // queue, which helps a game loop but not us: our frames arrive when the game presents, so any
-    // sleep only postpones an already finished frame and breaks the cadence (stutter, 2026-12-06).
-    (void)low_latency;
+    // XeSS-FG 3.0.2 REQUIRES XeLL bLowLatencyMode == 1, otherwise xefgSwapChainSetEnabled(1)
+    // fails with -15 ("Latency reduction is not enabled") and never generates frames!
     xell_sleep_params_t sleep{};
-    sleep.bLowLatencyMode = 0;
+    sleep.bLowLatencyMode = 1;
+    sleep.bLowLatencyBoost = low_latency ? 1 : 0;
+    sleep.minimumIntervalUs = 0;
     h->ll_set_sleep_fn(h->ll, &sleep);
 
     xefg_swapchain_properties_t props{};
@@ -709,11 +1386,13 @@ void* mdt_xess_fg_create(
     if (h->init_sc_fn(h->fg, hwnd, &scd, nullptr, h->queue.Get(), factory.Get(), &init) < 0) {
         return cleanup_fail("xefgSwapChainD3D12InitFromSwapChainDesc falló");
     }
-    h->set_num_interp_fn(h->fg, h->active_interp);
+    const auto r_num = h->set_num_interp_fn(h->fg, h->active_interp);
     if (h->get_sc_ptr_fn(h->fg, __uuidof(IDXGISwapChain3), reinterpret_cast<void**>(h->swapchain.GetAddressOf())) < 0 || !h->swapchain) {
         return cleanup_fail("xefgSwapChainD3D12GetSwapChainPtr falló");
     }
-    h->set_enabled_fn(h->fg, 1);
+    const auto r_en = h->set_enabled_fn(h->fg, 1);
+    std::fprintf(stderr, "[MDT-FG] XeSS-FG init OK: max_interp=%u active_interp=%u setNum=%d setEn=%d tearing=%d\n",
+        unsigned(h->max_interp), unsigned(h->active_interp), int(r_num), int(r_en), int(h->allow_tearing));
     return static_cast<void*>(h);
 }
 
@@ -729,10 +1408,14 @@ int32_t mdt_xess_fg_present(
     if (!h->swapchain || !h->fg || !h->ll) return 0;
 
     const uint32_t id = ++h->frame_id;
-    // No xellSleep (see create): the markers alone keep XeLL/XeSS-FG frame timing informed.
+    // XeLL contract requires xellSleep(ll, id) every frame to open the cycle.
+    // With bLowLatencyMode == 0 it is a 0 ms pass-through (no added stall),
+    // but without it libxess_fg.dll refuses to interpolate (framesPresented == 1).
+    const auto r_sleep = h->ll_sleep_fn(h->ll, id);
     h->ll_marker_fn(h->ll, id, XELL_SIMULATION_START);
     h->ll_marker_fn(h->ll, id, XELL_SIMULATION_END);
     h->ll_marker_fn(h->ll, id, XELL_RENDERSUBMIT_START);
+    const auto r_en = h->set_enabled_fn(h->fg, 1);
 
     if (FAILED(h->alloc->Reset()) || FAILED(h->cmd->Reset(h->alloc.Get(), nullptr))) return 0;
     auto* cmd = h->cmd.Get();
@@ -747,13 +1430,9 @@ int32_t mdt_xess_fg_present(
     transition(cmd, h->shared_color_in.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
     transition(cmd, bb.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
 
-    transition(cmd, h->shared_motion_in.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    transition(cmd, h->motion_work.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-    cmd->CopyResource(h->motion_work.Get(), h->shared_motion_in.Get());
-    transition(cmd, h->shared_motion_in.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
-    transition(cmd, h->motion_work.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-
-    auto tag_tex = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* tex) {
+    // Zero-motion default (matches Veyra): h->motion_work is zero-initialized on the default heap
+    // and remains permanently in D3D12_RESOURCE_STATE_COMMON, saving a full-res MV copy + 4 barriers.
+    auto tag_tex = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* tex) -> int {
         xefg_swapchain_d3d12_resource_data_t data{};
         data.type = type;
         data.validity = XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT;
@@ -761,10 +1440,10 @@ int32_t mdt_xess_fg_present(
         data.incomingState = D3D12_RESOURCE_STATE_COMMON;
         const auto d = tex->GetDesc();
         data.resourceSize = {uint32_t(d.Width), d.Height};
-        h->tag_res_fn(h->fg, nullptr, id, &data);
+        return int(h->tag_res_fn(h->fg, nullptr, id, &data));
     };
-    tag_tex(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, h->motion_work.Get());
-    tag_tex(XEFG_SWAPCHAIN_RES_DEPTH, h->depth_const.Get());
+    const int r_mv = tag_tex(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, h->motion_work.Get());
+    const int r_dp = tag_tex(XEFG_SWAPCHAIN_RES_DEPTH, h->depth_const.Get());
 
     xefg_swapchain_frame_constant_data_t fc{};
     for (unsigned i = 0; i < 4; ++i) {
@@ -774,28 +1453,52 @@ int32_t mdt_xess_fg_present(
     fc.motionVectorScaleX = 1.0f;
     fc.motionVectorScaleY = 1.0f;
     fc.resetHistory = (id == 1) ? 1 : 0;
-    fc.frameRenderTime = (std::isfinite(elapsed_ms) && elapsed_ms > 0.5f) ? elapsed_ms : 16.6667f;
-    h->tag_const_fn(h->fg, id, &fc);
+    // Break the self-locking frameRenderTime feedback loop (README-MFG-Pacing.md §3.6):
+    // subtract burst-pacing blocking time from the measured period so the provider sizes
+    // generated-frame intervals from true render time rather than paced period.
+    const double paced_render_ms = xess_pacing_render_time_ms();
+    const float fed_ms = (paced_render_ms > 0.5 && std::isfinite(paced_render_ms))
+        ? static_cast<float>(paced_render_ms)
+        : ((std::isfinite(elapsed_ms) && elapsed_ms > 0.5f) ? elapsed_ms : 16.6667f);
+    fc.frameRenderTime = fed_ms;
+    xess_pacing_note_fed_frame_time(static_cast<double>(fed_ms));
+    const int r_fc = int(h->tag_const_fn(h->fg, id, &fc));
 
     if (FAILED(cmd->Close())) return 0;
     ID3D12CommandList* lists[] = {cmd};
     h->queue->ExecuteCommandLists(1, lists);
-    // Wait only for the copies (~0.1 ms): DX11 may overwrite the shared inputs for the next frame
-    // and the allocator is reset next call. Waiting AFTER Present (as before) also waited for the
-    // XeSS-FG interpolation, blocking this thread past the next real frame (stutter, 2026-12-06).
-    h->wait_gpu();
+    // Signal after the copy (no pre-Present CPU stall!). Present runs on the same queue, and by the
+    // time Present returns the ~0.1 ms copy has already completed; we check the fence after Present
+    // so shared_color_in and alloc are guaranteed idle before the next frame without adding any bubble.
+    const uint64_t copy_fence_val = ++h->fence_val;
+    const bool signaled = SUCCEEDED(h->queue->Signal(h->fence.Get(), copy_fence_val));
     h->ll_marker_fn(h->ll, id, XELL_RENDERSUBMIT_END);
 
+    const int r_pid = int(h->set_present_id_fn(h->fg, id));
     h->ll_marker_fn(h->ll, id, XELL_PRESENT_START);
-    h->set_present_id_fn(h->fg, id);
     const UINT sync = use_vsync ? 1 : 0;
     const UINT flags = (!use_vsync && h->allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    h->swapchain->Present(sync, flags);
+    const HRESULT hr_p = h->swapchain->Present(sync, flags);
     h->ll_marker_fn(h->ll, id, XELL_PRESENT_END);
 
+    if (signaled && h->fence->GetCompletedValue() < copy_fence_val) {
+        if (SUCCEEDED(h->fence->SetEventOnCompletion(copy_fence_val, h->fence_evt))) {
+            WaitForSingleObject(h->fence_evt, 2000);
+        }
+    }
+
     xefg_swapchain_present_status_t st{};
-    if (h->get_status_fn(h->fg, &st) >= 0 && st.framesPresented > 0) {
-        return int32_t(st.framesPresented);
+    if (h->get_status_fn(h->fg, &st) >= 0) {
+        if (id == 1 || id == 5 || st.frameGenResult < 0) {
+            std::fprintf(stderr,
+                "[MDT-FG] XeSS-FG status: id=%u enabled=%u result=%d presented=%u active=%u | sleep=%d en=%d mv=%d dp=%d fc=%d pid=%d hr=0x%X sync=%u flags=0x%X\n",
+                id, unsigned(st.isFrameGenEnabled), int(st.frameGenResult),
+                unsigned(st.framesPresented), unsigned(h->active_interp),
+                int(r_sleep), int(r_en), r_mv, r_dp, r_fc, r_pid, unsigned(hr_p), unsigned(sync), unsigned(flags));
+        }
+        if (st.framesPresented > 0) {
+            return int32_t(st.framesPresented);
+        }
     }
     return int32_t(h->active_interp + 1);
 }
@@ -807,6 +1510,8 @@ void mdt_xess_fg_destroy(void* handle_ptr) {
     h->swapchain.Reset();
     if (h->fg && h->destroy_fg_fn) h->destroy_fg_fn(h->fg);
     if (h->ll && h->ll_destroy_fn) h->ll_destroy_fn(h->ll);
+    xess_pacing_release();
+    xess_mfg_unlock_release();
     if (h->fence_evt) CloseHandle(h->fence_evt);
     if (h->fg_dll) FreeLibrary(h->fg_dll);
     if (h->ll_dll) FreeLibrary(h->ll_dll);

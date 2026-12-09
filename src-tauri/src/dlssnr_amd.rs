@@ -117,6 +117,15 @@ pub struct DlssNrConfig {
     /// Super Resolution sharpness (0.0..=1.0, default 0.50)
     #[serde(default = "default_sr_sharpness")]
     pub sr_sharpness: f32,
+    /// NVIDIA: path of the user's nvngx_dlssnr.dll.
+    #[serde(default)]
+    pub nvidia_dll_path: String,
+    /// NVIDIA: -1 auto, 0 original model, 1 community quality, 2 community performance.
+    #[serde(default = "default_nv_preset")]
+    pub nvidia_preset: i32,
+    /// NVIDIA: run the network 1 frame in N (1, 2 or 3).
+    #[serde(default = "default_nv_interval")]
+    pub nvidia_interval: i32,
 }
 
 fn default_amf_profile() -> u8 {
@@ -131,6 +140,19 @@ fn default_sr_sharpness() -> f32 {
 
 fn default_fast_passes_str() -> f32 {
     2.2
+}
+
+fn default_nv_interval() -> i32 {
+    1
+}
+
+fn default_nv_preset() -> i32 {
+    -1
+}
+
+/// True for the RTX tiers that run DLSS 5 through nr_nvidia.rs instead of DLSSNR-AMD.
+pub fn is_nvidia_tier(tier: &str) -> bool {
+    tier.starts_with("nvidia")
 }
 
 fn default_true() -> bool {
@@ -194,6 +216,9 @@ impl Default for DlssNrConfig {
             amf_hud_protect: 0.55,
             sr_mode: 0,
             sr_sharpness: 0.50,
+            nvidia_dll_path: String::new(),
+            nvidia_preset: -1,
+            nvidia_interval: 1,
         }
     }
 }
@@ -211,12 +236,105 @@ pub struct DlssNrStatus {
     pub gpu_ms: f32,
     pub last_log_lines: Vec<String>,
     pub last_error: String,
+    /// Graphics adapters found (DXGI), e.g. "NVIDIA GeForce RTX 3070".
+    pub gpu_names: Vec<String>,
+    /// "nvidia50" | "nvidia40" | "nvidia30" | "nvidia20" (NVIDIA path) | "rdna4" | "rdna3" (DLSSNR-AMD)
+    /// | "unsupported" | "unknown".
+    pub gpu_support: String,
+    /// DLSS 5 on NVIDIA (our host + the user's nvngx_dlssnr.dll).
+    pub nvidia: crate::nr_nvidia::NvNrStatus,
 }
 
 static ASI_LOADED: AtomicBool = AtomicBool::new(false);
 static ASI_LOAD_RESULT: OnceLock<Result<(), String>> = OnceLock::new();
 static LAST_ERROR: OnceLock<Mutex<String>> = OnceLock::new();
 static CURRENT_ENABLED: AtomicBool = AtomicBool::new(false);
+static GPU_INFO: OnceLock<(Vec<String>, String)> = OnceLock::new();
+
+/// Which DLSSNR-AMD tier a GPU name falls in. Only AMD RDNA4 (RX 9000) and RDNA3 (RX 7000, Radeon
+/// 700M / 800M / 8000S) are supported by the package; NVIDIA, Intel and older Radeons are not.
+fn classify_gpu(vendor: u32, name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    if vendor == 0x10de {
+        // NVIDIA: DLSS 5 through the user's nvngx_dlssnr.dll (nr_nvidia.rs). RTX only.
+        return if n.contains("rtx 50") || n.contains("rtx pro") {
+            "nvidia50"
+        } else if n.contains("rtx 40") || n.contains(" ada") {
+            "nvidia40"
+        } else if n.contains("rtx 30") || n.contains("rtx a") {
+            "nvidia30"
+        } else if n.contains("rtx 20") || n.contains("titan rtx") || n.contains("quadro rtx") {
+            "nvidia20"
+        } else {
+            "unsupported"
+        };
+    }
+    if vendor != 0x1002 {
+        return "unsupported";
+    }
+    if n.contains("rx 9") || n.contains("ai pro r9") {
+        "rdna4"
+    } else if n.contains("rx 7") || n.contains("radeon 7") || n.contains("radeon 8") || n.contains("pro w7") {
+        "rdna3"
+    } else {
+        "unsupported"
+    }
+}
+
+/// Lists the real adapters (skips Microsoft Basic Render) and returns the best DLSSNR-AMD tier.
+pub fn gpu_info() -> (Vec<String>, String) {
+    GPU_INFO
+        .get_or_init(|| {
+            let mut names = Vec::new();
+            let mut best = "unknown";
+            #[cfg(target_os = "windows")]
+            unsafe {
+                use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+                if let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() {
+                    let mut i = 0;
+                    while let Ok(a) = f.EnumAdapters1(i) {
+                        i += 1;
+                        let Ok(d) = a.GetDesc1() else { continue };
+                        if d.VendorId == 0x1414 {
+                            continue;
+                        }
+                        let end = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
+                        let name = String::from_utf16_lossy(&d.Description[..end]).trim().to_string();
+                        let tier = classify_gpu(d.VendorId, &name);
+                        // A discrete RTX wins over an AMD iGPU: LMU and MDT-FX run on it.
+                        let rank = |t: &str| match t {
+                            "nvidia50" => 7,
+                            "nvidia40" => 6,
+                            "nvidia30" => 5,
+                            "nvidia20" => 4,
+                            "rdna4" => 3,
+                            "rdna3" => 2,
+                            "unsupported" => 1,
+                            _ => 0,
+                        };
+                        best = if rank(tier) > rank(best) { tier } else { best };
+                        if !names.contains(&name) {
+                            names.push(name);
+                        }
+                    }
+                }
+            }
+            (names, best.to_string())
+        })
+        .clone()
+}
+
+/// Error text when DLSS 5 cannot run on this PC, or None when the GPU is supported (or unknown).
+pub fn unsupported_gpu_message() -> Option<String> {
+    let (names, tier) = gpu_info();
+    if tier != "unsupported" {
+        return None;
+    }
+    Some(format!(
+        "DLSS 5 funciona en NVIDIA RTX 20/30/40/50 y en AMD Radeon RX 9000 / RX 7000. Tu tarjeta ({}) no es compatible. MDT-FX, MDT-FG y MDT-SR sí funcionan.",
+        if names.is_empty() { "desconocida".to_string() } else { names.join(", ") }
+    ))
+}
 
 fn set_last_error(msg: impl Into<String>) {
     let lock = LAST_ERROR.get_or_init(|| Mutex::new(String::new()));
@@ -402,17 +520,23 @@ pub fn get_status() -> DlssNrStatus {
     let dll = detect_nvngx_dll(pkg.as_deref());
     let log_lines = read_last_log_lines(&dir, 14);
     let gpu_ms = parse_latest_gpu_ms(&log_lines);
+    let (gpu_names, gpu_support) = gpu_info();
+    let nvidia = crate::nr_nvidia::status();
     DlssNrStatus {
         installed,
         loaded: is_loaded(),
-        enabled: CURRENT_ENABLED.load(Ordering::Relaxed),
+        // On NVIDIA "enabled" means our host is really running (the perf HUD reads this).
+        enabled: CURRENT_ENABLED.load(Ordering::Relaxed) || nvidia.running,
         install_dir: dir.to_string_lossy().to_string(),
         available_models: models,
         detected_package_dir: pkg.map(|p| p.to_string_lossy().to_string()),
         detected_nvngx_dll: dll.map(|p| p.to_string_lossy().to_string()),
-        gpu_ms,
+        gpu_ms: if nvidia.running { (nvidia.gpu_ms * 100.0).round() / 100.0 } else { gpu_ms },
         last_log_lines: log_lines,
         last_error: get_last_error(),
+        gpu_names,
+        gpu_support,
+        nvidia,
     }
 }
 
@@ -564,6 +688,9 @@ pub fn install_runtime(
     package_dir_opt: Option<String>,
     nvngx_dll_opt: Option<String>,
 ) -> Result<DlssNrStatus, String> {
+    if let Some(msg) = unsupported_gpu_message() {
+        return Err(msg);
+    }
     let pkg_dir = match package_dir_opt.filter(|s| !s.trim().is_empty()) {
         Some(p) => PathBuf::from(p.trim()),
         None => detect_package_dir().ok_or_else(|| {
@@ -944,5 +1071,25 @@ pub fn ensure_asi_loaded() -> Result<bool, String> {
                 Err(e.clone())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::classify_gpu;
+
+    #[test]
+    fn gpu_tiers() {
+        assert_eq!(classify_gpu(0x10de, "NVIDIA GeForce RTX 3070"), "nvidia30");
+        assert_eq!(classify_gpu(0x10de, "NVIDIA GeForce RTX 4060 Laptop GPU"), "nvidia40");
+        assert_eq!(classify_gpu(0x10de, "NVIDIA GeForce RTX 5090"), "nvidia50");
+        assert_eq!(classify_gpu(0x10de, "NVIDIA GeForce RTX 2080 Ti"), "nvidia20");
+        assert_eq!(classify_gpu(0x10de, "NVIDIA GeForce GTX 1660 SUPER"), "unsupported");
+        assert_eq!(classify_gpu(0x8086, "Intel(R) Arc(TM) B580 Graphics"), "unsupported");
+        assert_eq!(classify_gpu(0x1002, "AMD Radeon RX 9070 XT"), "rdna4");
+        assert_eq!(classify_gpu(0x1002, "AMD Radeon RX 7800 XT"), "rdna3");
+        assert_eq!(classify_gpu(0x1002, "AMD Radeon 780M Graphics"), "rdna3");
+        assert_eq!(classify_gpu(0x1002, "AMD Radeon RX 6800 XT"), "unsupported");
+        assert_eq!(classify_gpu(0x1002, "AMD Radeon(TM) Graphics"), "unsupported");
     }
 }

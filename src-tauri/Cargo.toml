@@ -1,7 +1,7 @@
 [package]
 name = "lm-overlay"
 # The app version lives in package.json (tauri.conf.json reads it from there).
-version = "1.5.3"
+version = "1.5.4"
 description = "Mulsanne: overlay and telemetry companion for Le Mans Ultimate"
 authors = ["Szymon Polny"]
 license = "MIT"
@@ -26,6 +26,8 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+# Only one MDT-HUD running: a second launch brings the open window to the front instead.
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = "0.37", features = ["bundled"] }

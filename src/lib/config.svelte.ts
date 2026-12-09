@@ -931,6 +931,12 @@ export interface DlssNrConfig {
   amfHudProtect: number;
   srMode: number;
   srSharpness: number;
+  /** NVIDIA: path of the user's nvngx_dlssnr.dll (DLSS 5 on RTX). */
+  nvidiaDllPath?: string;
+  /** NVIDIA: -1 auto, 0 original model, 1 community quality, 2 community performance. */
+  nvidiaPreset?: number;
+  /** NVIDIA: run the network 1 frame in N (1, 2 or 3). */
+  nvidiaInterval?: number;
 }
 
 export const DEFAULT_DLSS_NR: DlssNrConfig = {
@@ -970,6 +976,9 @@ export const DEFAULT_DLSS_NR: DlssNrConfig = {
   amfHudProtect: 0.55,
   srMode: 0,
   srSharpness: 0.50,
+  nvidiaDllPath: "",
+  nvidiaPreset: -1,
+  nvidiaInterval: 1,
 };
 
 export interface Audio3DConfig {
@@ -1102,6 +1111,8 @@ export interface AppConfig {
     lastSeenVersion: string;
     /** Broadcast-style animation while an update downloads and on the first launch after it. */
     updateAnimation?: boolean;
+    /** Broadcast-style animations when the app window opens and closes. */
+    appAnimations?: boolean;
     /** App launches counted until the GitHub star popup has been answered. */
     launches: number;
     /** The user starred or dismissed the GitHub star popup, so it never shows again. */

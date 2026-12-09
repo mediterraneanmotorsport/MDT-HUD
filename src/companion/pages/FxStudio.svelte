@@ -144,6 +144,7 @@
     lutSize: number;
     lastError: string;
     realismNet?: string;
+    monitorHz?: number;
   }>({ running: false, fps: 0, lutName: "", lutSize: 0, lastError: "" });
 
   let statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -372,7 +373,16 @@
     if (on && !fx.enabled) updateField("enabled", true);
     saveConfig();
     if (isNativeTauri()) {
-      void invoke("update_dlssnr_config", { config: { ...d } }).catch(() => {});
+      void invoke<{ enabled: boolean; gpuSupport?: string }>("update_dlssnr_config", { config: { ...d } })
+        .then((st) => {
+          // The backend refuses DLSS 5 on unsupported GPUs, and on NVIDIA until a nvngx_dlssnr.dll is chosen.
+          const refused = st.gpuSupport === "unsupported" || (st.gpuSupport?.startsWith("nvidia") && !st.enabled);
+          if (on && refused && d.enabled) {
+            d.enabled = false;
+            saveConfig();
+          }
+        })
+        .catch(() => {});
     }
   }
 
@@ -1363,6 +1373,7 @@
         fxEnabled={fx.enabled}
         onEnsureFxEnabled={() => updateField("enabled", true)}
         onEnablePerformanceMode={() => updateField("performanceMode", true)}
+        monitorHz={engineStatus.monitorHz ?? 0}
       />
     </FxSection>
 

@@ -7,9 +7,9 @@
 //! to a click-through borderless window positioned strictly BELOW the MDT-HUD
 //! overlay and ABOVE Le Mans Ultimate.
 //!
-//! Uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on both the FX
-//! window and the HUD overlay while active so DXGI captures ONLY the game and
-//! the HUD remains 100% razor-sharp on top with zero feedback loop.
+//! With Windows.Graphics.Capture (LMU's own window) nothing above the game can feed back,
+//! so the FX window and the HUD stay visible to OBS / Discord / recorders. Only the
+//! Desktop Duplication fallback marks them `WDA_EXCLUDEFROMCAPTURE` to avoid a feedback loop.
 
 use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
@@ -437,6 +437,9 @@ pub struct NativeFxStatus {
     pub timing: Option<crate::stage_timing::FxTiming>,
     /// Realismo IA: internal network size while active (e.g. "768x432"), empty when off.
     pub realism_net: String,
+    /// Refresh rate of the monitor MDT-FX presents on (Hz), 0 until the pipeline exists.
+    #[serde(default)]
+    pub monitor_hz: f32,
 }
 
 #[derive(Clone)]
@@ -482,6 +485,7 @@ impl FxEngineHandle {
             lut_size: 0,
             timing: None,
             realism_net: String::new(),
+            monitor_hz: 0.0,
             last_error: String::new(),
         }));
         let overlay_hwnd = Arc::new(Mutex::new(0isize));
@@ -629,6 +633,7 @@ impl FxEngineHandle {
                 lut_size: 0,
                 timing: None,
                 realism_net: String::new(),
+                monitor_hz: 0.0,
                 last_error: String::new(),
             })
     }
@@ -2213,7 +2218,7 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
         }
     }
 
-    fn create_fx_window(width: i32, height: i32, x: i32, y: i32) -> Result<HWND, String> {
+    fn create_fx_window(width: i32, height: i32, x: i32, y: i32, exclude_from_capture: bool) -> Result<HWND, String> {
         unsafe {
             let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
             let class_name = w!("MDT_HUD_FX_D3D11_WND");
@@ -2248,7 +2253,9 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             .map_err(|e| format!("CreateWindowExW: {e}"))?;
 
             let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if exclude_from_capture {
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
             Ok(hwnd)
         }
     }
@@ -2772,7 +2779,8 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                     )
                 };
 
-                let hwnd = create_fx_window(width as i32, height as i32, rect.left, rect.top)?;
+                // WGC only sees LMU's window, so our window can stay visible to recorders/streams.
+                let hwnd = create_fx_window(width as i32, height as i32, rect.left, rect.top, wgc.is_none())?;
                 if worker_mode {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 } else {
@@ -2840,6 +2848,7 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                         latency_boost,
                         overlay_hwnd_raw,
                         companion_hwnd_raw,
+                        wgc.is_some(),
                     )?)
                 } else {
                     None
@@ -3196,6 +3205,9 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
         shared: Arc<crate::engine::Shared>,
     ) {
         let mut pipe: Option<ActivePipeline> = None;
+        // DLSS 5 on NVIDIA RTX (nr_nvidia.rs): one host per pipeline, created on demand.
+        let mut nvnr: Option<crate::nr_nvidia::win::NvNrRuntime> = None;
+        let mut nvnr_failed_gen: u64 = 0;
         let start = Instant::now();
         let mut next_cap_deadline = Instant::now();
         let mut fps_timer = Instant::now();
@@ -3276,6 +3288,7 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             let comp_hwnd = companion_hwnd.lock().map(|g| *g).unwrap_or(0);
 
             if !should_run {
+                nvnr = None;
                 if let Some(active) = pipe.take() {
                     active.destroy();
                     set_window_capture_excluded(ov_hwnd, false);
@@ -3330,13 +3343,19 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 lmu_rect_check = Instant::now();
                 match ActivePipeline::create(ov_hwnd, comp_hwnd, want_worker, fg_mult_now, lat_now, target) {
                     Ok(mut active) => {
+                        // WGC captures only LMU's window: the HUD can be recorded/streamed again.
+                        if active.wgc.is_some() {
+                            set_window_capture_excluded(ov_hwnd, false);
+                        }
                         if !active.worker_mode {
                             sync_companion_cutout(active.hwnd, &active.rect, comp_hwnd, &mut active.last_cutout);
                         }
+                        let hz = active.monitor_hz;
                         pipe = Some(active);
                         fx_hidden_by_focus = false;
                         if let Ok(mut st) = status.lock() {
                             st.running = true;
+                            st.monitor_hz = hz;
                             st.last_error.clear();
                         }
                     }
@@ -3558,9 +3577,18 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             // - base_cap == 999 ("Libre"): uncapped fixed 2x/3x/4x with ALLOW_TEARING
             // - base_cap == 30..=240: manual fixed base FPS cap
             let base_cap = base_fps_cap_flag.load(std::sync::atomic::Ordering::Acquire);
-            let adaptive_vsync = base_cap == 0 && fg_mult >= 2;
+            let fg_engine_now = (amf_opts_flag.load(std::sync::atomic::Ordering::Relaxed) & 0xFF) as u8;
+            let is_xess_fg = fg_engine_now == 4 && fg_mult >= 2;
+            // Intel XeSS-FG manages its own DX12 swapchain bursts (2x/3x/4x): `Present(1,0)` (VSync)
+            // blocks every generated frame on VBlank and collapses 3x/4x FPS. In "Auto" mode,
+            // keep FreeSync/tearing (`adaptive_vsync = false`) and cap base FPS to `(Hz - 4) / mult`
+            // so total output stays safely inside the FreeSync window (e.g. ~161 FPS on 165 Hz).
+            let adaptive_vsync = !is_xess_fg && base_cap == 0 && fg_mult >= 2;
             let effective_base_fps: f32 = if base_cap >= 30 && base_cap <= 240 {
                 base_cap as f32
+            } else if is_xess_fg && base_cap == 0 {
+                let hz = if active.monitor_hz >= 60.0 { active.monitor_hz } else { 144.0 };
+                ((hz - 4.0).max(56.0) / fg_mult as f32).clamp(24.0, 240.0)
             } else {
                 0.0
             };
@@ -4266,6 +4294,18 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 t.mark(&active.ctx, crate::stage_timing::Mark::Fx);
             }
 
+            // DLSS 5 Neural Rendering on NVIDIA (user's nvngx_dlssnr.dll): in place on the back buffer,
+            // before Present, so MDT-FG and the FG worker get the enhanced frame too.
+            crate::nr_nvidia::win::process_frame(
+                &mut nvnr,
+                &mut nvnr_failed_gen,
+                &active.device,
+                &active.ctx,
+                &active.backbuf,
+                (active.rect.right - active.rect.left).max(16) as u32,
+                (active.rect.bottom - active.rect.top).max(16) as u32,
+            );
+
             // OUT-OF-PROCESS ZERO-COPY VRAM WORKER PATH (DLSS 5 ON + MDT-FG 2x/3x/4x):
             // 1) Run DLSS 5 Neural Rendering EXACTLY ONCE per real frame on our hidden SEQUENTIAL swapchain.
             // 2) Zero-copy the DLSS-5-enhanced backbuffer into VRAM shared texture -> mdt-fg-worker presents 2x/3x/4x!
@@ -4510,4 +4550,163 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             }
         }
     }
+
+    /// Renders a synthetic frame through PSMain on WARP, once neutral and once per effect, and prints
+    /// how much each effect changes the image: `cargo test --lib fx_effects_change_the_image -- --ignored --nocapture`.
+    #[cfg(test)]
+    mod selftest {
+        use super::*;
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+
+        const FIELDS: [&str; 91] = ["resolution","time_sec","speed_kmh","contrast","saturation","vibrance","brightness","exposure","warmth","tint","aces_tonemap","cas_sharpen","chromatic_aberration","speed_blur","vignette","film_grain","scanlines","lut_strength","lut_preset","brake_g","shake_amt","has_custom_lut","speed_vignette","bloom","halation","lens_distortion","clarity","dehaze","anamorphic_flare","lift","gamma","gain","auto_exposure","g_shift_x","g_shift_y","agx_tonemap","gi_bounce","pro_mist","local_hdr","highlight_rolloff","split_shadow_cool","split_highlight_warm","shadow_depth","split_screen","auto_ev_smooth","rpm_vib_amt","track_temp","pyramidal_bloom","grass_realism","sky_realism","sun_god_rays","film_35mm","heat_haze","temporal_motion_blur","has_prev_frame","lumen_gi","lumen_sky_bounce","linear_color_space","color_space","color_space_strength","taa_antialias","performance_mode","fxaa_antialias","cinematic_dof","dof_focus","long_exposure","has_accum","starburst","dirty_lens","broadcast_sensor","wet_reflections","deband","rain_amount","surface_blur","dpx_film","vhs_rf","filmic_bleach","sepia_strength","sepia_r","sepia_g","sepia_b","lr_red_sat","lr_red_exp","lr_green_sat","lr_green_exp","lr_blue_sat","lr_blue_exp","lr_yellow_sat","lr_yellow_exp","lr_aqua_hue","lr_black_level"];
+        const W: u32 = 320;
+        const H: u32 = 180;
+
+        /// Float slot of a field (resolution takes two).
+        fn slot(name: &str) -> usize {
+            let i = FIELDS.iter().position(|f| *f == name).unwrap();
+            if i == 0 { 0 } else { i + 1 }
+        }
+
+        /// Sky, sun, grass, asphalt with a kerb, saturated blocks: something for every effect to act on.
+        fn pattern(shift: i32) -> Vec<u8> {
+            let mut px = vec![0u8; (W * H * 4) as usize];
+            for y in 0..H as i32 {
+                for x in 0..W as i32 {
+                    let xs = (x + shift).rem_euclid(W as i32);
+                    let (mut r, mut g, mut b) = if y < 70 {
+                        (90 + y, 150 + y, 230)
+                    } else if y < 100 {
+                        (60, 140 + (xs % 7) * 6, 50)
+                    } else {
+                        let k = 70 + ((xs / 4 + y / 4) % 2) * 12;
+                        (k, k, k + 4)
+                    };
+                    if y > 150 && (xs / 20) % 2 == 0 { (r, g, b) = (220, 30, 30); }
+                    let dx = xs - 250; let dy = y - 25;
+                    if dx * dx + dy * dy < 120 { (r, g, b) = (255, 250, 230); }
+                    if (40..80).contains(&xs) && (110..140).contains(&y) { (r, g, b) = (240, 200, 20); }
+                    if (100..140).contains(&xs) && (110..140).contains(&y) { (r, g, b) = (20, 200, 210); }
+                    let i = ((y as u32 * W + x as u32) * 4) as usize;
+                    px[i] = r.clamp(0, 255) as u8; px[i + 1] = g.clamp(0, 255) as u8; px[i + 2] = b.clamp(0, 255) as u8; px[i + 3] = 255;
+                }
+            }
+            px
+        }
+
+        unsafe fn tex2d(dev: &ID3D11Device, data: &[u8]) -> ID3D11ShaderResourceView {
+            let desc = D3D11_TEXTURE2D_DESC { Width: W, Height: H, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R8G8B8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
+            let init = D3D11_SUBRESOURCE_DATA { pSysMem: data.as_ptr() as *const c_void, SysMemPitch: W * 4, SysMemSlicePitch: 0 };
+            let mut t = None;
+            dev.CreateTexture2D(&desc, Some(&init), Some(&mut t)).unwrap();
+            let mut v = None;
+            dev.CreateShaderResourceView(&t.unwrap(), None, Some(&mut v)).unwrap();
+            v.unwrap()
+        }
+
+        #[test]
+        #[ignore]
+        fn fx_effects_change_the_image() {
+            unsafe {
+                let mut dev = None; let mut ctx = None;
+                D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, windows::Win32::Foundation::HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)).unwrap();
+                let (dev, ctx): (ID3D11Device, ID3D11DeviceContext) = (dev.unwrap(), ctx.unwrap());
+                let vs_b = compile_shader(s!("VSMain"), s!("vs_5_0")).unwrap();
+                let ps_b = compile_shader(s!("PSMain"), s!("ps_5_0")).unwrap();
+                let mut vs = None; dev.CreateVertexShader(&vs_b, None, Some(&mut vs)).unwrap();
+                let mut ps = None; dev.CreatePixelShader(&ps_b, None, Some(&mut ps)).unwrap();
+                let src = tex2d(&dev, &pattern(0));
+                let prev = tex2d(&dev, &pattern(6));
+                // identity 2x2x2 3D LUT
+                let lut: Vec<u8> = (0..8).flat_map(|i| [((i & 1) * 255) as u8, (((i >> 1) & 1) * 255) as u8, (((i >> 2) & 1) * 255) as u8, 255]).collect();
+                let d3 = D3D11_TEXTURE3D_DESC { Width: 2, Height: 2, Depth: 2, MipLevels: 1, Format: DXGI_FORMAT_R8G8B8A8_UNORM, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
+                let init = D3D11_SUBRESOURCE_DATA { pSysMem: lut.as_ptr() as *const c_void, SysMemPitch: 8, SysMemSlicePitch: 16 };
+                let mut t3 = None; dev.CreateTexture3D(&d3, Some(&init), Some(&mut t3)).unwrap();
+                let mut lut_srv = None; dev.CreateShaderResourceView(&t3.unwrap(), None, Some(&mut lut_srv)).unwrap();
+                let sd = D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: f32::MAX, ..Default::default() };
+                let mut samp = None; dev.CreateSamplerState(&sd, Some(&mut samp)).unwrap();
+                let rd = D3D11_TEXTURE2D_DESC { Width: W, Height: H, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R8G8B8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default() };
+                let mut rt = None; dev.CreateTexture2D(&rd, None, Some(&mut rt)).unwrap(); let rt = rt.unwrap();
+                let mut rtv = None; dev.CreateRenderTargetView(&rt, None, Some(&mut rtv)).unwrap();
+                let sdsc = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..rd };
+                let mut stg = None; dev.CreateTexture2D(&sdsc, None, Some(&mut stg)).unwrap(); let stg = stg.unwrap();
+                let nfl = std::mem::size_of::<FxCBuffer>() / 4;
+                let cbd = D3D11_BUFFER_DESC { ByteWidth: (nfl * 4) as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
+                let mut cb = None; dev.CreateBuffer(&cbd, None, Some(&mut cb)).unwrap(); let cb = cb.unwrap();
+
+                let render = |vals: &Vec<f32>| -> Vec<u8> {
+                    ctx.UpdateSubresource(&cb, 0, None, vals.as_ptr() as *const c_void, 0, 0);
+                    ctx.OMSetRenderTargets(Some(&[rtv.clone()]), None);
+                    ctx.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: W as f32, Height: H as f32, MaxDepth: 1.0, ..Default::default() }]));
+                    ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    ctx.VSSetShader(vs.as_ref(), None);
+                    ctx.PSSetShader(ps.as_ref(), None);
+                    ctx.PSSetConstantBuffers(0, Some(&[Some(cb.clone())]));
+                    ctx.PSSetSamplers(0, Some(&[samp.clone()]));
+                    ctx.PSSetShaderResources(0, Some(&[Some(src.clone()), lut_srv.clone(), Some(src.clone()), Some(prev.clone()), Some(src.clone()), Some(src.clone()), Some(prev.clone())]));
+                    ctx.Draw(3, 0);
+                    ctx.CopyResource(&stg, &rt);
+                    let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+                    ctx.Map(&stg, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+                    let mut out = vec![0u8; (W * H * 4) as usize];
+                    for y in 0..H as usize {
+                        std::ptr::copy_nonoverlapping((m.pData as *const u8).add(y * m.RowPitch as usize), out.as_mut_ptr().add(y * W as usize * 4), W as usize * 4);
+                    }
+                    ctx.Unmap(&stg, 0);
+                    out
+                };
+                // 99th percentile of the per-pixel change: local effects (sun, lens) show here.
+                let p99 = |a: &[u8], b: &[u8]| -> f64 {
+                    let mut v: Vec<f64> = a.chunks(4).zip(b.chunks(4)).map(|(x, y)| (0..3).map(|c| (x[c] as f64 - y[c] as f64).abs()).sum::<f64>() / 3.0).collect();
+                    v.sort_by(|x, y| x.partial_cmp(y).unwrap());
+                    v[(v.len() as f64 * 0.99) as usize]
+                };
+                let diff = |a: &[u8], b: &[u8]| -> f64 {
+                    a.iter().zip(b).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (x, y))| (*x as f64 - *y as f64).abs()).sum::<f64>() / (W * H * 3) as f64
+                };
+
+                let mut base = vec![0f32; nfl];
+                base[0] = W as f32; base[1] = H as f32;
+                for (k, v) in [("time_sec", 5.0), ("speed_kmh", 0.0), ("contrast", 1.0), ("saturation", 1.0), ("brightness", 1.0), ("gamma", 1.0), ("gain", 1.0), ("sepia_r", 1.0), ("sepia_g", 1.0), ("sepia_b", 1.0), ("color_space_strength", 1.0), ("dof_focus", 0.5), ("track_temp", 30.0), ("has_prev_frame", 1.0), ("has_accum", 1.0)] {
+                    base[slot(k)] = v;
+                }
+                let neutral = render(&base);
+                println!("neutro vs entrada: {:.2}", diff(&neutral, &pattern(0)));
+
+                // (effect, extra fields set with it)
+                let tests: Vec<(&str, f32, Vec<(&str, f32)>)> = vec![
+                    ("contrast", 1.5, vec![]), ("saturation", 1.6, vec![]), ("vibrance", 0.8, vec![]), ("brightness", 1.3, vec![]), ("exposure", 0.5, vec![]),
+                    ("warmth", 0.7, vec![]), ("tint", 0.7, vec![]), ("aces_tonemap", 1.0, vec![]), ("cas_sharpen", 1.0, vec![]), ("chromatic_aberration", 1.0, vec![]),
+                    ("speed_blur", 1.0, vec![("speed_kmh", 280.0)]), ("vignette", 0.8, vec![]), ("film_grain", 0.35, vec![]), ("scanlines", 0.35, vec![]),
+                    ("lut_preset", 1.0, vec![("lut_strength", 1.0)]), ("lut_preset", 2.0, vec![("lut_strength", 1.0)]), ("lut_preset", 3.0, vec![("lut_strength", 1.0)]), ("lut_preset", 4.0, vec![("lut_strength", 1.0)]), ("lut_preset", 5.0, vec![("lut_strength", 1.0)]),
+                    ("brake_g", 1.0, vec![]), ("shake_amt", 1.0, vec![]), ("speed_vignette", 1.0, vec![("speed_kmh", 280.0)]),
+                    ("bloom", 1.0, vec![]), ("halation", 1.0, vec![]), ("lens_distortion", 1.0, vec![]), ("clarity", 1.0, vec![]), ("dehaze", 1.0, vec![]), ("anamorphic_flare", 1.0, vec![]),
+                    ("lift", 0.15, vec![]), ("gamma", 1.3, vec![]), ("gain", 1.3, vec![]), ("auto_exposure", 1.0, vec![("auto_ev_smooth", 1.0)]), ("g_shift_x", 0.5, vec![]),
+                    ("agx_tonemap", 1.0, vec![]), ("gi_bounce", 1.0, vec![]), ("pro_mist", 1.0, vec![]), ("local_hdr", 1.0, vec![]), ("highlight_rolloff", 1.0, vec![]),
+                    ("split_shadow_cool", 1.0, vec![]), ("split_highlight_warm", 1.0, vec![]), ("shadow_depth", 1.0, vec![]), ("split_screen", 0.5, vec![]),
+                    ("rpm_vib_amt", 1.0, vec![]), ("pyramidal_bloom", 1.0, vec![]), ("grass_realism", 1.0, vec![]), ("sky_realism", 1.0, vec![]), ("sun_god_rays", 1.0, vec![]),
+                    ("film_35mm", 1.0, vec![]), ("heat_haze", 1.0, vec![("speed_kmh", 120.0)]), ("temporal_motion_blur", 1.0, vec![]), ("lumen_gi", 1.0, vec![]), ("lumen_sky_bounce", 1.0, vec![]),
+                    ("linear_color_space", 1.0, vec![]), ("color_space", 1.0, vec![]), ("color_space", 2.0, vec![]), ("taa_antialias", 1.0, vec![]), ("fxaa_antialias", 1.0, vec![]),
+                    ("cinematic_dof", 1.0, vec![]), ("long_exposure", 1.0, vec![]), ("starburst", 1.0, vec![]), ("dirty_lens", 1.0, vec![]), ("broadcast_sensor", 1.0, vec![]),
+                    ("wet_reflections", 1.0, vec![]), ("deband", 1.0, vec![]), ("rain_amount", 1.0, vec![]), ("surface_blur", 1.0, vec![]), ("dpx_film", 1.0, vec![]), ("vhs_rf", 1.0, vec![]),
+                    ("filmic_bleach", 1.0, vec![]), ("sepia_strength", 1.0, vec![("sepia_r", 1.0), ("sepia_g", 0.8), ("sepia_b", 0.6)]),
+                    ("lr_red_sat", 0.8, vec![]), ("lr_red_exp", 0.8, vec![]), ("lr_green_sat", 0.8, vec![]), ("lr_green_exp", 0.8, vec![]), ("lr_blue_sat", 0.8, vec![]), ("lr_blue_exp", 0.8, vec![]),
+                    ("lr_yellow_sat", 0.8, vec![]), ("lr_yellow_exp", 0.8, vec![]), ("lr_aqua_hue", 0.8, vec![]), ("lr_black_level", 0.15, vec![]),
+                ];
+                let mut dead = Vec::new();
+                for (k, v, extra) in &tests {
+                    let mut vals = base.clone();
+                    vals[slot(k)] = *v;
+                    for (ek, ev) in extra { vals[slot(ek)] = *ev; }
+                    let out = render(&vals);
+                    let d = diff(&out, &neutral);
+                    let pk = p99(&out, &neutral);
+                    let mark = if pk < 6.0 { dead.push(format!("{k}={v}")); "  <-- APENAS SE NOTA" } else { "" };
+                    println!("{:<24} {:>5} -> media {:>6.2}  p99 {:>6.1}{}", k, v, d, pk, mark);
+                }
+                println!("\nSIN EFECTO VISIBLE ({}): {}", dead.len(), dead.join(", "));
+            }
+        }
+    }
+
 }

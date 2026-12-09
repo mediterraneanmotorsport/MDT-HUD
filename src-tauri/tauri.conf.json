@@ -45,7 +45,8 @@
       "../AiDepth/**/*",
       "../NeuralFX/**/*",
       "../SttWhisper/**/*",
-      "D3D12/D3D12Core.dll"
+      "D3D12/D3D12Core.dll",
+      "NvNr/nvngx.dll_mdtnr.dll"
     ],
     "targets": ["nsis", "appimage", "deb"],
     "createUpdaterArtifacts": true,
