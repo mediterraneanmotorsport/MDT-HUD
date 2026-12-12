@@ -120,6 +120,7 @@ pub fn parse(buf: &[u8], focused_slot: Option<i32>) -> Snapshot {
         timing: Default::default(),
         strategy: Default::default(),
         focused_slot,
+        race_control: Vec::new(),
     }
 }
 

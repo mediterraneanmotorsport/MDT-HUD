@@ -17,8 +17,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::AppState;
 
-const LLAMA_ZIP_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b13098/llama-b13098-bin-win-cpu-x64.zip";
-const LLAMA_ZIP_SHA256: &str = "edb9bea2c1365f09508dbe6e1090e31c20ba4c3af64540494da4bef56b120283";
+const LLAMA_ZIP_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b13098/llama-b13098-bin-win-vulkan-x64.zip";
+const LLAMA_ZIP_SHA256: &str = "5db8455b6047fc7a17524b5244c9e1f5a3855bfeff9e889a4c4b7eeb37ea4a95";
 /// Published as an asset of the app's own GitHub release "mdt-ia-1".
 const MODEL_URL: &str = "https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/mdt-ia-1/mdt-ia-intents-1.gguf";
 const MODEL_SHA256: &str = "8432025544cbba81dd09bc68a8f3bc2a91d5447ed51934f0a728dc79056da4c6";
@@ -30,7 +30,8 @@ pub const INTENTS: &[&str] = &[
     "fastest_lap", "compare_pace", "sectors", "corners", "delta", "fuel", "energy", "consumption", "reach_end",
     "save_target", "stint_left", "race_left", "pit_rejoin", "pit_when", "pit_cost", "pit_plan", "stops_pending",
     "tyre_wear", "tyre_temps", "tyre_pressures", "tyre_life", "brakes", "damage", "electronics", "engine", "weather",
-    "flags", "penalties", "track_limits", "summary", "repeat", "thanks", "unknown",
+    "flags", "penalties", "track_limits", "place_car", "tyre_compound", "positions_gained", "fastest_now", "traffic",
+    "pace_trend", "summary", "repeat", "thanks", "unknown",
 ];
 /// Prompt the model was trained with (training/intents/train_intent.py).
 const PROMPT: &str = "<|im_start|>user
@@ -53,12 +54,16 @@ fn llm_dir(data_dir: &Path) -> PathBuf {
 fn bin_path(data_dir: &Path) -> PathBuf {
     llm_dir(data_dir).join("bin").join(SERVER_EXE)
 }
+fn has_gpu_backend(data_dir: &Path) -> bool {
+    llm_dir(data_dir).join("bin").join("ggml-vulkan.dll").is_file()
+}
 fn model_path(data_dir: &Path) -> PathBuf {
     llm_dir(data_dir).join("models").join(MODEL_FILE)
 }
 
 struct Server {
     child: std::process::Child,
+    device: String,
 }
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
@@ -78,6 +83,8 @@ pub struct LlmStatus {
     pub installed: bool,
     pub installing: bool,
     pub running: bool,
+    pub gpu_ready: bool,
+    pub active_device: String,
     pub endpoint: String,
     pub error: String,
 }
@@ -90,10 +97,13 @@ fn status_of(data_dir: &Path) -> LlmStatus {
             *guard = None;
         }
     }
+    let active_device = guard.as_ref().map(|s| s.device.clone()).unwrap_or_default();
     LlmStatus {
         installed: bin_path(data_dir).is_file() && model_path(data_dir).is_file(),
         installing: INSTALLING.load(std::sync::atomic::Ordering::Relaxed),
         running: guard.is_some(),
+        gpu_ready: has_gpu_backend(data_dir),
+        active_device,
         endpoint: format!("http://127.0.0.1:{PORT}"),
         error: LAST_ERROR.lock().map(|l| l.clone()).unwrap_or_default(),
     }
@@ -176,7 +186,11 @@ async fn install(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Error cliente HTTP: {e}"))?;
 
-    if !bin_path(data_dir).is_file() {
+    if !bin_path(data_dir).is_file() || !has_gpu_backend(data_dir) {
+        // If upgrading an existing CPU-only engine to the universal Vulkan build (AMD/NVIDIA/Intel),
+        // stop the running server first so DLLs are unlocked; the 470 MB model is preserved intact.
+        stop();
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         let zip_path = llm_dir(data_dir).join("llama.zip");
         download_checked(app, &client, LLAMA_ZIP_URL, LLAMA_ZIP_SHA256, &zip_path, "motor").await?;
         let (zp, bd) = (zip_path.clone(), bin_dir.clone());
@@ -228,12 +242,14 @@ pub async fn llm_local_remove(state: State<'_, AppState>) -> crate::commands::Cm
 }
 
 /// Starts the server if needed and waits until it answers. Returns its endpoint.
+/// `device`: `"gpu"` (Vulkan, works on AMD/NVIDIA/Intel) or `"cpu"` (default).
 #[tauri::command]
-pub async fn llm_local_ensure(state: State<'_, AppState>) -> crate::commands::CmdResult<String> {
-    ensure(&state.data_dir).await
+pub async fn llm_local_ensure(state: State<'_, AppState>, device: Option<String>) -> crate::commands::CmdResult<String> {
+    let want_gpu = matches!(device.as_deref(), Some("gpu"));
+    ensure(&state.data_dir, want_gpu).await
 }
 
-async fn ensure(data_dir: &Path) -> Result<String, String> {
+async fn ensure(data_dir: &Path, want_gpu: bool) -> Result<String, String> {
     // The warm-up on track and a question may ask at once: one start at a time.
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;
@@ -242,39 +258,59 @@ async fn ensure(data_dir: &Path) -> Result<String, String> {
     if !st.installed {
         return Err("MDT IA no está descargado (Ajustes › Ingeniero).".into());
     }
-    if st.running {
+    let effective_gpu = want_gpu && has_gpu_backend(&data_dir);
+    let target_dev = if effective_gpu { "gpu" } else { "cpu" };
+    if st.running && st.active_device == target_dev {
         return Ok(st.endpoint);
     }
-    stop();
-    spawn(&data_dir).map_err(|e| {
-        set_error(e.clone());
-        e
-    })?;
-    let url = format!("http://127.0.0.1:{PORT}/health");
-    tls();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(2))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let t0 = std::time::Instant::now();
-    while t0.elapsed() < std::time::Duration::from_secs(90) {
-        if let Ok(r) = client.get(&url).send().await {
-            if r.status().is_success() {
-                set_error("");
-                return Ok(st.endpoint);
-            }
-        }
-        if !status_of(&data_dir).running {
-            let e = "El motor de MDT IA se cerró al arrancar.".to_string();
-            set_error(e.clone());
-            return Err(e);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    // Try requested device; if GPU fails to start on a system without Vulkan, fall back to CPU automatically.
+    let mut attempts: Vec<bool> = vec![effective_gpu];
+    if effective_gpu {
+        attempts.push(false);
     }
-    stop();
-    let e = "El motor de MDT IA no respondió en 90 s.".to_string();
-    set_error(e.clone());
-    Err(e)
+    let mut last_err = String::new();
+    for use_gpu in attempts {
+        stop();
+        if let Err(e) = spawn(&data_dir, use_gpu) {
+            last_err = e;
+            continue;
+        }
+        let url = format!("http://127.0.0.1:{PORT}/health");
+        tls();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let t0 = std::time::Instant::now();
+        let mut ready = false;
+        while t0.elapsed() < std::time::Duration::from_secs(90) {
+            if let Ok(r) = client.get(&url).send().await {
+                if r.status().is_success() {
+                    ready = true;
+                    break;
+                }
+            }
+            if !status_of(&data_dir).running {
+                last_err = if use_gpu {
+                    "El motor GPU (Vulkan) se cerró al arrancar; probando en CPU.".to_string()
+                } else {
+                    "El motor de MDT IA se cerró al arrancar.".to_string()
+                };
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        if ready {
+            set_error("");
+            return Ok(format!("http://127.0.0.1:{PORT}"));
+        }
+        if last_err.is_empty() {
+            last_err = "El motor de MDT IA no respondió en 90 s.".to_string();
+        }
+        stop();
+    }
+    set_error(last_err.clone());
+    Err(last_err)
 }
 
 #[tauri::command]
@@ -283,17 +319,19 @@ pub async fn llm_local_stop(state: State<'_, AppState>) -> crate::commands::CmdR
     Ok(status_of(&state.data_dir))
 }
 
-fn spawn(data_dir: &Path) -> Result<(), String> {
+fn spawn(data_dir: &Path, use_gpu: bool) -> Result<(), String> {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let ngl = if use_gpu { "99" } else { "0" };
     let mut cmd = std::process::Command::new(bin_path(data_dir));
     cmd.current_dir(llm_dir(data_dir).join("bin"))
         .arg("-m")
         .arg(model_path(data_dir))
         .args(["--host", "127.0.0.1", "--port", &PORT.to_string()])
-        // A question and its label are a few dozen tokens: a small context, CPU only.
-        .args(["-c", "512", "--parallel", "1", "--no-webui", "-ngl", "0"])
-        // At most 4 threads, never more than half the cores: the game keeps the rest.
-        .args(["-t", &(threads / 2).clamp(2, 4).to_string()])
+        // Small context for intent classification; `-ngl 99` offloads all layers to GPU (Vulkan)
+        // on AMD/NVIDIA/Intel, `-ngl 0` keeps everything on CPU with 0 VRAM impact.
+        .args(["-c", "512", "--parallel", "1", "--no-webui", "-ngl", ngl])
+        // At most 4 threads (2 when GPU-offloaded), never starving the game's CPU threads.
+        .args(["-t", &(if use_gpu { 2 } else { (threads / 2).clamp(2, 4) }).to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -307,7 +345,10 @@ fn spawn(data_dir: &Path) -> Result<(), String> {
     let child = cmd.spawn().map_err(|e| format!("No se pudo arrancar el motor de MDT IA: {e}"))?;
     #[cfg(windows)]
     kill_with_app(&child);
-    *SERVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Server { child });
+    *SERVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Server {
+        child,
+        device: if use_gpu { "gpu".into() } else { "cpu".into() },
+    });
     Ok(())
 }
 
@@ -335,8 +376,9 @@ pub struct IntentResult {
 
 /// The question (already lower case, no accents) as intent label(s).
 #[tauri::command]
-pub async fn intent_classify(state: State<'_, AppState>, question: String) -> crate::commands::CmdResult<IntentResult> {
-    let endpoint = ensure(&state.data_dir).await?;
+pub async fn intent_classify(state: State<'_, AppState>, question: String, device: Option<String>) -> crate::commands::CmdResult<IntentResult> {
+    let want_gpu = matches!(device.as_deref(), Some("gpu"));
+    let endpoint = ensure(&state.data_dir, want_gpu).await?;
     classify_at(&endpoint, &question).await
 }
 
@@ -464,7 +506,7 @@ mod tests {
         tls();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let t0 = std::time::Instant::now();
-        let endpoint = rt.block_on(ensure(&data)).unwrap();
+        let endpoint = rt.block_on(ensure(&data, false)).unwrap();
         println!("arranque {:.1} s", t0.elapsed().as_secs_f32());
         let cases = [
             ("oye el de atras me esta pillando", "gap_behind"),

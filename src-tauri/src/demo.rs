@@ -539,6 +539,7 @@ impl DemoSim {
             timing: Default::default(),
             strategy: Default::default(),
             focused_slot: None,
+            race_control: Vec::new(),
         }
     }
 }

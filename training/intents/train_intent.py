@@ -9,6 +9,7 @@ Each epoch: exact-match accuracy on val and on the held-out test (holdout.py), e
 """
 
 import argparse
+import os
 import json
 import math
 import random
@@ -86,10 +87,14 @@ def main() -> None:
     ap.add_argument("--ckpt", action="store_true", help="activation checkpointing (less memory)")
     ap.add_argument("--attn", default="eager", help="eager: ROCm SDPA failed with padded batches on the RX 9070 XT")
     ap.add_argument("--max-steps", type=int, default=0, help="stop early (smoke test)")
+    ap.add_argument("--device", default="cuda", help="cpu when the GPU driver is unstable")
+    ap.add_argument("--save-every", type=int, default=0,
+                    help="save a resumable checkpoint every N steps (ROCm on Windows can abort mid-run)")
     args = ap.parse_args()
     random.seed(args.seed)
     torch.manual_seed(args.seed)
-    device = torch.device("cuda")
+    device = torch.device(args.device)
+    torch.set_num_threads(os.cpu_count() or 8)
 
     tok = AutoTokenizer.from_pretrained(args.base)
     if tok.pad_token is None:
@@ -120,11 +125,23 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     best = -1.0
     step = 0
+    start_epoch, start_i = 0, 0
+    ck = args.out / "resume.pt"
+    if args.save_every and ck.exists():
+        state = torch.load(ck, map_location="cpu", weights_only=False)
+        model.load_state_dict(state["model"])
+        opt.load_state_dict(state["opt"])
+        sched.load_state_dict(state["sched"])
+        step, best, start_epoch, start_i = state["step"], state["best"], state["epoch"], state["i"]
+        print(f"reanudado en el paso {step} (epoch {start_epoch + 1})", flush=True)
     t0 = time.time()
     model.train()
-    for epoch in range(args.epochs):
-        random.shuffle(enc)
-        for i in range(0, len(enc), args.bs):
+    base_order = list(enc)
+    for epoch in range(start_epoch, args.epochs):
+        # Same order for an epoch on every run, so a resumed run continues where it stopped.
+        enc = list(base_order)
+        random.Random(args.seed * 1000 + epoch).shuffle(enc)
+        for i in range(start_i if epoch == start_epoch else 0, len(enc), args.bs):
             batch = enc[i : i + args.bs]
             n = max(len(x) for x, _ in batch)
             ids = torch.full((len(batch), n), tok.pad_token_id, dtype=torch.long)
@@ -134,7 +151,7 @@ def main() -> None:
                 ids[j, : len(x)] = torch.tensor(x)
                 lab[j, : len(y)] = torch.tensor(y)
                 att[j, : len(x)] = 1
-            with torch.autocast("cuda", dtype=amp or torch.float32, enabled=amp is not None):
+            with torch.autocast(device.type, dtype=amp or torch.float32, enabled=amp is not None):
                 loss = model(input_ids=ids.to(device), attention_mask=att.to(device), labels=lab.to(device)).loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -142,10 +159,15 @@ def main() -> None:
             sched.step()
             opt.zero_grad(set_to_none=True)
             step += 1
+            if args.save_every and step % args.save_every == 0:
+                tmp = args.out / "resume.tmp"
+                torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                            "step": step, "best": best, "epoch": epoch, "i": i + args.bs}, tmp)
+                tmp.replace(ck)
             if args.max_steps and step >= args.max_steps:
                 print(f"smoke test: {step} steps ok, loss {loss.item():.4f}", flush=True)
                 return
-            if step % 50 == 0 or (args.max_steps and step <= 3):
+            if step % 50 == 0 or (args.max_steps and step <= 3) or os.environ.get("MDT_EVERY_STEP"):
                 print(f"epoch {epoch + 1} step {step}/{steps} loss {loss.item():.4f} lr {sched.get_last_lr()[0]:.2e} "
                       f"{(time.time() - t0) / 60:.1f} min", flush=True)
         print(f"== epoch {epoch + 1}", flush=True)
@@ -156,7 +178,15 @@ def main() -> None:
             model.save_pretrained(args.out / "model", safe_serialization=True)
             tok.save_pretrained(args.out / "model")
             print(f"  guardado (test {acc * 100:.1f}%)", flush=True)
+        if args.save_every:
+            # The epoch is done (and evaluated): a crash after this resumes at the next one.
+            tmp = args.out / "resume.tmp"
+            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                        "step": step, "best": best, "epoch": epoch + 1, "i": 0}, tmp)
+            tmp.replace(ck)
     (args.out / "result.json").write_text(json.dumps({"best_test": best, "steps": steps}, indent=2))
+    if ck.exists():
+        ck.unlink()
     print(f"fin: mejor test {best * 100:.1f}%  {(time.time() - t0) / 60:.1f} min")
 
 

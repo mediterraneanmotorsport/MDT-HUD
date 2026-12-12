@@ -28,6 +28,41 @@ pub struct Snapshot {
     pub strategy: Strategy,
     #[serde(default)]
     pub focused_slot: Option<i32>,
+    /// Race control messages for the player from LMU's trace log (track limits warnings, places
+    /// to give back, time penalties), newest last; each stays a few seconds.
+    #[serde(default)]
+    pub race_control: Vec<RaceControlMsg>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RaceControlKind {
+    /// Left the track and gained places: give them back or get an illegal-pass penalty.
+    GiveBackPlaces,
+    /// Left the track: LMU starts evaluating the excursion ("Límites de pista, evaluando").
+    TlEvaluating,
+    /// Back on track (or off again) with `value` = advantage points so far: > 0.15 means lift.
+    TlState,
+    /// LMU's verdict "No Track Cut": inside the margin, nothing given.
+    TlClear,
+    /// LMU's "Track Limits: Warning": a track limits warning was given.
+    TrackLimitsWarning,
+    /// A penalty was given to the player (kind and seconds in `value`, reason in `reason`).
+    Penalty,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RaceControlMsg {
+    /// Increases with every message (to tell new ones apart).
+    pub seq: u64,
+    pub kind: RaceControlKind,
+    /// Places to give back, seconds gained, total points, or penalty seconds.
+    pub value: f64,
+    /// For penalties: "Illegal Pass", "Speeding In Pitlane"...; for TrackLimitsPoint: "".
+    pub reason: String,
+    /// For penalties: "timePenalty", "driveThrough", "stopGo".
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -307,6 +342,8 @@ pub struct Vehicle {
 pub enum PenaltyKind {
     StopGo,
     DriveThrough,
+    /// Seconds added to the race time (e.g. 20 s for an illegal pass).
+    TimePenalty,
     #[default]
     Other,
 }
@@ -315,7 +352,7 @@ pub enum PenaltyKind {
 #[serde(rename_all = "camelCase")]
 pub struct Penalty {
     pub kind: PenaltyKind,
-    /// Stationary time for a stop/go, 0 otherwise.
+    /// Stationary time for a stop/go, seconds added for a time penalty, 0 otherwise.
     pub seconds: i32,
     /// e.g. "Speeding In Pitlane".
     pub reason: String,

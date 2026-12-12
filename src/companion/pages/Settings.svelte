@@ -501,7 +501,7 @@
           <input
             type="text"
             class="field py-1.5 text-xs font-semibold"
-            placeholder="Ej. Miguel"
+            placeholder={config.value.general.myCard?.name?.trim() ? `Vacío = ${config.value.general.myCard.name.trim().split(/\s+/)[0]} (de Mi tarjeta)` : "Ej. Miguel (vacío = tu nombre en LMU)"}
             value={sp.driverName ?? ""}
             oninput={(e) => {
               sp.driverName = e.currentTarget.value;
@@ -511,14 +511,14 @@
         </label>
         <label class="flex flex-col gap-1 text-xs">
           <span class="text-muted">
-            Frecuencia del nombre ({Math.round((sp.driverNameFrequency ?? 0.35) * 100)}%)
+            Frecuencia del nombre ({Math.round((sp.driverNameFrequency ?? 0.15) * 100)}%)
           </span>
           <input
             type="range"
             min="0"
             max="1"
             step="0.05"
-            value={sp.driverNameFrequency ?? 0.35}
+            value={sp.driverNameFrequency ?? 0.15}
             oninput={(e) => {
               sp.driverNameFrequency = Number(e.currentTarget.value);
               saveConfig();
@@ -1933,6 +1933,23 @@
             label="Imagen animada en Discord"
             onchange={(v) => {
               dc.animatedCard = v;
+              saveConfig();
+            }}
+          />
+        </div>
+
+        <div class="flex items-center justify-between p-4">
+          <div class="pr-4">
+            <div class="text-sm font-medium text-fg">Adjuntar archivo de setup (.svm)</div>
+            <div class="text-xs text-muted">
+              Detecta el setup de LMU utilizado y lo adjunta automáticamente renombrado como <code class="font-mono text-fg/80">MDT-COCHE-CIRCUITO-PILOTO.svm</code> (ej. <code class="font-mono text-fg/80">MDT-499P-MON-VAL.svm</code>).
+            </div>
+          </div>
+          <Toggle
+            checked={Boolean(dc.includeSetup)}
+            label="Adjuntar setup (.svm) en Discord"
+            onchange={(v) => {
+              dc.includeSetup = v;
               saveConfig();
             }}
           />

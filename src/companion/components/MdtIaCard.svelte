@@ -6,11 +6,14 @@
   import { listen } from "@tauri-apps/api/event";
   import { isNativeTauri } from "../../lib/api";
   import { aiEngineer } from "../../lib/aiEngineer.svelte";
+  import { config, saveConfig } from "../../lib/config.svelte";
 
   interface Status {
     installed: boolean;
     installing: boolean;
     running: boolean;
+    gpuReady: boolean;
+    activeDevice: string;
     endpoint: string;
     error: string;
   }
@@ -19,6 +22,7 @@
   let progress = $state<{ stage: string; percent: number } | null>(null);
   let error = $state("");
   let busy = $state(false);
+  let device = $derived<"cpu" | "gpu">(config.value.aiEngineer?.llmDevice ?? "cpu");
 
   async function refresh() {
     try {
@@ -51,16 +55,30 @@
     }
   }
 
-  async function start() {
+  async function start(targetDevice: "cpu" | "gpu" = device) {
     error = "";
     busy = true;
     try {
-      await invoke("llm_local_ensure");
+      await invoke("llm_local_ensure", { device: targetDevice });
     } catch (e) {
       error = String(e).replace(/^Error: /, "");
     } finally {
       busy = false;
       await refresh();
+    }
+  }
+
+  async function setDevice(next: "cpu" | "gpu") {
+    if (!config.value.aiEngineer) return;
+    config.value.aiEngineer.llmDevice = next;
+    saveConfig();
+    if (!status?.installed) return;
+    // If the user already had the old CPU-only engine and chooses GPU, download only the 38 MB engine.
+    if (next === "gpu" && !status.gpuReady) {
+      await install();
+    }
+    if (status?.running || next === "gpu") {
+      await start(next);
     }
   }
 
@@ -80,8 +98,8 @@
         <div class="mt-0.5 text-[11px] leading-snug text-muted">
           Pregunta como te salga («¿el de atrás me está pillando?», «¿dónde salgo si paro ahora?», «¿llego sin parar?»).
           Un modelo pequeño entrenado por MDT entiende qué quieres saber y la app te contesta con los datos reales: nunca
-          inventa cifras. Si no te entiende, te pide que repitas. Funciona en el procesador, sin internet y sin tocar la
-          gráfica. Las órdenes (menú de boxes, electrónica) siguen igual.
+          inventa cifras. Si no te entiende, te pide que repitas. Funciona sin internet y puedes elegir si ejecutarlo en
+          CPU o en tu GPU (AMD, NVIDIA o Intel). Las órdenes (menú de boxes, electrónica) siguen igual.
         </div>
       </div>
       {#if status}
@@ -92,18 +110,63 @@
             </span>
           {:else}
             <button type="button" class="btn btn-primary cursor-pointer px-2.5 py-1 text-xs font-bold" onclick={install}>
-              ⬇️ Descargar MDT IA (470 MB)
+              ⬇️ Descargar MDT IA (485 MB)
             </button>
           {/if}
+        {:else if progress}
+          <span class="font-bold text-accent">
+            Actualizando {progress.stage === "modelo" ? "modelo" : "motor GPU"}… {progress.percent}%
+          </span>
         {:else if status.running}
-          <span class="font-bold text-emerald-400">● Activa</span>
+          <span class="font-bold text-emerald-400">
+            ● Activa ({status.activeDevice === "gpu" ? "GPU" : "CPU"})
+          </span>
         {:else}
-          <button type="button" class="btn cursor-pointer px-2.5 py-1 text-xs" disabled={busy} onclick={start}>
+          <button type="button" class="btn cursor-pointer px-2.5 py-1 text-xs" disabled={busy} onclick={() => start()}>
             {busy ? "Arrancando…" : "▶ Arrancar ahora"}
           </button>
         {/if}
       {/if}
     </div>
+
+    {#if status?.installed}
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/10 bg-black/20 px-2.5 py-1.5">
+        <div class="text-[11px] text-muted">
+          <span class="font-semibold text-fg">Aceleración MDT IA:</span>
+          {device === "gpu"
+            ? "GPU (AMD / NVIDIA / Intel) · ~0% CPU, ~450 MB VRAM"
+            : "CPU (prioridad baja) · 0 MB VRAM"}
+        </div>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={busy || Boolean(progress)}
+            onclick={() => setDevice("cpu")}
+            class={[
+              "rounded border px-2 py-0.5 text-[11px] font-bold transition-colors cursor-pointer",
+              device === "cpu"
+                ? "border-accent/80 bg-accent/25 text-white"
+                : "border-white/10 bg-white/[0.03] text-muted hover:text-fg",
+            ]}
+          >
+            CPU
+          </button>
+          <button
+            type="button"
+            disabled={busy || Boolean(progress)}
+            onclick={() => setDevice("gpu")}
+            class={[
+              "rounded border px-2 py-0.5 text-[11px] font-bold transition-colors cursor-pointer",
+              device === "gpu"
+                ? "border-emerald-400/80 bg-emerald-500/25 text-white"
+                : "border-white/10 bg-white/[0.03] text-muted hover:text-fg",
+            ]}
+          >
+            GPU (AMD/NVIDIA/Intel)
+          </button>
+        </div>
+      </div>
+    {/if}
 
     {#if progress}
       <div class="h-1.5 overflow-hidden rounded bg-white/10">

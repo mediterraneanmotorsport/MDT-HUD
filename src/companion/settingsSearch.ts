@@ -39,12 +39,13 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { title: "Atajos de teclado globales", where: C, keys: "atajos teclado combinacion ctrl shift hotkeys shortcuts teclas", tab: "controls" },
   { title: "Modo edición del HUD", where: `${C} › Atajos`, keys: "editar mover widgets arrastrar ctrl shift f9", tab: "controls" },
   { title: "Modo HUD limpio", where: `${C} › Atajos`, keys: "panico limpio f10 esencial ocultar widgets", tab: "controls" },
-  { title: "Menú rápido en el juego", where: `${C} › Atajos`, keys: "menu rapido pausa juego videojuego ctrl shift f3 ajustes overlay mando", tab: "controls" },
+  { title: "Menú rápido en el juego", where: `${C} › Atajos`, keys: "menu rapido pausa juego videojuego ctrl shift f3 ajustes overlay mando lateral nvidia", tab: "controls" },
+  { title: "Vista de paneles in-game (lateral / centrado)", where: `${C} › Atajos`, keys: "panel lateral nvidia izquierda centrado flotante menu rapido editor fx", tab: "controls", find: "Vista de paneles in-game" },
   { title: "Electrónica del coche (teclas de LMU)", where: C, keys: "preparar teclas tc abs mapa motor reparto frenos migracion regeneracion barras electronica keyboard", tab: "controls" },
 
   // ---- Ingeniero IA ----
   { title: "Radio: cuánto habla", where: AI, keys: "hablar menos silencio pesado mensajes frecuencia radio nivel temas", tab: "ai" },
-  { title: "Parada y electrónica", where: AI, keys: "margen energia combustible acabar vueltas", tab: "ai" },
+  { title: "Parada y electrónica", where: AI, keys: "margen energia combustible acabar vueltas prepara la parada asistente boxes", tab: "ai" },
   { title: "Perfiles de electrónica", where: AI, keys: "perfil lluvia seco guardar cargar electronica tc abs", tab: "ai" },
   { title: "Motor de síntesis", where: `${AI} › Voz`, keys: "voz motor onnx qwen piper sintesis tts ingeniero voz", tab: "ai" },
   { title: "MDT-QWEN · Servidor", where: `${AI} › Voz`, keys: "qwen gpu cuda rocm clonar voz servidor instalar", tab: "ai", find: "MDT-QWEN · Servidor" },
@@ -52,15 +53,16 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { title: "Efecto de radio", where: `${AI} › Voz`, keys: "efecto radio filtro sonido wec f1 walkie", tab: "ai", find: "Efecto de Radio" },
   { title: "Mi tarjeta de piloto", where: `${G} › Mi tarjeta`, keys: "tarjeta piloto onboard lower third colores logo foto dorsal broadcast tv", tab: "general", section: "settings-mycard", find: "Mi tarjeta de piloto" },
   { title: "Vibración en el asiento (HF8)", where: "Ajustes › Dispositivos", keys: "vibracion asiento hf8 next level racing haptico bass shaker motores dispositivos", tab: "devices", find: "Vibración en el asiento" },
-  { title: "Cerebro IA", where: AI, keys: "cerebro llm ollama lm studio modelo inteligencia mdt ia preguntas qwen", tab: "ai", find: "CEREBRO IA" },
+  { title: "Cerebro IA (CPU / GPU Vulkan)", where: AI, keys: "cerebro llm ollama lm studio modelo inteligencia mdt ia preguntas qwen cpu gpu vulkan grafica", tab: "ai", find: "CEREBRO IA" },
   { title: "Personalidad del ingeniero", where: AI, keys: "personalidad estilo ingeniero motivador estratega showman", tab: "ai", find: "Personalidad" },
   { title: "Dispositivos de audio (micrófono y salida)", where: AI, keys: "micro microfono auriculares altavoces salida entrada audio sonido", tab: "ai", find: "Dispositivos de Audio" },
   { title: "Reconocimiento de voz", where: `${AI} › Audio`, keys: "whisper transcripcion entender voz reconocimiento probar micro alta precision modelo small", tab: "ai", find: "Reconocimiento de voz" },
-  { title: "Comandos de voz", where: AI, keys: "guia comandos ordenes preguntas que decir voz", tab: "ai", find: "Guía de Comandos" },
+  { title: "Comandos de voz", where: AI, keys: "guia comandos ordenes preguntas que decir voz prepara la parada", tab: "ai", find: "Guía de Comandos" },
 
   // ---- Spotter ----
   { title: "Perfil de voz del spotter", where: "Spotter de voz", keys: "spotter voz sara antonio perfil audios wav", tab: "spotter", find: "Perfil de Voz" },
   { title: "Nombre del piloto en radio", where: "Spotter de voz", keys: "nombre apodo piloto radio", tab: "spotter", find: "Nombre / Apodo" },
+  { title: "Cuántas veces dice tu nombre", where: "Spotter de voz", keys: "frecuencia nombre veces porcentaje dice mi nombre llama repite apodo", tab: "spotter", find: "Frecuencia del nombre" },
   { title: "Avisos del spotter por categoría", where: "Spotter de voz", keys: "categorias avisos trafico banderas estrategia danos animo", tab: "spotter", find: "Categorías activas" },
 
   // ---- General ----

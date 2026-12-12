@@ -37,9 +37,53 @@
   });
 
   const justCut = $derived(now < flashUntil);
+
+  // LMU's own track limits evaluation, as its on-screen message: after leaving the track it says
+  // "evaluando", then yellow / orange / red as the advantage you keep grows, green when you gave
+  // it back in time (no warning), red when a warning was given. From LMU's trace log (raceControl).
+  type Eval = { tone: "yellow" | "orange" | "red" | "green"; text: string };
+  let evalState = $state<Eval | null>(null);
+  let evalSeq = 0;
+  let evalTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function stateFor(pts: number): Eval {
+    if (pts > 0.12) return { tone: "red", text: "¡LEVANTA YA!" };
+    if (pts > 0.05) return { tone: "orange", text: "LEVANTA" };
+    return { tone: "yellow", text: "EVALUANDO…" };
+  }
+
+  $effect(() => {
+    for (const m of live.snap?.raceControl ?? []) {
+      if (m.seq <= evalSeq) continue;
+      evalSeq = m.seq;
+      let next: Eval | null = null;
+      let holdMs = 9000;
+      if (m.kind === "tlEvaluating") next = { tone: "yellow", text: "EVALUANDO…" };
+      else if (m.kind === "tlState") next = stateFor(m.value);
+      else if (m.kind === "giveBackPlaces") next = { tone: "red", text: `DEVUELVE ${Math.round(m.value)} ${m.value >= 1.5 ? "POSICIONES" : "POSICIÓN"}` };
+      else if (m.kind === "tlClear") {
+        next = { tone: "green", text: "DENTRO DEL MARGEN" };
+        holdMs = 3000;
+      } else if (m.kind === "trackLimitsWarning") {
+        next = { tone: "red", text: "AVISO DE LÍMITES" };
+        holdMs = 4500;
+      }
+      if (!next) continue;
+      evalState = next;
+      if (evalTimer) clearTimeout(evalTimer);
+      evalTimer = setTimeout(() => (evalState = null), holdMs);
+    }
+  });
+
+  const TONE: Record<Eval["tone"], string> = {
+    yellow: "#facc15",
+    orange: "#fb923c",
+    red: "#ef4444",
+    green: "#22c55e",
+  };
 </script>
 
-{#if showAlways || currentPts > 0 || numPenalties > 0 || edit}
+{#if showAlways || currentPts > 0 || numPenalties > 0 || edit || evalState}
   <div
     class={[
       "hud w-[240px] p-2.5 text-sm transition-all",
@@ -61,6 +105,18 @@
         {currentPts.toFixed(2).replace(/\.00$/, "")} / {maxPts.toFixed(1).replace(/\.0$/, "")} PTS
       </span>
     </div>
+
+    {#if evalState}
+      <!-- LMU's evaluation of the last excursion -->
+      <div
+        class={["mt-2 flex items-center justify-between rounded px-2 py-1 font-display text-xs font-black tracking-wide", evalState.tone !== "green" && "animate-pulse"]}
+        style:background={TONE[evalState.tone]}
+        style:color={evalState.tone === "yellow" || evalState.tone === "orange" ? "#111" : "#fff"}
+      >
+        <span>LÍMITES DE PISTA</span>
+        <span>{evalState.text}</span>
+      </div>
+    {/if}
 
     <!-- Segmented / Progress Bar -->
     <div class="mt-2 h-2 overflow-hidden rounded-full bg-hud-2">

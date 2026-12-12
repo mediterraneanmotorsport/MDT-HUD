@@ -553,6 +553,12 @@
       key !== "onlyOnTrack" &&
       key !== "preset" &&
       key !== "toggleKey" &&
+      key !== "editorDocked" &&
+      key !== "autoConditionEnabled" &&
+      key !== "dayPreset" &&
+      key !== "nightPreset" &&
+      key !== "rainPreset" &&
+      key !== "discordWebhookUrl" &&
       !String(key).startsWith("realism")
     ) {
       target.preset = "custom";
@@ -1157,6 +1163,84 @@
             {/each}
           </div>
         {/if}
+      </div>
+
+      <!-- Auto-Preset Día / Noche / Lluvia + Editor FX Lateral + Webhook Discord FX -->
+      <div class="mt-3 grid grid-cols-1 gap-3 border-t border-line pt-3 lg:grid-cols-2">
+        <div class="flex flex-col gap-2 rounded-xl border border-line bg-surface-2/40 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold uppercase tracking-wider text-amber-300">
+                🌤️ Auto-preset Día / Noche / Lluvia
+              </div>
+              <div class="text-[11px] text-muted">
+                Cambia de preset automáticamente según la hora y la lluvia reales de LMU.
+              </div>
+            </div>
+            <Toggle
+              checked={Boolean(fx.autoConditionEnabled)}
+              label="Auto Día / Noche / Lluvia"
+              onchange={(v) => updateField("autoConditionEnabled", v)}
+            />
+          </div>
+          {#if fx.autoConditionEnabled}
+            <div class="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-3">
+              {#each [
+                { key: "dayPreset", label: "☀️ Día" },
+                { key: "nightPreset", label: "🌙 Noche" },
+                { key: "rainPreset", label: "🌧️ Lluvia" },
+              ] as cond (cond.key)}
+                <label class="flex flex-col gap-1 text-[11px]">
+                  <span class="font-semibold text-muted">{cond.label}</span>
+                  <select
+                    class="field py-1 text-xs"
+                    value={String(fx[cond.key as keyof OnboardFxConfig] ?? "")}
+                    onchange={(e) => updateField(cond.key as any, e.currentTarget.value)}
+                  >
+                    <option value="">— Sin cambio —</option>
+                    {#each Object.entries(ONBOARD_FX_PRESETS) as [id, p] (id)}
+                      <option value={id}>{p.name}</option>
+                    {/each}
+                    {#each fx.userPresets ?? [] as up (up.id)}
+                      <option value={`user:${up.id}`}>⭐ {up.name}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <div class="flex flex-col gap-2.5 rounded-xl border border-line bg-surface-2/40 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold uppercase tracking-wider text-sky-300">
+                ◧ Editor FX en panel lateral (estilo NVIDIA)
+              </div>
+              <div class="text-[11px] text-muted">
+                Acoplado a la izquierda de arriba a abajo para ver toda la pista limpia al ajustar.
+              </div>
+            </div>
+            <Toggle
+              checked={fx.editorDocked ?? true}
+              label="Editor FX lateral"
+              onchange={(v) => updateField("editorDocked", v)}
+            />
+          </div>
+          <div class="flex flex-col gap-1 border-t border-line/60 pt-2">
+            <label class="text-[11px] font-semibold text-fg" for="fx-discord-webhook">
+              💬 Webhook Discord propio para presets FX (opcional)
+            </label>
+            <input
+              id="fx-discord-webhook"
+              type="text"
+              class="field py-1 text-xs"
+              placeholder="Vacío = canal oficial MDT-FX (protegido, separado del de carreras)"
+              value={fx.discordWebhookUrl ?? ""}
+              onchange={(e) => updateField("discordWebhookUrl", e.currentTarget.value.trim())}
+            />
+          </div>
+        </div>
       </div>
     </div>
     </FxSection>

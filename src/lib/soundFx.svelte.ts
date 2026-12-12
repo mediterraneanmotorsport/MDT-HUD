@@ -1,4 +1,5 @@
 import { config, DEFAULT_SOUND_FX, type ShiftBeepStyle } from "./config.svelte";
+import { StartCountdown } from "./startCountdown";
 import type { Snapshot } from "./types";
 
 export type SoundFxTestKind =
@@ -29,6 +30,9 @@ class SoundFxEngine {
   private lastPitPulseAt = 0;
   private prevStartLight = 0;
   private prevPhase = -1;
+  /** Rolling starts: a beep for each red light of the countdown (see startCountdown.ts). */
+  private rolling = new StartCountdown(false);
+  private rollingLit = 0;
   /** When the lights-out sound last played (the start light or the green flag, whichever first). */
   private lightsOutAt = 0;
   private prevS1 = -1;
@@ -267,7 +271,7 @@ class SoundFxEngine {
       this.prevS2 = me?.curS2 ?? -1;
       this.prevYellow = s.yellowFlagState > 0 || s.phase === 6;
       this.prevBlue = me?.flag === 6;
-      this.prevPenCount = p.penalties?.length ?? 0;
+      this.prevPenCount = me?.numPenalties ?? 0;
       this.prevInvalid = p.lapInvalidated;
       this.prevBatteryFull = p.electricMotorState > 0 && p.battery >= 0.98;
       this.lastLiftActive = false;
@@ -332,6 +336,11 @@ class SoundFxEngine {
         this.playStartLight(true);
         this.lightsOutAt = now;
       }
+      // Rolling start: LMU has no lights, MDT's countdown lights one per second in the last five.
+      const toGreen = this.rolling.update(snap);
+      const lit = toGreen == null || toGreen > 5 ? 0 : Math.min(5, 6 - Math.ceil(toGreen));
+      if (lit > this.rollingLit) this.playStartLight(false);
+      this.rollingLit = lit;
       // The race goes green (formation or countdown -> green): the real start, rolling or standing.
       if (s.kind === "race" && s.phase === 5 && (this.prevPhase === 3 || this.prevPhase === 4) && now - this.lightsOutAt > 15_000) {
         this.playStartLight(true);
@@ -362,7 +371,7 @@ class SoundFxEngine {
     if (cfg.flagsAlert) {
       const isYellow = s.yellowFlagState > 0 || s.phase === 6;
       const isBlue = me?.flag === 6;
-      const penCount = p.penalties?.length ?? 0;
+      const penCount = me?.numPenalties ?? 0;
       if (penCount > this.prevPenCount) this.playFlagAlert("penalty");
       else if (isYellow && !this.prevYellow) this.playFlagAlert("yellow");
       else if (isBlue && !this.prevBlue) this.playFlagAlert("blue");

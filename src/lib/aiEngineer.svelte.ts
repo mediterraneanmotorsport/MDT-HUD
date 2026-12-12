@@ -9,26 +9,28 @@ import {
   switchProfile,
   toggleBroadcastMode,
 } from "./config.svelte";
-import { lapTime } from "./format";
+import { lapTime, penaltyKindEs, penaltyReasonEs } from "./format";
+import { StartCountdown } from "./startCountdown";
 import { ELEC_LABELS, parseElecCommand, type ElecId } from "./elecVoice";
 import { ELEC, electronics } from "./electronics.svelte";
 import { fuelPage } from "./fuelPage.svelte";
 import { adviseStop } from "./pitAdvisor";
 import { pitMenu } from "./pitMenu.svelte";
+import { createPitPrepSession, isPitPrepActive, isPitPrepStart, startPitPrep, stepPitPrep } from "./pitPrepWizard";
 import { describePitMenu, isPitReadback, looksLikePitCommand, parsePitCommand } from "./pitVoice";
 import { PcmStreamPlayer, QwenAudioStream } from "./qwenStream";
 import { radio, type RadioTopic } from "./radioPolicy.svelte";
 import { energyCoach, FieldTracker, rejoinAfterStop } from "./raceStrategy";
 import { splitForTts } from "./ttsSplit";
 import { buildSessionSheet, SessionLog } from "./sessionSheet";
-import { answerIntent } from "./intentAnswers";
+import { answerDirectQuestion, answerFollowUp, answerIntent, answerAtPlace, radioAck, type ConversationMemory } from "./intentAnswers";
 
 /**
  * Below this, MDT IA asks the driver to repeat instead of guessing. Model mdt-ia-intents-1 on the
  * held-out phrases: right answers all above 0.61, two of its three mistakes at 0.55-0.60.
  */
 const INTENT_MIN_CONFIDENCE = 0.6;
-import { getStaticPhrasesForPersonality } from "./spotterPhrases";
+import { driverCallName, getStaticPhrasesForPersonality, singularOne } from "./spotterPhrases";
 import type { Snapshot, Vehicle } from "./types";
 
 export const VOICE_COMMANDS_GUIDE = {
@@ -140,6 +142,23 @@ export function isOrderPhrase(raw: string): boolean {
   return /^(oye |venga |vale )?(pon|ponme|quita|quitame|activa|desactiva|enciende|apaga|sube|subeme|baja|bajame|cambia|cambiame|prepara|oculta|esconde|muestra|ensena|abre|cierra|silencia|calla|marca|guarda|mete|meteme|echa|echame|carga|repara|aplica)\b/.test(q);
 }
 
+/**
+ * A question, not an order: "¿cuánta energía tengo?", "porque tengo... llego al final".
+ * Orders without a verb ("cuatro medios y sesenta de energía") are not questions.
+ */
+export function isQuestionPhrase(raw: string): boolean {
+  if (/[¿?]/.test(raw)) return true;
+  const q = raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/^[¡\s]+/, "").trim();
+  return /^(oye |y |pero )?(que|cuanto|cuanta|cuantos|cuantas|como|donde|cuando|quien|cual|por que|porque|llego|llegamos|tengo|hay|me queda|nos queda|voy|vamos)\b/.test(q);
+}
+
+/** Phrases Whisper makes up from engine noise or silence (it was trained on subtitled videos). */
+export function isWhisperHallucination(raw: string): boolean {
+  const q = raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (!q) return false;
+  return /^(suscribete|suscribanse|suscribete al canal|gracias por ver( el video)?|gracias por su atencion|subtitulos( realizados)? por.*|subtitulado por.*|amara org.*|musica|aplausos|risas|hasta la proxima|nos vemos|chao|adios)( .*canal.*)?$/.test(q);
+}
+
 /** The model's reply as radio text: no reasoning block, no markdown, no quotes around it. */
 export function cleanLlmReply(raw: string): string {
   return raw
@@ -240,17 +259,26 @@ interface CoachReport {
 }
 
 /** Seconds as said on the radio: 0.34 → "3 décimas", 1.25 → "1 coma 3 segundos". */
+/** One of several ways to say the same thing (the radio should not sound like a recording). */
+function pickOne(options: string[]): string {
+  return options[Math.floor(Math.random() * options.length)];
+}
+
 function gapText(s: number): string {
   const a = Math.abs(s);
   if (a < 0.95) return `${Math.max(1, Math.round(a * 10))} ${Math.round(a * 10) === 1 ? "décima" : "décimas"}`;
-  return `${(Math.round(a * 10) / 10).toString().replace(".", " coma ")} segundos`;
+  const v = Math.round(a * 10) / 10;
+  return `${v.toString().replace(".", " coma ")} ${v === 1 ? "segundo" : "segundos"}`;
 }
 
 /** The coach's radio message: where the lap lost most against the best one, and why. */
 function coachText(r: CoachReport, asked: boolean): string {
   const diff = r.lapTime - r.bestTime;
   if (diff <= 0) return "Es tu mejor vuelta aquí, no tengo nada que corregirte.";
-  const head = asked ? `En tu última vuelta pierdes ${gapText(diff)} con tu mejor.` : `${gapText(diff)} más lento que tu mejor.`;
+  const g = gapText(diff);
+  const head = asked
+    ? pickOne([`En tu última vuelta pierdes ${g} con tu mejor.`, `La última, ${g} peor que tu mejor.`, `Esa vuelta, ${g} por encima de tu mejor.`])
+    : pickOne([`${g} más lento que tu mejor.`, `Esa vuelta, ${g} peor.`, `Pierdes ${g} con tu mejor vuelta.`, `${g} por encima de tu mejor.`, `Vuelta a ${g} de tu mejor.`]);
   const w = r.worst;
   if (!w) return `${head} La pérdida está repartida, sin una curva clara.`;
   const why: string[] = [];
@@ -260,7 +288,9 @@ function coachText(r: CoachReport, asked: boolean): string {
   if (w.minSpeedSlowerKmh != null && w.minSpeedSlowerKmh >= 3) why.push(`pasas ${Math.round(w.minSpeedSlowerKmh)} kilómetros por hora más lento por el vértice`);
   if (w.throttleLaterM != null && w.throttleLaterM >= 10) why.push(`aceleras a fondo ${m(w.throttleLaterM)} metros más tarde`);
   const where = `en la frenada ${w.index} de ${w.zones}, a unos ${Math.round(w.atM / 50) * 50} metros de la línea`;
-  return `${head} Lo más claro: ${gapText(w.loss)} ${where}${why.length ? `: ${why.join(", ")}` : ""}.`;
+  // A comma, not a colon: split into radio pieces, a colon ended up spoken as "línea:." with a pause.
+  const lead = pickOne(["Lo más claro,", "Donde más pierdes,", "Sobre todo,", "La clave está aquí,", "Mira esto,"]);
+  return `${head} ${lead} ${gapText(w.loss)} ${where}${why.length ? `, ${why.join(", ")}` : ""}.`;
 }
 
 /** Energy fraction as said on the radio: 0.0312 → "3 coma 1 por ciento". */
@@ -1307,8 +1337,17 @@ class AiEngineerEngine {
     // 4. Penalties, track limits, flags
     if (/(sancion|penaliz|limite|track limit|bandera|amarilla|azul|fcy|safety)/.test(q)) {
       const pen = me?.numPenalties ?? 0;
+      const inQualy = s.kind === "qualifying";
+      const curSec = me?.sector && me.sector >= 1 && me.sector <= 3 ? me.sector : p.sector >= 1 && p.sector <= 3 ? p.sector : 1;
+      const yellowSecs = (s.sectorYellow ?? []).map((on, i) => (on ? i + 1 : 0)).filter(Boolean);
       if (fast) {
-        const flagShort = s.phase === 6 || s.yellowFlagState > 0 ? "Full Course Yellow." : s.sectorYellow?.some(Boolean) ? "Bandera amarilla." : "Bandera verde.";
+        const flagShort = inQualy
+          ? "Clasificación privada, sin banderas."
+          : s.phase === 6 || s.yellowFlagState > 0
+            ? "Full Course Yellow."
+            : yellowSecs.includes(curSec)
+              ? `Bandera amarilla en el sector ${curSec}.`
+              : "Bandera verde en tu sector.";
         return pen > 0 ? `Tienes ${pen} sanciones. ${flagShort}` : `Sin sanciones. ${flagShort}`;
       }
       const penTxt = pen > 0 ? `Tienes ${pen} ${pen === 1 ? "penalización pendiente" : "penalizaciones pendientes"}.` : "No tienes penalizaciones pendientes.";
@@ -1316,12 +1355,15 @@ class AiEngineerEngine {
         p.trackLimitsStepsPerPenalty > 0
           ? ` Límites de pista en ${Math.round((p.trackLimitsSteps / p.trackLimitsStepsPerPenalty) * 100)} por ciento.`
           : "";
-      const flagTxt =
-        s.phase === 6 || s.yellowFlagState > 0
+      const flagTxt = inQualy
+        ? " Clasificación privada, no te afectan banderas."
+        : s.phase === 6 || s.yellowFlagState > 0
           ? " Atención, Full Course Yellow activo."
-          : s.sectorYellow?.some(Boolean)
-            ? " Hay bandera amarilla local en pista."
-            : " Pista con bandera verde.";
+          : yellowSecs.includes(curSec)
+            ? ` Hay bandera amarilla en tu sector, el ${curSec}.`
+            : yellowSecs.length
+              ? ` Amarilla en el sector ${yellowSecs.join(" y ")}, pero tú estás en el ${curSec}.`
+              : " Pista con bandera verde.";
       return `${penTxt}${tlWarn}${flagTxt}`;
     }
 
@@ -1418,6 +1460,53 @@ class AiEngineerEngine {
     for (const s of this.pendingStreams.values()) s.cancel();
     this.pendingStreams.clear();
     this.speaking = false;
+  }
+
+  /** "Quién va quinto", "en qué tiempos rueda el décimo": a car named by its position. */
+  private async placeReply(question: string, snap: Snapshot | null): Promise<string | null> {
+    if (!question.trim()) return null;
+    const live = (await api.getSnapshot().catch(() => null)) ?? snap;
+    // "¿Qué neumáticos llevo?": the compound (MDT IA has no such question yet).
+    const q = normalizeQueryText(question);
+    if (/\b(que|cuales|que tipo de)\b.*\b(neumaticos|gomas|ruedas|compuesto|cubiertas)\b.*\b(llevo|tengo|monto|llevamos|tenemos|puestas|puestos|montadas)\b/.test(q)) {
+      const p = live?.player;
+      if (!p) return "No te veo en pista.";
+      const f = translateTyreCompound(p.frontCompound);
+      const r = translateTyreCompound(p.rearCompound);
+      this.lastIntent = "compuesto (regla)";
+      if (!f && !r) return "No sé qué compuesto llevas.";
+      return f === r || !r ? `Llevas ${f || r}.` : `Delante ${f}, detrás ${r}.`;
+    }
+    const cfg = config.value.aiEngineer;
+    const personality = cfg?.personality ?? "wec_pro";
+    const customPrompt = cfg?.customPersonalities?.[personality]?.systemPrompt;
+    const a = answerAtPlace(question, { snap: live, field: this.field, log: this.log, standing: 0, question, memory: this.convMemory, personality, customPrompt });
+    if (a) {
+      this.lastIntent = "posición (regla)";
+      return a;
+    }
+    const direct = answerDirectQuestion(question, { snap: live, field: this.field, log: this.log, standing: 0, question, memory: this.convMemory, personality, customPrompt });
+    if (direct) {
+      this.lastIntent = "consulta directa (regla)";
+      return direct;
+    }
+    const follow = answerFollowUp(question, { snap: live, field: this.field, log: this.log, standing: 0, question, memory: this.convMemory, personality, customPrompt });
+    if (follow) {
+      this.lastIntent = "seguimiento (regla)";
+      return follow;
+    }
+    return null;
+  }
+
+  /** Writes the exchange to RadioLog (local file) to see later what was not understood. */
+  private logExchange(question: string, answer: string, brain: string) {
+    if (!isNativeTauri() || !question.trim()) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    const intent = brain === "mdt_ia" ? this.lastIntent || "-" : brain;
+    void invoke("radio_log_append", { day, line: `${time} | dicho: ${question.trim()} | entendido: ${intent} | respuesta: ${answer.trim()}` }).catch(() => {});
   }
 
   /** The driver is talking or waiting for the answer to what they asked. */
@@ -1560,7 +1649,7 @@ class AiEngineerEngine {
     // While the driver talks or waits for an answer, only that answer goes on the radio.
     if (this.radioHeld && !opts?.answer) return;
 
-    const cleanText = text.replace(/[*_`#]/g, "").trim();
+    const cleanText = singularOne(text.replace(/[*_`#]/g, "").trim());
     this.lastSpoken = cleanText;
     this.speaking = true;
 
@@ -2208,11 +2297,16 @@ class AiEngineerEngine {
     if (isNativeTauri() && /\b(acabar|terminar|final|llegar)\b/.test(q) && /\b(energia|combustible|gasolina|bateria|carga\w*|echa\w*|pon\w*|mete\w*)\b/.test(q)) {
       return fuelPage.applyEnergy(await api.getSnapshot().catch(() => snap));
     }
+    const recentPitTopic =
+      this.convMemory.lastTopic === "pit" &&
+      this.convMemory.lastTopicAt != null &&
+      Date.now() - this.convMemory.lastTopicAt <= 45_000;
     if (
       isNativeTauri() &&
       (/\b(que|como)\b.*\b(pongo|meto|hago|recomiendas|aconsejas|propones|harias)\b.*\b(parada|boxes)\b/.test(q) ||
         /\b(recomienda\w*|aconseja\w*|propon\w*)\b.*\b(parada|boxes)\b/.test(q) ||
-        /\b(prepara\w*|organiza\w*)\b.*\btu\b/.test(q))
+        /\b(prepara\w*|organiza\w*)\b.*\btu\b/.test(q) ||
+        (recentPitTopic && /\b(preparamela|preparala|organizala|ponmela|prepara la parada)\b/.test(q)))
     ) {
       return this.offerStop(await api.getSnapshot().catch(() => snap));
     }
@@ -2313,7 +2407,7 @@ class AiEngineerEngine {
 
   /** Says `text` and keeps `run` for a "sí" in the next minute. */
   private async makeOffer(text: string, run: () => Promise<string>) {
-    this.offer = { run, until: Date.now() + 60_000 };
+    this.offer = { run, until: Date.now() + 25_000 };
     this.lastAnswer = text;
     await this.speakWithRadio(text);
   }
@@ -2325,6 +2419,9 @@ class AiEngineerEngine {
       return null;
     }
     const q = normalizeQueryText(question);
+    // A yes with a question after it ("sí, pero ¿de qué?") is not a yes: ask again instead.
+    const asking = /\b(que|por que|porque|cual|cuanto|cuanta|como|donde|quien|pero)\b/.test(q.replace(/^(si|vale|ok)\s+/, ""));
+    if (asking || q.split(" ").length > 6) return null;
     if (/^(si|sip|vale|ok|okay|dale|venga|hazlo|aplica\w*|adelante|perfecto|de acuerdo|claro|por favor)\b/.test(q)) {
       const run = this.offer.run;
       this.offer = null;
@@ -2395,6 +2492,7 @@ class AiEngineerEngine {
 
     const token = ++this.askToken;
     this.busy = true;
+    this.lastIntent = "";
     this.busySince = Date.now();
     this.lastError = "";
     this.lastQuestion = question.trim() || "Informe táctico de carrera";
@@ -2408,11 +2506,14 @@ class AiEngineerEngine {
       const llm = cfg.brainMode !== "local_rules" && isNativeTauri();
       const order = isOrderPhrase(question);
       const cmdReply = question.trim()
-        ? (await this.answerOffer(question)) ??
+        ? (await this.handlePitPrep(question, snap)) ??
+          (await this.answerOffer(question)) ??
           this.radioAndRepeat(question) ??
           (await this.strategyQuestion(question, llm)) ??
-          (await this.executePitVoiceCommand(question, snap)) ??
-          (await this.executeElecVoiceCommand(question)) ??
+          // With MDT IA / a language model, a question never runs a pit or electronics order.
+          (llm && isQuestionPhrase(question) ? null : await this.executePitVoiceCommand(question, snap)) ??
+          (llm && isQuestionPhrase(question) ? null : await this.executeElecVoiceCommand(question)) ??
+          (await this.placeReply(question, snap)) ??
           (!llm || order ? this.executeVoiceCommand(question, snap) : null)
         : null;
       if (cmdReply) {
@@ -2449,7 +2550,10 @@ class AiEngineerEngine {
         answer = this.generateLocalBrief(snap, question);
       }
 
+      // Answers to questions: sometimes with the driver's name (not to "no te he entendido").
+      if (question.trim() && !/^no te he entendido/i.test(answer)) answer = this.withName(answer);
       this.lastAnswer = answer;
+      this.logExchange(question, answer, cfg.brainMode);
       if (token === this.askToken) await this.speakWithRadio(answer, { answer: true });
       return answer;
     } finally {
@@ -2616,6 +2720,13 @@ class AiEngineerEngine {
       if (myTurn !== this.askToken) return;
       this.busy = false;
       const clean = (transcript || "").trim();
+      if (isWhisperHallucination(clean)) {
+        // Noise or silence: Whisper "hears" YouTube endings. Say nothing rather than answer it.
+        this.lastError = "No se oyó ninguna frase clara.";
+        this.broadcastTeamRadio(null, false);
+        this.pttUntil = 0;
+        return;
+      }
       if (!clean) {
         this.lastError = "No se entendió ninguna frase. Mantén pulsado el botón, habla claro y suéltalo al acabar.";
         this.broadcastTeamRadio(null, false);
@@ -2730,13 +2841,57 @@ class AiEngineerEngine {
 
   private field = new FieldTracker();
   private log = new SessionLog();
+  private convMemory: ConversationMemory = {};
+  private pitPrep = createPitPrepSession();
+
+  /** Interactive, step-by-step pit-stop preparation dialog with live LMU pit menu updates. */
+  private async handlePitPrep(question: string, snap: Snapshot | null): Promise<string | null> {
+    const cfg = config.value.aiEngineer;
+    const personality = cfg?.personality ?? "wec_pro";
+    const customPrompt = cfg?.customPersonalities?.[personality]?.systemPrompt;
+
+    if (!isPitPrepActive(this.pitPrep)) {
+      if (!isPitPrepStart(question)) return null;
+      const live = (await api.getSnapshot().catch(() => null)) ?? snap;
+      if (isNativeTauri()) {
+        const menuOk = await pitMenu.read().catch(() => null);
+        if (!menuOk) {
+          return "No puedo acceder ahora mismo al menú de boxes de Le Mans Ultimate. Comprueba que estás en pista.";
+        }
+      }
+      this.lastIntent = "asistente parada (inicio)";
+      this.convMemory.lastTopic = "pit";
+      this.convMemory.lastTopicAt = Date.now();
+      return startPitPrep(this.pitPrep, live, personality, customPrompt).reply;
+    }
+
+    const live = (await api.getSnapshot().catch(() => null)) ?? snap;
+    const menu = isNativeTauri() ? ((await pitMenu.read().catch(() => null)) ?? []) : [];
+    const estBefore = isNativeTauri() ? await pitMenu.estimate().catch(() => null) : null;
+    const res = stepPitPrep(this.pitPrep, question, menu, live, estBefore, personality, customPrompt);
+    if (!res.handled) return null;
+
+    this.lastIntent = `asistente parada (${this.pitPrep.active ? this.pitPrep.step : "fin"})`;
+    this.convMemory.lastTopic = "pit";
+    this.convMemory.lastTopicAt = Date.now();
+
+    if (isNativeTauri()) {
+      if (res.changes.length > 0) {
+        await pitMenu.applyChanges(res.changes).catch(() => {});
+      }
+      if (res.applyToEnd) {
+        await fuelPage.applyEnergy(live).catch(() => {});
+      }
+    }
+    return res.reply;
+  }
 
   private llmWarmAt = 0;
   /** On track with MDT IA: start its server ahead of the first question (loading takes seconds). */
   private warmLlm(cfg: NonNullable<typeof config.value.aiEngineer>) {
     if (cfg.brainMode !== "mdt_ia" || !isNativeTauri() || Date.now() - this.llmWarmAt < 60_000) return;
     this.llmWarmAt = Date.now();
-    void invoke("llm_local_ensure").catch(() => {});
+    void invoke("llm_local_ensure", { device: cfg.llmDevice ?? "cpu" }).catch(() => {});
   }
 
   /** What MDT IA understood last ("gap_behind 0.97"), for the settings page. */
@@ -2748,26 +2903,44 @@ class AiEngineerEngine {
    */
   private async intentReply(question: string, snap: Snapshot | null): Promise<string> {
     const live = (await api.getSnapshot().catch(() => null)) ?? snap;
-    const q = normalizeQueryText(question).replace(/[^a-z0-9ñ ]+/g, " ").replace(/s+/g, " ").trim();
-    if (!q) return answerIntent("summary", { snap: live, field: this.field, log: this.log, standing: 0 }) ?? "";
+    const q = normalizeQueryText(question).replace(/[^a-z0-9ñ ]+/g, " ").replace(/\s+/g, " ").trim();
+    const cfg = config.value.aiEngineer;
+    const personality = cfg?.personality ?? "wec_pro";
+    const customPrompt = cfg?.customPersonalities?.[personality]?.systemPrompt;
+    if (!q) return answerIntent("summary", { snap: live, field: this.field, log: this.log, standing: 0, memory: this.convMemory, personality, customPrompt }) ?? "";
+    const direct = answerDirectQuestion(question, { snap: live, field: this.field, log: this.log, standing: 0, question, memory: this.convMemory, personality, customPrompt });
+    if (direct) {
+      this.lastIntent = "consulta directa (contexto)";
+      return direct;
+    }
+    const follow = answerFollowUp(question, { snap: live, field: this.field, log: this.log, standing: 0, question, memory: this.convMemory, personality, customPrompt });
+    if (follow) {
+      this.lastIntent = "seguimiento (contexto)";
+      return follow;
+    }
     let r: { label: string; confidence: number; ms: number };
     try {
-      r = await invoke("intent_classify", { question: q });
+      const device = cfg?.llmDevice ?? "cpu";
+      r = await invoke("intent_classify", { question: q, device });
     } catch (e) {
       this.lastError = `MDT IA no disponible (${String(e)}). Usando frases programadas.`;
       return this.generateLocalBrief(live, question);
     }
     this.lastIntent = `${r.label} · ${Math.round(r.confidence * 100)}% · ${r.ms} ms`;
-    if (r.confidence < INTENT_MIN_CONFIDENCE) return "No te he entendido, repite.";
+    if (r.confidence < INTENT_MIN_CONFIDENCE) return radioAck("repeat_ask", personality, customPrompt);
     const label = r.label;
     if (label === "repeat") return this.radioAndRepeat("repite") ?? this.lastAnswer;
-    if (label === "thanks") return "Recibido.";
-    if (label === "corners") return (await this.strategyQuestion("en que curva pierdo")) ?? "No tengo el análisis de curvas.";
+    if (label === "thanks") return radioAck("thanks", personality, customPrompt);
+    if (label === "corners") {
+      // Straight to the lap coach (no phrase matching in between).
+      const report = await invoke<CoachReport | null>("lap_coach", { freshOnly: false }).catch(() => null);
+      return report ? coachText(report, true) : "Aún no tengo dos vueltas limpias aquí con este coche para comparar.";
+    }
     if (label === "pit_plan") return (await this.executePitVoiceCommand("que tengo en la parada", live)) ?? "No puedo leer la parada.";
     const standing = label.startsWith("pit") || label.startsWith("stops")
       ? ((await Promise.race([pitMenu.estimate().catch(() => null), new Promise<null>((res) => setTimeout(() => res(null), 400))])) ?? 0)
       : 0;
-    return answerIntent(label, { snap: live, field: this.field, log: this.log, standing }) ?? "No tengo ese dato.";
+    return answerIntent(label, { snap: live, field: this.field, log: this.log, standing, question, given: this.givenPenalties, memory: this.convMemory, personality, customPrompt }) ?? radioAck("unknown", personality, customPrompt);
   }
 
   /** The session sheet for the language model, with the stop as programmed in LMU's pit menu. */
@@ -2791,7 +2964,8 @@ class AiEngineerEngine {
     if (!me || me.totalLaps === this.coachLap.laps) return;
     const first = this.coachLap.laps < 0;
     this.coachLap.laps = me.totalLaps;
-    if (first || !radio.topicOn("coach") || me.totalLaps - this.coachLap.lastSaid < 2) return;
+    // Every 3 laps at most, and not always: a coach that talks every lap becomes noise.
+    if (first || !radio.topicOn("coach") || me.totalLaps - this.coachLap.lastSaid < 3 || Math.random() < 0.3) return;
     // The lap reaches the database a moment after the line.
     setTimeout(async () => {
       const r = await invoke<CoachReport | null>("lap_coach", { freshOnly: true }).catch(() => null);
@@ -2810,7 +2984,23 @@ class AiEngineerEngine {
   private say(topic: RadioTopic, text: string, urgent = false) {
     if (!radio.allows(topic, urgent) || this.busy) return;
     radio.spoke();
-    void this.speakWithRadio(text);
+    void this.speakWithRadio(this.withName(text));
+  }
+
+  private gameDriverName = "";
+
+  /** Now and then the engineer calls the driver by name, like a person on the radio. */
+  private withName(text: string): string {
+    const sp = config.value.spotter;
+    const name = driverCallName(sp?.driverName, config.value.general.myCard?.name, this.gameDriverName);
+    const freq = Math.max(0, Math.min(1, sp?.driverNameFrequency ?? 0.15));
+    if (!name || !text || Math.random() > freq * 0.5 || text.includes(name)) return text;
+    const t = text.trim();
+    // No comma next to the name: the voice pauses at commas and "Miguel... nos han" sounds robotic.
+    // "Miguel nos han sancionado..." / "...cúmplela en las próximas vueltas Miguel."
+    const head = /^(P\d|TC|ABS|FCY|ERS|[A-Z]{2,}\b)/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1);
+    const first = t.split(/[.!?]/)[0];
+    return Math.random() < 0.6 || first.length > 60 ? `${name} ${head}` : t.replace(/^([^.!?]+)([.!?])/, `$1 ${name}$2`);
   }
 
   /** The cars just ahead and behind in class going into the pits: undercut / overcut calls. */
@@ -2879,6 +3069,73 @@ class AiEngineerEngine {
     });
   }
 
+  private rollingStart = new StartCountdown(false);
+  private rollingCalled = "";
+
+  /** Rolling starts have no lights: a heads-up some ten seconds before green. */
+  private watchRollingStart(snap: Snapshot) {
+    const t = this.rollingStart.update(snap);
+    const key = `${snap.session.track}|${snap.session.code}`;
+    if (t == null || t > 11 || this.rollingCalled === key) return;
+    this.rollingCalled = key;
+    this.say("session", pickOne([
+      "Atento, el líder llega a la línea. Verde en diez segundos.",
+      "Prepárate, verde en unos diez segundos.",
+      "Se acerca la salida. Diez segundos, marcha correcta y atento al de delante.",
+      "Última curva de la formación. Verde en nada, prepárate.",
+    ]), true);
+  }
+
+  private rcSeen = 0;
+  private liftCalledAt = 0;
+  /** Penalties race control gave this session (for "¿de qué es la sanción?"). */
+  private givenPenalties: { kind: string; seconds: number; reason: string }[] = [];
+  private givenSession = "";
+  private rcPenaltySaidAt = 0;
+
+  /**
+   * LMU's race control for the player, as the game shows it on screen: places to give back after
+   * passing off track, time gained cutting, the last track limits warning, and penalties.
+   */
+  private watchRaceControl(snap: Snapshot) {
+    const session = `${snap.session.track}|${snap.session.code}`;
+    if (session !== this.givenSession) {
+      this.givenSession = session;
+      this.givenPenalties = [];
+    }
+    const list = snap.raceControl ?? [];
+    for (const m of list) {
+      if (m.seq <= this.rcSeen) continue;
+      this.rcSeen = m.seq;
+      if (m.kind === "giveBackPlaces") {
+        const n = Math.round(m.value);
+        const places = n === 1 ? "la posición" : `las ${n} posiciones`;
+        this.say("penalty", pickOne([
+          `Has ganado ${n === 1 ? "una posición" : `${n} posiciones`} fuera de pista. Devuelve ${places} o te sancionan.`,
+          `Ojo, adelantamiento por fuera. Devuelve ${places} ya.`,
+          `Dirección de carrera te va a sancionar si no devuelves ${places}. Déjalos pasar.`,
+        ]), true);
+      } else if (m.kind === "tlState" && m.value > 0.12) {
+        // LMU is still evaluating and you kept the advantage: lift now and it ends green.
+        if (Date.now() - this.liftCalledAt < 8000) continue;
+        this.liftCalledAt = Date.now();
+        this.say("penalty", pickOne(["Levanta, levanta.", "Suelta gas un momento, que te avisan.", "Levanta ahora y no te cuentan el corte."]), true);
+      } else if (m.kind === "trackLimitsWarning") {
+        this.say("penalty", pickOne([
+          "Último aviso de límites de pista. El siguiente es sanción.",
+          "Aviso de límites. Uno más y nos sancionan.",
+          "Cuidado, estás al límite de avisos. Nada de pisar fuera.",
+        ]), true);
+      } else if (m.kind === "penalty") {
+        this.rcPenaltySaidAt = Date.now();
+        this.givenPenalties.push({ kind: m.detail, seconds: m.value, reason: m.reason });
+        const why = m.reason ? ` por ${penaltyReasonEs(m.reason)}` : "";
+        const serve = m.detail === "timePenalty" ? "Se suma a tu tiempo final." : "Hay que cumplirla.";
+        this.say("penalty", `${pickOne(["Sanción:", "Nos han sancionado:", "Dirección de carrera:"])} ${penaltyKindEs(m.detail, m.value)}${why}. ${serve}`, true);
+      }
+    }
+  }
+
   /** A new penalty, a reminder every lap until it is served, and when it is. */
   private watchPenalties(snap: Snapshot) {
     const me = snap.vehicles.find((v) => v.isPlayer);
@@ -2890,12 +3147,15 @@ class AiEngineerEngine {
     }
     if (count > this.penalties.count) {
       const pen = me.penalties[me.penalties.length - 1];
-      const what = !pen ? "una sanción"
-        : pen.kind === "driveThrough" ? "un drive-through"
-        : pen.kind === "stopGo" ? `un stop and go${pen.seconds > 0 ? ` de ${Math.round(pen.seconds)} segundos` : ""}`
-        : "una sanción";
-      const why = pen?.reason ? ` por ${pen.reason.toLowerCase()}` : "";
-      this.say("penalty", `Tienes ${what}${why}. Cúmplelo en las próximas vueltas.`, true);
+      // Already said from race control a moment ago (same penalty, more detail there).
+      if (Date.now() - this.rcPenaltySaidAt < 15_000) {
+        this.penalties = { count, lap: me.totalLaps };
+        return;
+      }
+      const what = pen ? penaltyKindEs(pen.kind, pen.seconds) : "una sanción";
+      const why = pen?.reason ? ` por ${penaltyReasonEs(pen.reason)}` : "";
+      const serve = pen?.kind === "timePenalty" ? "Se suma a tu tiempo final, no hay que entrar." : "Cúmplela en las próximas vueltas.";
+      this.say("penalty", `${pickOne(["Nos han sancionado:", "Sanción:", "Dirección de carrera:"])} ${what}${why}. ${serve}`, true);
     } else if (count < this.penalties.count && count === 0) {
       this.say("penalty", "Sanción cumplida.", true);
     } else if (count > 0 && me.totalLaps !== this.penalties.lap) {
@@ -2917,6 +3177,10 @@ class AiEngineerEngine {
       this.watchEnergyCoach(snap);
       this.watchDamage(snap);
       this.watchPenalties(snap);
+      this.watchRaceControl(snap);
+      const meName = snap.vehicles.find((v) => v.isPlayer)?.driver;
+      if (meName) this.gameDriverName = meName;
+      this.watchRollingStart(snap);
       this.watchCoach(snap);
     }
     if (!cfg?.enabled || !cfg.proactiveEnabled || !snap?.player || !snap.inRealtime) return;

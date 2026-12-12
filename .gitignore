@@ -27,7 +27,14 @@ dist-ssr
 src/dev/fixtures/
 
 # Claude
-.claude
+# Claude Code: solo se versiona lo compartido (skills, subagentes, hooks del proyecto);
+# settings.local.json y el resto quedan fuera (pueden tener datos personales).
+.claude/*
+!.claude/skills/
+!.claude/agents/
+!.claude/settings.json
+# Estado local de la memoria entre agentes (snapshots, errores de hooks)
+.agents/state/
 lmu-bridge/target
 
 # Diagnostic caches
@@ -43,3 +50,5 @@ VocesMDTQwen/*/.cache/
 training/.venv/
 training/intents/data/
 training/intents/data2/
+training/intents/data3/
+training/intents/data3s/

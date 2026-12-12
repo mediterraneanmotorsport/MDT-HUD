@@ -2,13 +2,28 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api, isNativeTauri } from "../lib/api";
-  import { config, DEFAULT_ONBOARD_FX, loadConfig, recoverWidgetsToPrimaryScreen, resetLayout, saveConfig, switchProfile, syncActiveProfile, WIDGETS, type TrackEntryAnim } from "../lib/config.svelte";
+  import {
+    CLEAN_FX_SLIDERS,
+    config,
+    DEFAULT_ONBOARD_FX,
+    loadConfig,
+    ONBOARD_FX_PRESETS,
+    recoverWidgetsToPrimaryScreen,
+    resetLayout,
+    saveConfig,
+    switchProfile,
+    syncActiveProfile,
+    WIDGETS,
+    type OnboardFxPresetId,
+    type TrackEntryAnim,
+  } from "../lib/config.svelte";
   import { playTrackEntrySound } from "../lib/ignitionSound";
   import { live, startLive } from "../lib/live.svelte";
   import { overlayLayout } from "../lib/overlayLayout.svelte";
   import { smartGuides } from "../lib/smartGuides.svelte";
   import { soundFx } from "../lib/soundFx.svelte";
   import { spotter } from "../lib/spotter.svelte";
+  import { selectAutoFxCondition, type FxCondition } from "../lib/spotterFilters";
   import { testAlert } from "../lib/testAlert.svelte";
   import SoftwareRepaint from "./SoftwareRepaint.svelte";
   import Logo from "../lib/Logo.svelte";
@@ -320,6 +335,35 @@
     const isNight = secInDay < 6.5 * 3600 || secInDay >= 20.5 * 3600;
     if (!isNight) return 1;
     return Math.max(0.35, Math.min(1, config.value.general.nightOpacity ?? 0.68));
+  });
+
+  // Auto-switch onboard FX preset based on live LMU Day / Night / Rain condition
+  let lastAutoFxCond: FxCondition | null = null;
+  $effect(() => {
+    const fx = config.value.general.onboardFx;
+    if (!fx?.enabled || !fx.autoConditionEnabled || !live.snap?.connected) {
+      lastAutoFxCond = null;
+      return;
+    }
+    const cond = selectAutoFxCondition(live.snap);
+    if (cond === lastAutoFxCond) return;
+    lastAutoFxCond = cond;
+    const targetId = cond === "rain" ? fx.rainPreset : cond === "night" ? fx.nightPreset : fx.dayPreset;
+    if (!targetId) return;
+    if (targetId.startsWith("user:")) {
+      const uid = targetId.slice(5);
+      const up = (fx.userPresets ?? []).find((p) => p.id === uid);
+      if (up) {
+        Object.assign(fx, CLEAN_FX_SLIDERS, up.values);
+        fx.preset = "custom";
+        saveConfig();
+      }
+    } else if (targetId in ONBOARD_FX_PRESETS) {
+      const id = targetId as Exclude<OnboardFxPresetId, "custom">;
+      Object.assign(fx, CLEAN_FX_SLIDERS, ONBOARD_FX_PRESETS[id].values);
+      fx.preset = id;
+      saveConfig();
+    }
   });
 
   const batteryFull = $derived(

@@ -49,7 +49,14 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--per", type=int, default=10)
     ap.add_argument("--temperature", type=float, default=0.9)
+    ap.add_argument("--skip-from", type=Path, help="earlier paraphrases: their seeds are not done again")
     args = ap.parse_args()
+    done: set[tuple[str, str]] = set()
+    if args.skip_from and args.skip_from.exists():
+        for l in args.skip_from.read_text(encoding="utf-8").splitlines():
+            if l.strip():
+                r = json.loads(l)
+                done.add((r["intent"], r["seed"]))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     total = 0
     with args.out.open("w", encoding="utf-8") as f:
@@ -58,6 +65,8 @@ def main() -> None:
             if intent == "unknown":
                 extra = "Son preguntas que no tienen nada que ver con datos de la carrera en curso. "
             for seed in seeds:
+                if (intent, seed) in done:
+                    continue
                 text = chat(args.url, PROMPT.format(n=args.per, meaning=meaning, seed=seed, extra=extra), args.temperature)
                 seen = set()
                 for raw in text.splitlines():

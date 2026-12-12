@@ -5,7 +5,19 @@ import { applyOutputSink } from "./audioDevices.svelte";
 import { config } from "./config.svelte";
 import { api, isNativeTauri } from "./api";
 import { invoke } from "@tauri-apps/api/core";
-import { pickSpotterPhrase, type SpotterEventContext } from "./spotterPhrases";
+import { driverCallName, pickSpotterPhrase, type SpotterEventContext } from "./spotterPhrases";
+import {
+  classifyLap1Start,
+  classifyPositionChange,
+  detectFasterClassTrain,
+  evaluatePitWindowPreAlert,
+  evaluateRaceFinishState,
+  evaluateRainTyreStrategy,
+  evaluateTyreWearBalance,
+  isPrivateQualifying,
+  needsFuelOrEnergySave,
+  relevantYellowFlag,
+} from "./spotterFilters";
 import type { Snapshot } from "./types";
 
 export type SpotterPriority = 1 | 2 | 3 | 4 | 5;
@@ -62,8 +74,10 @@ export const SPOTTER_EVENTS: SpotterEventDef[] = [
   { folder: "Salida a Pista", label: "Coche sale a pista (Inicio de tanda)", priority: 3, cooldownMs: 30000, category: "session", ttsDefault: "Radio check, te recibo alto y claro. Coche en pista, calienta neumáticos y frenos con calma." },
   { folder: "Sector Verde", label: "Sector verde (Mejora personal)", priority: 4, cooldownMs: 6000, category: "session", ttsDefault: "Sector {sector} en verde, mejorando tu marca personal." },
   { folder: "Sector Purpura", label: "Sector púrpura (Récord de sesión)", priority: 4, cooldownMs: 6000, category: "session", ttsDefault: "¡Sector {sector} en púrpura! El más rápido de la sesión." },
-  { folder: "Posicion Ganada", label: "Posición ganada (Adelantamiento)", priority: 5, cooldownMs: 12000, category: "session", ttsDefault: "¡Buena esa! Posición ganada, estás en P{place}. Ahora abre hueco y marca tu ritmo." },
-  { folder: "Posicion Perdida", label: "Posición perdida", priority: 5, cooldownMs: 12000, category: "session", ttsDefault: "Hemos perdido la posición, estás en P{place}. Cabeza fría, mantén el ritmo y te la devuelves." },
+  { folder: "Posicion Ganada", label: "Posición ganada (Adelantamiento)", priority: 5, cooldownMs: 12000, category: "session", ttsDefault: "¡Enhorabuena! Gran adelantamiento, estás en P{place}. Ahora abre hueco y marca tu ritmo." },
+  { folder: "Ganadas Incidente", label: "Posiciones ganadas (Incidente / Múltiples)", priority: 5, cooldownMs: 12000, category: "session", ttsDefault: "Bien sorteado el lío delante, ganas {gained} posiciones y subes a P{place}." },
+  { folder: "Posicion Perdida", label: "Posición perdida (Duelo en pista)", priority: 5, cooldownMs: 12000, category: "session", ttsDefault: "Hemos perdido la posición, estás en P{place}. Ánimo, cabeza fría, mantén el ritmo y se la devuelves." },
+  { folder: "Perdidas Por Fallo", label: "Posiciones perdidas (Fallo / Múltiples)", priority: 5, cooldownMs: 12000, category: "encouragement", ttsDefault: "Hemos perdido {lost} posiciones por ese fallo, estás en P{place}. Respira, borrón y cuenta nueva." },
   { folder: "Lider Carrera", label: "Líder de carrera (P1 en pista)", priority: 5, cooldownMs: 30000, category: "session", ttsDefault: "P1. Eres el líder de la carrera, gestiona el ritmo y cuida gomas." },
   { folder: "Mejor Vuelta", label: "Mejor vuelta personal", priority: 5, cooldownMs: 15000, category: "session", ttsDefault: "Gran vuelta, mejor tiempo personal" },
   { folder: "Mitad Carrera", label: "Ecuador de carrera (50%)", priority: 5, cooldownMs: 60000, category: "session", ttsDefault: "Mitad de carrera completada. El ritmo es bueno, mantén la consistencia." },
@@ -100,9 +114,28 @@ export const SPOTTER_EVENTS: SpotterEventDef[] = [
   { folder: "Animo Remontada", label: "Ánimo: Remontada en marcha", priority: 5, cooldownMs: 180000, category: "encouragement", ttsDefault: "Ya llevas {gained} posiciones ganadas hasta P{place}. Gran remontada, sigue empujando." },
   { folder: "Animo Tramo Final", label: "Ánimo: Empujón en tramo final de carrera", priority: 5, cooldownMs: 240000, category: "encouragement", ttsDefault: "Recta final de carrera, máxima concentración ahora. Tienes ritmo de sobra, dalo todo." },
   { folder: "Animo Stint Limpio", label: "Ánimo: Stint largo limpio sin errores", priority: 5, cooldownMs: 240000, category: "encouragement", ttsDefault: "{laps} vueltas seguidas sin un solo fallo. Stint de libro, mantén el foco." },
+  { folder: "Salida Limpia Ganando", label: "Vuelta 1: Salida limpia ganando puestos", priority: 5, cooldownMs: 120000, category: "encouragement", ttsDefault: "Gran primera vuelta, limpia y {gained} posiciones ganadas hasta P{place}." },
+  { folder: "Salida Limpia Solida", label: "Vuelta 1: Salida limpia manteniendo puesto", priority: 5, cooldownMs: 120000, category: "encouragement", ttsDefault: "Primera vuelta limpia en P{place}, sin sustos ni toques. Ahora a coger ritmo." },
+  { folder: "Salida Caotica", label: "Vuelta 1: Salida caótica o con pérdida", priority: 5, cooldownMs: 120000, category: "encouragement", ttsDefault: "Vuelta uno complicada en P{place}, ánimo. Cabeza fría que queda toda la carrera." },
+  { folder: "Duelo Rueda a Rueda", label: "Batalla larga rueda a rueda", priority: 4, cooldownMs: 75000, category: "encouragement", ttsDefault: "Llevas un duelo intenso con {driver}. Respira, cuida la salida de curva y fuerza su error." },
+  { folder: "Batalla Ganada", label: "Batalla larga ganada (Adelantamiento trabajado)", priority: 4, cooldownMs: 35000, category: "encouragement", ttsDefault: "Enhorabuena, qué batalla te has llevado contra {driver}, ya eres P{place}." },
+  { folder: "Cambiar a Lluvia", label: "Estrategia lluvia: entrar a montar lluvia", priority: 2, cooldownMs: 90000, category: "strategy", ttsDefault: "La pista ya está al {wet} por ciento de agua y vas con secos. Entra a montar gomas de lluvia." },
+  { folder: "Cambiar a Slicks", label: "Estrategia lluvia: entrar a montar slicks", priority: 2, cooldownMs: 90000, category: "strategy", ttsDefault: "La pista ha bajado al {wet} por ciento de humedad y ya no llueve. Entra a montar slicks." },
+  { folder: "Trafico Rapido Detras", label: "Tráfico multicategoría: prototipos doblando detrás", priority: 3, cooldownMs: 35000, category: "traffic", ttsDefault: "Atención retrovisores, vienen {count} {classLabel} doblándote en {eta} segundos. Mantén tu línea." },
+  { folder: "Degradacion Desequilibrada", label: "Coaching: desgaste desigual delantero vs trasero", priority: 4, cooldownMs: 180000, category: "car", ttsDefault: "Estás desgastando más el eje {axle}. Te sugiero: {advice}." },
+  { folder: "Ventana Parada", label: "Estrategia: pre-aviso de ventana de parada (2 vueltas)", priority: 3, cooldownMs: 120000, category: "strategy", ttsDefault: "Pre-aviso de estrategia: quedan {laps} vueltas de {reason}. En breve toca parar; {advice}." },
+  { folder: "Bandera a Cuadros Lider", label: "Bandera a cuadros para el líder (aún te falta cruzar meta)", priority: 2, cooldownMs: 60000, category: "flags", ttsDefault: "Bandera a cuadros para el líder. Mantén la concentración y completa esta vuelta hasta meta." },
 ];
 
 const EVENT_MAP = new Map<string, SpotterEventDef>(SPOTTER_EVENTS.map((e) => [e.folder, e]));
+
+/** Comments a human engineer would not repeat every time (gaps, encouragement, sectors). */
+const CHATTY = new Set([
+  "Coche Delante Cerca", "Presion Detras", "Trafico Delante", "Sector Verde", "Sector Purpura", "Posicion Ganada",
+  "Posicion Perdida", "Mejor Vuelta", "Tiempo Restante", "Resumen Vuelta", "Gomas en Ventana", "Caza Rival",
+  "Defensa Rival", "Animo Metronomo", "Animo Tras Error", "Animo Defensa Exitosa", "Animo Remontada",
+  "Animo Tramo Final", "Animo Stint Limpio", "Top 10",
+]);
 
 interface QueuedClip {
   event: SpotterEventDef;
@@ -138,6 +171,11 @@ class SpotterEngine {
   private currentPriority: SpotterPriority | null = null;
   private currentStartedAt = 0;
   private queue: QueuedClip[] = [];
+  /** When each event was last said, and when the recent non-urgent messages were. */
+  private lastSaidAt = new Map<string, number>();
+  /** The player's name as the game shows it (fallback for calling the driver by name). */
+  private gameDriverName = "";
+  private chatter: number[] = [];
   private deferredCornerQueue: QueuedClip[] = [];
   private inFastCorner = false;
   private audioCtx: AudioContext | null = null;
@@ -245,11 +283,33 @@ class SpotterEngine {
   private lastBestLap = 0;
   private calledLastLap = false;
   private calledFinish = false;
+  private calledLeaderCheckered = false;
   private calledRaceStart = false;
   private calledHalfRace = false;
   private calledDnf = false;
   private lastPhase: number | null = null;
   private lastTrackPlace: number | null = null;
+  private lastMistakeAt = 0;
+  private lastIncidentAheadAt = 0;
+  private calledLap1Summary = false;
+  private advisedBoxForWets = false;
+  private advisedBoxForSlicks = false;
+  private advisedTyreBalance = false;
+  private advisedPitWindow = false;
+  private battleRivalId: number | null = null;
+  private battleRivalName = "";
+  private battleMode: "attack" | "defend" = "attack";
+  private battleSince = 0;
+  private battleCalled = false;
+  private posPending: {
+    startPlace: number;
+    lastPlace: number;
+    firstAt: number;
+    lastChangedAt: number;
+    sawIncidentAhead: boolean;
+    sawMistake: boolean;
+    allPitPasses: boolean;
+  } | null = null;
   private aheadCloseTicks = 0;
   private behindCloseTicks = 0;
   private lastRain: number | null = null;
@@ -305,6 +365,8 @@ class SpotterEngine {
   private defendingSince = 0;
   private calledRemontadaAtGained = 0;
   private calledFinalPush = false;
+  private needsSaveNow = false;
+  private hasVeNow = false;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -455,6 +517,14 @@ class SpotterEngine {
       const last = this.lastTriggeredAt.get(folder) ?? -Infinity;
       if (now - last < def.cooldownMs) return;
       this.lastTriggeredAt.set(folder, now);
+      // Like a person: comments (gaps, encouragement, sectors) are not repeated every time, and
+      // after a talkative spell the radio goes quiet for a while. Urgent calls are never skipped.
+      if (CHATTY.has(folder)) {
+        this.chatter = this.chatter.filter((t) => now - t < 120_000);
+        const lastSame = this.lastSaidAt.get(folder) ?? -Infinity;
+        if (now - lastSame < 150_000 && Math.random() < 0.5) return;
+        if (this.chatter.length >= 4 && Math.random() < 0.65) return;
+      }
     }
 
     const now = performance.now();
@@ -560,17 +630,25 @@ class SpotterEngine {
 
     // Pick a varied phrase tailored to the active AI engineer personality (built-in or custom)
     const personality = config.value.aiEngineer?.personality ?? "wec_pro";
+    const enrichedCtx: SpotterEventContext = {
+      needsSave: this.needsSaveNow,
+      hasVe: this.hasVeNow,
+      ...(context ?? {}),
+    };
     const ttsText = pickSpotterPhrase(
       def.folder,
       personality,
       def.ttsDefault,
-      context,
+      enrichedCtx,
       config.value.aiEngineer?.customPersonalities,
-      cfg?.driverName,
-      cfg?.driverNameFrequency ?? 0.35,
+      driverCallName(cfg?.driverName, config.value.general.myCard?.name, this.gameDriverName),
+      cfg?.driverNameFrequency ?? 0.15,
     );
 
     this.lastEvent = `${profile}: ${def.folder}`;
+    const saidAt = performance.now();
+    this.lastSaidAt.set(def.folder, saidAt);
+    if (CHATTY.has(def.folder)) this.chatter.push(saidAt);
     this.playing = true;
     this.currentPriority = def.priority;
     this.currentStartedAt = performance.now();
@@ -795,6 +873,8 @@ class SpotterEngine {
   /** Evaluates a live telemetry snapshot and triggers appropriate spotter calls without looping. */
   update(snap: Snapshot | null) {
     const cfg = config.value.spotter;
+    const meName = snap?.vehicles.find((v) => v.isPlayer)?.driver;
+    if (meName) this.gameDriverName = meName;
     const active = Boolean(cfg?.enabled || this.isAiSpotterActive());
     if (!active || !snap?.player) {
       this.lateralState = "clear";
@@ -832,6 +912,8 @@ class SpotterEngine {
 
     // #2 Track qualifying flying lap for silent-mode filtering
     this.inQualyHotlap = s.kind === "qualifying" && !p.inPits && p.speed > 25 && !p.lapInvalidated;
+    this.needsSaveNow = needsFuelOrEnergySave(snap);
+    this.hasVeNow = (p.virtualEnergy ?? 0) > 0;
 
     // #10 Track whether driver is in a fast corner / heavy braking zone and flush deferred messages on straights
     const heavyCornerOrBrake = !p.inPits && p.speed > 18 && (Math.abs(p.gLat ?? 0) > 1.2 || (p.brake ?? 0) > 0.65);
@@ -860,8 +942,10 @@ class SpotterEngine {
 
     // -------------------------------------------------------------------------
     // 1. PRIORITY 1: Side-by-side Traffic Spotter with Hysteresis
+    // In LMU private qualifying, rivals are ghosted/invisible: never call lateral traffic.
     // -------------------------------------------------------------------------
-    if (!p.inPits && p.speed > 8) {
+    const privateQualy = isPrivateQualifying(snap);
+    if (!privateQualy && !p.inPits && p.speed > 8) {
       let hasLeft = false;
       let hasRight = false;
       const enterLat = this.lateralState === "clear" ? 2.85 : 3.45;
@@ -933,33 +1017,38 @@ class SpotterEngine {
       this.lastPhase = s.phase;
     }
 
-    const isFcy = s.phase === 6 || s.yellowFlagState > 0;
-    if (isFcy && !this.hadFcy) {
-      this.trigger("Full Course Yellow");
-    }
-    this.hadFcy = isFcy;
+    if (privateQualy) {
+      // LMU qualifying is private: FCY, local yellow/green and blue flags do not affect the driver.
+      this.hadFcy = false;
+      this.hadYellow = false;
+      this.hadBlue = false;
+    } else {
+      const isFcy = s.phase === 6 || s.yellowFlagState > 0;
+      if (isFcy && !this.hadFcy) {
+        this.trigger("Full Course Yellow");
+      }
+      this.hadFcy = isFcy;
 
-    // Local Yellow detection: check player's sector, next sector ahead, any active yellow sector, raw LMU flags (1=single, 2=double), and personal vehicle flag
-    const curSec = me?.sector && me.sector >= 1 && me.sector <= 3 ? me.sector : p.sector >= 1 && p.sector <= 3 ? p.sector : 1;
-    const curSecYellow = Boolean(s.sectorYellow?.[curSec - 1]);
-    const nextSecYellow = Boolean(s.sectorYellow?.[curSec % 3]);
-    const rawYellow = Boolean(s.sectorFlagsRaw?.some((f) => f === 1 || f === 2));
-    const personalYellow = me?.flag === 1 || me?.flag === 2;
-    const localYellow = !p.inPits && (curSecYellow || nextSecYellow || rawYellow || personalYellow);
+      // Local Yellow detection: ONLY warn when it actually affects the driver (personal flag,
+      // same sector, close to entering the yellow sector, or a slow/stopped car ahead within 500 m).
+      const yellow = relevantYellowFlag(snap, me);
+      const localYellow = yellow.affected;
+      if (localYellow) this.lastIncidentAheadAt = now;
 
-    const anyYellow = isFcy || localYellow;
-    if (localYellow && !this.hadYellow && !isFcy) {
-      this.trigger("Bandera Amarilla");
-    } else if (!anyYellow && this.hadYellow && s.phase === 5) {
-      this.trigger("Bandera Verde");
-    }
-    this.hadYellow = anyYellow;
+      const anyYellow = isFcy || localYellow;
+      if (localYellow && !this.hadYellow && !isFcy) {
+        this.trigger("Bandera Amarilla", false, yellow.sector ? { sector: yellow.sector } : undefined);
+      } else if (!anyYellow && this.hadYellow && s.phase === 5) {
+        this.trigger("Bandera Verde");
+      }
+      this.hadYellow = anyYellow;
 
-    const isBlue = me?.flag === 6;
-    if (isBlue && !this.hadBlue) {
-      this.trigger("Bandera Azul");
+      const isBlue = me?.flag === 6;
+      if (isBlue && !this.hadBlue) {
+        this.trigger("Bandera Azul");
+      }
+      this.hadBlue = isBlue;
     }
-    this.hadBlue = isBlue;
 
     const curPenalties = me?.numPenalties ?? 0;
     if (curPenalties > this.lastPenalties && curPenalties > 0) {
@@ -967,17 +1056,78 @@ class SpotterEngine {
     }
     this.lastPenalties = curPenalties;
 
-    // Weather change: Rain start or track drying
+    // Weather change & rain/slick tyre crossover strategy
     const rain = s.weather?.raining ?? 0;
     const wet = s.weather?.avgWetness ?? 0;
+    const rainAdvice = evaluateRainTyreStrategy(snap);
     if (this.lastRain != null) {
-      if (this.lastRain < 0.05 && rain >= 0.05) {
+      if (this.lastRain < 0.05 && rain >= 0.05 && !rainAdvice.isWetTyre) {
         this.trigger("Lluvia Inminente");
       } else if (this.lastRain >= 0.1 && rain < 0.02 && wet > 0.15) {
         this.trigger("Pista Secandose");
       }
     }
     this.lastRain = rain;
+
+    if (s.kind === "race" && !p.inPits && p.speed > 20) {
+      if (rainAdvice.action === "box_for_wets" && !this.advisedBoxForWets) {
+        this.advisedBoxForWets = true;
+        this.advisedBoxForSlicks = false;
+        this.trigger("Cambiar a Lluvia", false, { wet: rainAdvice.wetnessPct });
+      } else if (rainAdvice.action === "box_for_slicks" && !this.advisedBoxForSlicks) {
+        this.advisedBoxForSlicks = true;
+        this.advisedBoxForWets = false;
+        this.trigger("Cambiar a Slicks", false, { wet: rainAdvice.wetnessPct });
+      } else if (rainAdvice.action === "dry" || rainAdvice.action === "stay_slicks") {
+        this.advisedBoxForSlicks = false;
+        if (wet < 0.16) this.advisedBoxForWets = false;
+      } else if (rainAdvice.action === "stay_wets") {
+        this.advisedBoxForWets = false;
+        if (wet > 0.22) this.advisedBoxForSlicks = false;
+      }
+    } else if (p.inPits) {
+      this.advisedBoxForWets = false;
+      this.advisedBoxForSlicks = false;
+      this.advisedTyreBalance = false;
+      this.advisedPitWindow = false;
+    }
+
+    // Multiclass faster-class train approaching from behind (Hypercar / LMP2 lapping GT3/LMP2)
+    if (!p.inPits && p.speed > 20 && !privateQualy) {
+      const fasterTrain = detectFasterClassTrain(snap, me);
+      if (fasterTrain && fasterTrain.etaSec <= 8) {
+        this.trigger("Trafico Rapido Detras", false, {
+          count: fasterTrain.count,
+          classLabel: fasterTrain.classLabel,
+          eta: fasterTrain.etaSec,
+        });
+      }
+    }
+
+    // Live axle tyre-wear imbalance coaching (once per stint) & pit-window 2-lap pre-alert
+    if (s.kind === "race" && !p.inPits && p.speed > 25 && p.lapNumber >= 3) {
+      if (!this.advisedTyreBalance) {
+        const balance = evaluateTyreWearBalance(snap);
+        if (balance) {
+          this.advisedTyreBalance = true;
+          this.trigger("Degradacion Desequilibrada", false, {
+            axle: balance.axle,
+            advice: balance.advice,
+          });
+        }
+      }
+      if (!this.advisedPitWindow) {
+        const pitPre = evaluatePitWindowPreAlert(snap);
+        if (pitPre) {
+          this.advisedPitWindow = true;
+          this.trigger("Ventana Parada", false, {
+            laps: String(pitPre.lapsLeft),
+            reason: pitPre.reason,
+            advice: pitPre.tyreAdvice,
+          });
+        }
+      }
+    }
 
     // -------------------------------------------------------------------------
     // 3. PRIORITY 3: Fuel / Energy, Pit Entry/Exit & Pit Limiter
@@ -1018,13 +1168,15 @@ class SpotterEngine {
     if (isPitLimiter && !this.lastSpeedLimiter) {
       this.trigger("Limitador Pit");
     } else if (this.lastSpeedLimiter && !isPitLimiter && (p.inPits || this.wasRecentlyInPits || now - this.lastPitExitTime < 14000)) {
-      // Exiting pit lane: check if fast traffic approaching in turn 1 / main straight
+      // Exiting pit lane: check if fast traffic approaching in turn 1 / main straight (skip in private qualifying)
       let hasApproachingTraffic = false;
-      for (const v of snap.vehicles) {
-        if (v.isPlayer || v.inPits) continue;
-        if (v.sector === 1 && v.lapDist < 420 && v.speed > 35) {
-          hasApproachingTraffic = true;
-          break;
+      if (!privateQualy) {
+        for (const v of snap.vehicles) {
+          if (v.isPlayer || v.inPits) continue;
+          if (v.sector === 1 && v.lapDist < 420 && v.speed > 35) {
+            hasApproachingTraffic = true;
+            break;
+          }
         }
       }
       if (hasApproachingTraffic) {
@@ -1235,6 +1387,65 @@ class SpotterEngine {
         this.aheadCloseTicks = 0;
       }
 
+      // Sustained wheel-to-wheel battle tracker (same class)
+      const myClassPos = me.classPlace && me.classPlace > 0 ? me.classPlace : me.place;
+      const classAhead = snap.vehicles.find(
+        (v) => !v.isPlayer && !v.inPits && v.class === me.class && (v.classPlace || v.place) === myClassPos - 1,
+      );
+      const classBehind = snap.vehicles.find(
+        (v) => !v.isPlayer && !v.inPits && v.class === me.class && (v.classPlace || v.place) === myClassPos + 1,
+      );
+      const gapClassAhead = classAhead ? Math.max(0, me.timeBehindLeader - classAhead.timeBehindLeader) : 99;
+      const gapClassBehind = classBehind ? Math.max(0, classBehind.timeBehindLeader - me.timeBehindLeader) : 99;
+
+      // Did we just win a sustained attacking battle?
+      if (this.battleRivalId != null && this.battleMode === "attack" && now - this.battleSince >= 12000) {
+        const fought = snap.vehicles.find((v) => v.id === this.battleRivalId);
+        const foughtPos = fought ? (fought.classPlace || fought.place) : 0;
+        if (fought && !fought.inPits && foughtPos > myClassPos) {
+          const gapNow = fought.timeBehindLeader - me.timeBehindLeader;
+          if (gapNow >= 0.5) {
+            const wonName = this.battleRivalName || shortName(fought.driver);
+            this.battleRivalId = null;
+            this.battleSince = 0;
+            this.battleCalled = false;
+            this.trigger("Batalla Ganada", false, { driver: wonName, place: myClassPos, classPlace: myClassPos });
+          }
+        }
+      }
+
+      if (classAhead && gapClassAhead > 0.05 && gapClassAhead <= 0.7) {
+        if (this.battleRivalId !== classAhead.id || this.battleMode !== "attack") {
+          this.battleRivalId = classAhead.id;
+          this.battleRivalName = shortName(classAhead.driver);
+          this.battleMode = "attack";
+          this.battleSince = now;
+          this.battleCalled = false;
+        } else if (!this.battleCalled && now - this.battleSince >= 14000) {
+          this.battleCalled = true;
+          this.trigger("Duelo Rueda a Rueda", false, { driver: this.battleRivalName });
+        }
+      } else if (classBehind && gapClassBehind > 0.05 && gapClassBehind <= 0.65) {
+        if (this.battleRivalId !== classBehind.id || this.battleMode !== "defend") {
+          this.battleRivalId = classBehind.id;
+          this.battleRivalName = shortName(classBehind.driver);
+          this.battleMode = "defend";
+          this.battleSince = now;
+          this.battleCalled = false;
+        } else if (!this.battleCalled && now - this.battleSince >= 16000) {
+          this.battleCalled = true;
+          this.trigger("Duelo Rueda a Rueda", false, { driver: this.battleRivalName });
+        }
+      } else if (this.battleRivalId != null) {
+        const trackedBattle = snap.vehicles.find((v) => v.id === this.battleRivalId);
+        const absGap = trackedBattle ? Math.abs(trackedBattle.timeBehindLeader - me.timeBehindLeader) : 99;
+        if (!trackedBattle || trackedBattle.inPits || absGap > 1.5) {
+          this.battleRivalId = null;
+          this.battleSince = 0;
+          this.battleCalled = false;
+        }
+      }
+
       // Rival behind within 0.65s (with real driver name + exact gap!)
       const rivalBehind = snap.vehicles.find((v) => v.place === me.place + 1);
       if (rivalBehind && !rivalBehind.inPits) {
@@ -1335,8 +1546,17 @@ class SpotterEngine {
         this.highSpeedSeenAt = now;
       } else if (p.speed < 12 && this.highSpeedSeenAt > 0 && now - this.highSpeedSeenAt < 8000 && !this.wasRecentlyInPits) {
         this.incidentDetectedAt = now;
+        this.lastMistakeAt = now;
         this.currentLapHadIncident = true;
         this.highSpeedSeenAt = 0;
+      }
+      // Track off-track excursions (grass=2, dirt=3, gravel=4 on >=2 wheels) as driver mistakes
+      if (p.speed > 10 && Array.isArray(p.wheels)) {
+        const offTrackWheels = p.wheels.filter((w) => w.surfaceType >= 2 && w.surfaceType <= 4).length;
+        if (offTrackWheels >= 2) {
+          this.lastMistakeAt = now;
+          this.currentLapHadIncident = true;
+        }
       }
       if (this.incidentDetectedAt > 0 && p.speed > 32 && now - this.incidentDetectedAt >= 4500 && now - this.incidentDetectedAt <= 25000) {
         this.incidentDetectedAt = 0;
@@ -1374,6 +1594,26 @@ class SpotterEngine {
         this.cleanLapStreak = 0;
         this.recentCleanLapTimes = [];
       }
+      // Opening Lap (Lap 1) outcome reaction in race
+      if (s.kind === "race" && me && completedLaps === 1 && !this.calledLap1Summary && this.raceStartPlace != null) {
+        this.calledLap1Summary = true;
+        const curPos = me.classPlace && me.classPlace > 0 ? me.classPlace : me.place;
+        const lap1 = classifyLap1Start({
+          startPlace: this.raceStartPlace,
+          currentPlace: curPos,
+          hadIncident: this.currentLapHadIncident || now - this.lastMistakeAt < 35000,
+        });
+        if (lap1.event) {
+          triggeredBattleCall = true;
+          this.trigger(lap1.event, false, {
+            place: curPos,
+            classPlace: curPos,
+            gained: lap1.gained,
+            lost: lap1.lost,
+          });
+        }
+      }
+
       this.currentLapHadIncident = false;
 
       // #3 Predicción de Caza / Defensa (lap-by-lap closing rate to rival ahead & behind)
@@ -1519,6 +1759,26 @@ class SpotterEngine {
       this.lastDefendCallLap = 0;
       this.recentCleanLapTimes = [];
       this.cleanLapStreak = 0;
+      // Opening Lap (Lap 1) outcome reaction in race
+      if (s.kind === "race" && me && completedLaps === 1 && !this.calledLap1Summary && this.raceStartPlace != null) {
+        this.calledLap1Summary = true;
+        const curPos = me.classPlace && me.classPlace > 0 ? me.classPlace : me.place;
+        const lap1 = classifyLap1Start({
+          startPlace: this.raceStartPlace,
+          currentPlace: curPos,
+          hadIncident: this.currentLapHadIncident || now - this.lastMistakeAt < 35000,
+        });
+        if (lap1.event) {
+          triggeredBattleCall = true;
+          this.trigger(lap1.event, false, {
+            place: curPos,
+            classPlace: curPos,
+            gained: lap1.gained,
+            lost: lap1.lost,
+          });
+        }
+      }
+
       this.currentLapHadIncident = false;
       this.highSpeedSeenAt = 0;
       this.incidentDetectedAt = 0;
@@ -1597,6 +1857,7 @@ class SpotterEngine {
 
     // Lap invalidated / track limits
     if (p.lapInvalidated && !this.lastLapInvalidated && !p.inPits && p.speed > 25) {
+      this.lastMistakeAt = now;
       this.trigger("Vuelta Cancelada");
     }
     this.lastLapInvalidated = p.lapInvalidated;
@@ -1612,25 +1873,78 @@ class SpotterEngine {
       }
     }
 
-    // Overtakes / position change on track (filtering pit stop artifacts)
-    if (s.kind === "race" && me && !p.inPits && p.speed > 25 && p.lapNumber >= 1) {
-      const curPlace = me.place;
-      if (this.lastTrackPlace !== null && this.lastTrackPlace > 0) {
-        const diff = this.lastTrackPlace - curPlace;
-        if (!this.wasRecentlyInPits && now - this.lastPitExitTime > 15000) {
-          const ctx = { place: curPlace, classPlace: me.classPlace || curPlace };
-          if (diff > 0) {
-            if (curPlace === 1 || me.classPlace === 1) {
-              this.trigger("Lider Carrera", false, ctx);
-            } else {
-              this.trigger("Posicion Ganada", false, ctx);
+    // Overtakes / position change on track with 2.4s settle window to distinguish
+    // clean 1-car overtakes/losses from multi-car incident gains or mistake drops.
+    if (s.kind === "race" && me && !p.inPits && p.lapNumber >= 1) {
+      const curPlace = me.classPlace && me.classPlace > 0 ? me.classPlace : me.place;
+      const pitSettled = !this.wasRecentlyInPits && now - this.lastPitExitTime > 15000;
+      if (!pitSettled) {
+        this.posPending = null;
+        if (curPlace > 0) this.lastTrackPlace = curPlace;
+      } else if (curPlace > 0) {
+        if (this.lastTrackPlace !== null && this.lastTrackPlace > 0 && curPlace !== this.lastTrackPlace) {
+          const gainedNow = this.lastTrackPlace - curPlace;
+          let thisTickOnlyPit = false;
+          if (gainedNow > 0) {
+            const passedRivals = snap.vehicles.filter((v) => {
+              if (v.isPlayer || v.class !== me.class) return false;
+              const vp = v.classPlace && v.classPlace > 0 ? v.classPlace : v.place;
+              return vp > curPlace && vp <= this.lastTrackPlace!;
+            });
+            thisTickOnlyPit = passedRivals.length > 0 && passedRivals.every((v) => v.inPits);
+          }
+          const incidentNow = this.hadYellow || now - this.lastIncidentAheadAt < 8000;
+          const mistakeNow = now - this.lastMistakeAt < 10000 || p.speed < 16;
+
+          if (!this.posPending) {
+            this.posPending = {
+              startPlace: this.lastTrackPlace,
+              lastPlace: curPlace,
+              firstAt: now,
+              lastChangedAt: now,
+              sawIncidentAhead: incidentNow,
+              sawMistake: mistakeNow,
+              allPitPasses: gainedNow > 0 && thisTickOnlyPit,
+            };
+          } else {
+            this.posPending.lastPlace = curPlace;
+            this.posPending.lastChangedAt = now;
+            if (incidentNow) this.posPending.sawIncidentAhead = true;
+            if (mistakeNow) this.posPending.sawMistake = true;
+            this.posPending.allPitPasses = this.posPending.allPitPasses && gainedNow > 0 && thisTickOnlyPit;
+          }
+        }
+        this.lastTrackPlace = curPlace;
+
+        if (
+          this.posPending &&
+          (now - this.posPending.lastChangedAt >= 2400 || now - this.posPending.firstAt >= 4500)
+        ) {
+          const pending = this.posPending;
+          this.posPending = null;
+          const decision = classifyPositionChange({
+            startPlace: pending.startPlace,
+            endPlace: pending.lastPlace,
+            playerMistake: pending.sawMistake || now - this.lastMistakeAt < 10000,
+            incidentAhead: pending.sawIncidentAhead || this.hadYellow || now - this.lastIncidentAheadAt < 8000,
+            onlyPitPasses: pending.allPitPasses,
+          });
+          if (decision.event) {
+            if (decision.event === "Perdidas Por Fallo") {
+              // Avoid firing a duplicate "Animo Tras Error" right after this specific recovery call
+              this.incidentDetectedAt = 0;
             }
-          } else if (diff < 0) {
-            this.trigger("Posicion Perdida", false, ctx);
+            this.trigger(decision.event, false, {
+              place: pending.lastPlace,
+              classPlace: pending.lastPlace,
+              gained: decision.gained,
+              lost: decision.lost,
+            });
           }
         }
       }
-      this.lastTrackPlace = curPlace;
+    } else if (p.inPits || s.kind !== "race") {
+      this.posPending = null;
     }
 
     // Capture starting class position at race start (Lap 0/1) to measure positions gained/lost at finish
@@ -1639,10 +1953,15 @@ class SpotterEngine {
       if (startPos > 0) this.raceStartPlace = startPos;
     }
 
-    // Contextual Finish according to position AND positions gained/lost since grid start!
-    const isCheckered = s.phase === 8 || (me?.finishStatus != null && me.finishStatus === 1);
-    if (isCheckered && !this.calledFinish) {
+    // Contextual Finish: separate leader crossing checkered flag (phase 8) from the player actually
+    // crossing the finish line (me.finishStatus === 1), so results are never announced prematurely!
+    const finishState = evaluateRaceFinishState(snap, me);
+    if (finishState === "leader_finished" && !this.calledLeaderCheckered && !this.calledFinish) {
+      this.calledLeaderCheckered = true;
+      this.trigger("Bandera a Cuadros Lider");
+    } else if (finishState === "player_finished" && !this.calledFinish) {
       this.calledFinish = true;
+      this.calledLeaderCheckered = true;
       const finalPos = me?.classPlace && me.classPlace > 0 ? me.classPlace : (me?.place ?? 1);
       const gained = this.raceStartPlace != null ? this.raceStartPlace - finalPos : 0;
       const lost = gained < 0 ? Math.abs(gained) : 0;
@@ -1661,8 +1980,9 @@ class SpotterEngine {
       } else {
         this.trigger("Final Pesimista", false, { ...ctx, lost: Math.max(1, lost) });
       }
-    } else if (!isCheckered && s.phase < 7) {
+    } else if (finishState === "running" && s.phase < 7) {
       this.calledFinish = false;
+      this.calledLeaderCheckered = false;
     }
   }
 }

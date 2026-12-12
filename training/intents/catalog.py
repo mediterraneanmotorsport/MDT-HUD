@@ -17,6 +17,7 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
         "en que posicion voy", "que puesto llevo", "voy en que posicion", "como voy en la clasificacion",
         "que posicion tengo", "en que puesto estoy", "donde voy", "voy primero", "estoy en el podio",
         "cuantos tengo delante", "en que lugar voy", "que posicion en la clase", "voy p que",
+        "yo voy tercero o cuarto", "voy cuarto o quinto", "estoy sexto o septimo", "cuantos coches tengo delante", "cuantos coches van delante mio",
     ]),
     "gap_ahead": ("Coche de delante: quién, a cuánto y si le recorto", [
         "cuantas decimas hay con el de delante", "a cuantos segundos tengo al siguiente", "que distancia hay con el coche que llevo delante", "cuanto falta para el que va delante",
@@ -54,6 +55,7 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
     "standings": ("Cómo va la clase (resumen de posiciones)", [
         "como va la clasificacion", "dame la clasificacion", "quienes van delante", "como estan las posiciones",
         "resumen de posiciones", "como va la carrera de mi clase", "dime el top",
+        "como esta el top tres", "dame el top diez", "quienes estan en el top cinco", "como va la tabla arriba",
     ]),
     # --- Pace ----------------------------------------------------------------------------------
     "my_pace": ("Mi ritmo y última vuelta", [
@@ -61,6 +63,7 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
         "que ritmo llevo", "como voy de ritmo", "que tiempo he hecho", "cuanto he hecho en la ultima",
         "cual ha sido mi ultima vuelta", "voy bien de ritmo", "estoy rodando bien", "mis tiempos como van",
         "que tal la ultima vuelta", "estoy siendo constante", "voy lento",
+        "estoy rodando rapido", "estoy rodando en buen ritmo", "como estoy rodando", "estoy haciendo buen ritmo",
     ]),
     "best_lap": ("Mi mejor vuelta", [
         "cual es mi mejor vuelta", "mi mejor tiempo", "cuanto es mi vuelta rapida", "que vuelta rapida tengo",
@@ -73,6 +76,8 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
     "compare_pace": ("¿Mi ritmo frente al de los rivales?", [
         "soy mas rapido que los de delante", "como es mi ritmo comparado con los demas", "voy mas lento que el resto",
         "estoy al ritmo de los de delante", "mi ritmo es competitivo",
+        "como voy de ritmo respecto al lider", "soy mas rapido que el lider", "voy mejor de ritmo que el de delante",
+        "me acerco al ritmo de cabeza",
     ]),
     "sectors": ("En qué sector pierdo tiempo", [
         "que parcial hago peor", "como van mis parciales", "en que parcial me dejo tiempo", "cual es mi peor sector",
@@ -118,6 +123,7 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
         "cuanto falta para la bandera a cuadros", "cuanto queda para la meta", "cuanto le queda a la carrera", "cuantos minutos de carrera quedan", "cuanto falta para que acabe esto",
         "cuanto queda", "cuanto falta para el final", "cuantas vueltas quedan", "cuanto tiempo queda",
         "cuanto queda de carrera", "queda mucho", "cuantos minutos quedan",
+        "cuanto le falta a esto", "cuanto nos queda para terminar", "cuanto queda para acabar", "falta mucho para terminar",
     ]),
     # --- Pit stop ------------------------------------------------------------------------------
     "pit_rejoin": ("Dónde salgo si paro ahora", [
@@ -145,6 +151,9 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
     "tyre_wear": ("Desgaste de neumáticos", [
         "como van las gomas", "como estan los neumaticos", "cuanto desgaste llevo", "que tal las ruedas",
         "las gomas aguantan", "cuanta goma me queda", "como estan las ruedas",
+        # round 3: real radio logs and what speech recognition makes of "neumaticos"
+        "como van los neumaticos", "como van los llamaticos", "como van los neumatico", "que tal van las cubiertas",
+        "como van las ruedas de desgaste", "cuanto queda de goma", "estan muy gastadas las gomas",
     ]),
     "tyre_temps": ("Temperatura de neumáticos", [
         "como van de temperatura los neumaticos", "las ruedas tienen temperatura",
@@ -177,6 +186,8 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
     "weather": ("Clima ahora (lluvia, temperaturas)", [
         "que tiempo hace", "esta lloviendo", "va a llover", "como esta la pista", "temperatura de pista",
         "la pista esta mojada", "hay agua en la pista", "esta secando la pista",
+        "pongo gomas de lluvia", "esta para lluvia ya", "cambio a slicks", "esta para secos ya",
+        "como esta de mojada la pista", "conviene poner lluvia",
     ]),
     "flags": ("Banderas activas", [
         "hay bandera amarilla", "hay banderas", "donde esta la amarilla", "que bandera hay", "hay algun accidente",
@@ -184,10 +195,51 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
     ]),
     "penalties": ("Sanciones pendientes", [
         "tengo alguna sancion", "me han sancionado", "tengo penalizacion", "tengo que cumplir algo", "tengo un drive through",
+        # round 3: from the radio logs
+        "de que es la sancion", "por que me han sancionado", "por que me han puesto veinte segundos", "insancion tengo",
+        "que sancion me han puesto", "por que tengo penalizacion", "cuantos segundos de sancion tengo", "la sancion es por que",
+        "me han metido un drive through por que", "que me han hecho de sancion",
     ]),
     "track_limits": ("Avisos de límites de pista", [
         "cuantos avisos de limites llevo", "track limits", "me han avisado por limites", "cuantos limites de pista tengo",
         "estoy cerca de la sancion por limites",
+        "cuantos puntos de limites llevo", "me queda margen de limites de pista", "cuantos cortes me quedan", "llevo muchos avisos",
+    ]),
+    # --- Round 3 --------------------------------------------------------------------------------
+    "place_car": ("Coche en una posición concreta: quién va P5, ritmo o mejor vuelta del décimo", [
+        "quien va quinto", "quien va en quinta posicion", "en que tiempos esta rodando el decimo", "cual es el mejor tiempo del quinto",
+        "quien va tercero", "a cuanto esta el segundo", "que ritmo lleva el cuarto", "quien es el p cinco", "quien va en la posicion siete",
+        "como va el que va sexto", "cuanto me saca el primero", "el octavo a cuanto esta", "quien esta en el puesto diez",
+        "que vuelta ha hecho el segundo", "quien va septimo de la general", "el que va noveno como va",
+        "a cuanto tengo al que va tercero", "a cuanto llevo al que va cuarto", "cuanto me saca el que va quinto", "a cuanto esta el que va octavo",
+    ]),
+    "tyre_compound": ("Qué compuesto de neumático llevo", [
+        "que neumaticos llevo", "que neumaticos llevamos", "que gomas llevo", "con que compuesto voy", "llevo blandos o medios",
+        "que ruedas tengo puestas", "voy con duros", "que compuesto tengo", "que gomas montamos", "voy con mojado o con seco",
+        "llevamos blandos puestos", "llevo duros montados", "estamos con medios puestos", "vamos con blandos o duros", "llevamos intermedios puestos",
+        "con que neumaticos estoy rodando", "con que ruedas estoy corriendo", "que tipo de gomas llevo ahora", "con que compuesto estamos rodando",
+    ]),
+    "positions_gained": ("Posiciones ganadas o perdidas desde la salida", [
+        "cuantas posiciones he ganado", "cuantos puestos he ganado", "he ganado posiciones", "desde donde sali",
+        "cuantos puestos he remontado", "he perdido posiciones desde la salida", "en que posicion sali", "cuanto he remontado",
+        "voy mejor que en la salida",
+        "sali mas adelante o mas atras", "estoy mejor o peor que en parrilla", "que tal ha ido la salida",
+        "como fue la primera vuelta", "subi o baje puestos desde la salida",
+    ]),
+    "fastest_now": ("Quién va más rápido ahora en mi clase", [
+        "quien va mas rapido ahora", "quien es el mas rapido en pista", "quien tiene mejor ritmo ahora mismo", "quien esta volando",
+        "quien ha hecho la ultima vuelta mas rapida", "hay alguien mas rapido que yo", "quien rueda mas rapido de la clase",
+    ]),
+    "traffic": ("Tráfico de otras clases: hypercar que viene detrás, GT lentos delante, doblados", [
+        "viene algun hypercar", "me van a doblar", "hay trafico delante", "viene algun prototipo por detras", "tengo gts delante",
+        "cuanto falta para que me pille el hypercar", "hay coches lentos delante", "viene trafico rapido", "voy a pillar trafico",
+        "hay algun doblado cerca",
+        "cuantos hypercar vienen detras", "viene un tren de prototipos", "en cuanto me alcanzan los hypercar", "vienen doblados por detras",
+    ]),
+    "pace_trend": ("Si pierdo o gano ritmo vuelta a vuelta (degradación)", [
+        "estoy perdiendo ritmo", "como caen las gomas", "voy cada vez mas lento", "se nota la degradacion", "mis tiempos van bajando o subiendo",
+        "estoy mejorando", "pierdo tiempo por vuelta", "como evolucionan mis tiempos", "estoy rodando igual que antes",
+        "se estan cayendo mis tiempos", "mis vueltas estan empeorando", "estoy cayendo en ritmo", "se me va cayendo el ritmo",
     ]),
     # --- General -------------------------------------------------------------------------------
     "summary": ("Resumen general: cómo voy", [

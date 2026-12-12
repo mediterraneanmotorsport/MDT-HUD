@@ -4,8 +4,9 @@
   import { fly } from "svelte/transition";
   import { isNativeTauri } from "../lib/api";
   import { config } from "../lib/config.svelte";
-  import { lapTime } from "../lib/format";
-  import type { Snapshot, Vehicle } from "../lib/types";
+  import { lapTime, penaltyReasonEs } from "../lib/format";
+  import { StartCountdown } from "../lib/startCountdown";
+  import type { RaceControlMsg, Snapshot, Vehicle } from "../lib/types";
   import TvDriverCard from "./widgets/TvDriverCard.svelte";
 
   let { snap, edit }: { snap: Snapshot | null; edit: boolean } = $props();
@@ -46,7 +47,50 @@
     total: number;
     lit: number;
     lightsOut: boolean;
+    /** Rolling start: seconds left to green (LMU shows no countdown there). */
+    countdown?: number;
   }
+  const countdown = new StartCountdown();
+
+  // LMU race control for the player (give back places, time gained, last warning, penalty),
+  // shown like the game's own on-screen messages.
+  interface RcBanner {
+    seq: number;
+    head: string;
+    text: string;
+    tone: "warn" | "danger";
+  }
+  let rcBanner = $state<RcBanner | null>(null);
+  let rcTimer: ReturnType<typeof setTimeout> | null = null;
+  let rcSeen = 0;
+
+  function rcText(m: RaceControlMsg): RcBanner | null {
+    const n = Math.round(m.value);
+    switch (m.kind) {
+      case "giveBackPlaces":
+        return { seq: m.seq, head: "LÍMITES DE PISTA", text: `DEVUELVE ${n === 1 ? "LA POSICIÓN" : `${n} POSICIONES`} O SERÁS SANCIONADO`, tone: "danger" };
+      // The evaluation itself (evaluating / lift / green) is shown by the track limits widget.
+      case "trackLimitsWarning":
+        return { seq: m.seq, head: "ÚLTIMO AVISO", text: "LÍMITES DE PISTA · EL SIGUIENTE ES SANCIÓN", tone: "danger" };
+      case "penalty": {
+        const what = m.detail === "timePenalty" ? `+${n} SEGUNDOS` : m.detail === "driveThrough" ? "DRIVE-THROUGH" : `STOP & GO ${n > 0 ? `${n} s` : ""}`.trim();
+        return { seq: m.seq, head: "SANCIÓN", text: `${what}${m.reason ? ` · ${penaltyReasonEs(m.reason).toUpperCase()}` : ""}`, tone: "danger" };
+      }
+    }
+    return null;
+  }
+
+  $effect(() => {
+    const list = snap?.raceControl ?? [];
+    const last = list[list.length - 1];
+    if (!last || last.seq <= rcSeen) return;
+    rcSeen = last.seq;
+    const b = rcText(last);
+    if (!b) return;
+    rcBanner = b;
+    if (rcTimer) clearTimeout(rcTimer);
+    rcTimer = setTimeout(() => (rcBanner = null), b.tone === "danger" ? 7000 : 4500);
+  });
 
   interface PenaltyAlertState {
     title: string;
@@ -77,7 +121,8 @@
   const activePenalty = $derived.by<PenaltyAlertState | null>(() => {
     if (!(config.value.general.animations?.penaltyAlertAnim ?? true)) return null;
     if (penaltyTest) return penaltyTest;
-    const list = snap?.player?.penalties;
+    // Penalties live on the player's car in the standings, not on the telemetry player.
+    const list = snap?.vehicles.find((v) => v.isPlayer)?.penalties;
     if (!list || list.length === 0) return null;
     const pen = list[0];
     const title =
@@ -85,10 +130,12 @@
         ? `STOP & GO${pen.seconds > 0 ? ` · ${Math.round(pen.seconds)}s` : ""}`
         : pen.kind === "driveThrough"
           ? "DRIVE-THROUGH"
-          : "SANCIÓN ACTIVA";
+          : pen.kind === "timePenalty"
+            ? `+${Math.round(pen.seconds)} SEGUNDOS`
+            : "SANCIÓN ACTIVA";
     return {
       title,
-      detail: pen.reason || "CUMPLIR EN BOXES ANTES DE 3 VUELTAS",
+      detail: pen.reason ? penaltyReasonEs(pen.reason).toUpperCase() : "CUMPLIR EN BOXES ANTES DE 3 VUELTAS",
       badge: list.length > 1 ? `×${list.length}` : "PEN",
     };
   });
@@ -313,6 +360,18 @@
       const total = Math.max(5, Math.min(6, s.numRedLights || 5));
       const sl = s.startLight || 0;
       const greenNow = s.kind === "race" && s.phase === 5 && (prevPhase === 3 || prevPhase === 4);
+      const toGreen = countdown.update(snap);
+      if (toGreen != null) {
+        // Rolling start on its last approach: "VERDE EN 12 s", then a red light per second.
+        if (startLightsTimer) {
+          clearTimeout(startLightsTimer);
+          startLightsTimer = null;
+        }
+        const lit = toGreen > 5 ? 0 : Math.min(5, 6 - Math.ceil(toGreen));
+        startLights = { total: 5, lit, lightsOut: false, countdown: toGreen };
+      } else if (startLights?.countdown != null && s.phase === 3) {
+        startLights = null;
+      }
       // Red lights only in the countdown (phase 4), not when the formation lap begins.
       if (s.phase === 4 && sl >= 1 && sl <= total) {
         if (startLightsTimer) {
@@ -543,10 +602,33 @@
           startLights.lightsOut ? "text-emerald-300" : "text-red-400",
         ]}
       >
-        {startLights.lightsOut ? "🟢 ¡SALIDA! LIGHTS OUT!" : `SEMÁFORO DE SALIDA · ${startLights.lit}/${startLights.total}`}
+        {startLights.lightsOut
+          ? "🟢 ¡SALIDA! LIGHTS OUT!"
+          : startLights.countdown != null
+            ? `SALIDA LANZADA · VERDE EN ${Math.max(1, Math.ceil(startLights.countdown))} s`
+            : `SEMÁFORO DE SALIDA · ${startLights.lit}/${startLights.total}`}
       </span>
     </div>
   </div>
+{/if}
+
+{#if rcBanner}
+  {#key rcBanner.seq}
+    <div class="pointer-events-none fixed inset-x-0 top-[22%] z-50 flex justify-center px-4">
+      <div
+        transition:fly={{ y: -20, duration: 220 }}
+        class={[
+          "flex flex-col items-center rounded-lg border-2 px-6 py-2 text-center shadow-[0_12px_40px_rgba(0,0,0,0.85)] backdrop-blur-md",
+          rcBanner.tone === "danger" ? "border-red-500 bg-[#1c0507]/95" : "border-amber-400 bg-[#1c1404]/95",
+        ]}
+      >
+        <span class={["font-display text-[11px] font-black tracking-[0.3em]", rcBanner.tone === "danger" ? "text-red-400" : "text-amber-300"]}>
+          {rcBanner.head}
+        </span>
+        <span class="font-display text-lg font-black tracking-wide text-white">{rcBanner.text}</span>
+      </div>
+    </div>
+  {/key}
 {/if}
 
 {#if activePenalty}

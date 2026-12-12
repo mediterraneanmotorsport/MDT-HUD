@@ -53,8 +53,8 @@
     { key: "nextProfile", title: "Cambiar perfil de HUD", desc: "Pasa al siguiente perfil guardado." },
     { key: "toggleBroadcast", title: "Modo broadcast", desc: "Cambia al perfil de broadcast y mantiene el HUD para OBS / streaming." },
     { key: "resetFocus", title: "Volver a mi coche", desc: "Devuelve el HUD a tu coche si estabas mirando los datos de un rival." },
-    { key: "fxEditor", title: "Editor FX en el juego", desc: "Abre el panel flotante para ajustar el filtro visual mientras conduces." },
-    { key: "quickMenu", title: "Menú rápido en el juego", desc: "Abre un menú tipo videojuego sobre el juego con los ajustes importantes: HUD, radio, sonidos, vibración, imagen y retransmisión." },
+    { key: "fxEditor", title: "Editor FX en el juego", desc: "Abre el panel lateral izquierdo (estilo NVIDIA) o flotante para ajustar el filtro visual viendo la pista en directo." },
+    { key: "quickMenu", title: "Menú rápido en el juego", desc: "Abre el panel lateral izquierdo (o centrado) con los ajustes clave: HUD, widgets en vivo, radio, sonidos, vibración, FX y retransmisión." },
   ];
 
   const sc = $derived(config.value.general.shortcuts ?? DEFAULT_SHORTCUTS);
@@ -270,6 +270,98 @@
               wheelControl.syncWatchedKeys();
             }}
           />
+        </div>
+      </div>
+    </div>
+
+    <!-- Vista de paneles in-game (Panel lateral tipo NVIDIA vs Centrado/Flotante) -->
+    <div class="space-y-2.5 p-4">
+      <div>
+        <div class="text-xs font-bold uppercase tracking-wider text-accent-hi">Vista de paneles in-game</div>
+        <div class="text-[11px] text-muted">
+          Elige cómo se despliegan el Menú Rápido y el Editor FX sobre Le Mans Ultimate. En modo lateral quedan acoplados a la
+          izquierda sin oscurecer la pista.
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div class="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface-2/50 p-2.5">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-fg">Menú rápido ({sc.quickMenu || "Ctrl+Shift+F3"})</div>
+            <div class="mt-0.5 text-[11px] text-muted">También alternable dentro del menú con la tecla V.</div>
+          </div>
+          <div class="flex shrink-0 gap-1">
+            <button
+              type="button"
+              class={[
+                "rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer",
+                (config.value.general.quickMenuLayout ?? "sidebar") === "sidebar"
+                  ? "border-accent bg-accent/25 text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              ]}
+              onclick={() => {
+                config.value.general.quickMenuLayout = "sidebar";
+                saveConfig();
+              }}
+            >
+              ◧ Lateral
+            </button>
+            <button
+              type="button"
+              class={[
+                "rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer",
+                config.value.general.quickMenuLayout === "center"
+                  ? "border-accent bg-accent/25 text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              ]}
+              onclick={() => {
+                config.value.general.quickMenuLayout = "center";
+                saveConfig();
+              }}
+            >
+              ▣ Centro
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface-2/50 p-2.5">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-fg">Editor FX ({sc.fxEditor || "Ctrl+Shift+F4"})</div>
+            <div class="mt-0.5 text-[11px] text-muted">Acoplado a la izquierda o ventana flotante arrastrable.</div>
+          </div>
+          <div class="flex shrink-0 gap-1">
+            <button
+              type="button"
+              class={[
+                "rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer",
+                (config.value.general.onboardFx?.editorDocked ?? true)
+                  ? "border-accent bg-accent/25 text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              ]}
+              onclick={() => {
+                if (!config.value.general.onboardFx) config.value.general.onboardFx = { ...DEFAULT_ONBOARD_FX };
+                config.value.general.onboardFx.editorDocked = true;
+                saveConfig();
+              }}
+            >
+              ◧ Lateral
+            </button>
+            <button
+              type="button"
+              class={[
+                "rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer",
+                config.value.general.onboardFx?.editorDocked === false
+                  ? "border-accent bg-accent/25 text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              ]}
+              onclick={() => {
+                if (!config.value.general.onboardFx) config.value.general.onboardFx = { ...DEFAULT_ONBOARD_FX };
+                config.value.general.onboardFx.editorDocked = false;
+                saveConfig();
+              }}
+            >
+              ❐ Flotante
+            </button>
+          </div>
         </div>
       </div>
     </div>

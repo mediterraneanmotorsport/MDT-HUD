@@ -19,6 +19,7 @@
     switchProfile,
     toggleBroadcastMode,
     TRACK_ENTRY_ANIMS,
+    WIDGETS,
     type HapticsConfig,
     type HudAnimationsConfig,
     type OnboardFxConfig,
@@ -76,6 +77,31 @@
     },
   });
 
+  const fxSlider = (
+    key: "exposure" | "contrast" | "saturation" | "warmth" | "casSharpen" | "vignette" | "bloom",
+    label: string,
+    hint: string,
+    min: number,
+    max: number,
+    step: number,
+    fmt?: (v: number) => string,
+  ): Item => ({
+    kind: "slider",
+    label,
+    hint,
+    min,
+    max,
+    step,
+    fmt,
+    visible: () => fx().enabled,
+    get: () => Number(fx()[key] ?? 0),
+    set: (v) => {
+      (fx() as unknown as Record<string, unknown>)[key] = v;
+      fx().preset = "custom";
+      saveConfig();
+    },
+  });
+
   const hapticSlider = (key: keyof Omit<HapticsConfig, "enabled" | "port" | "zones">, label: string, hint: string): Item => ({
     kind: "slider",
     label,
@@ -93,17 +119,24 @@
     },
   });
 
-  const spotterToggle = (key: "traffic" | "flags" | "strategy" | "carStatus", label: string, hint: string): Item => ({
+  const spotterToggle = (key: "traffic" | "flags" | "strategy" | "carStatus" | "encouragement" | "quietInFastCorners", label: string, hint: string): Item => ({
     kind: "toggle",
     label,
     hint,
     visible: () => config.value.spotter.enabled,
-    get: () => config.value.spotter[key],
+    get: () => Boolean(config.value.spotter[key] ?? (key === "encouragement" ? true : false)),
     set: (v) => {
       config.value.spotter[key] = v;
       saveConfig();
     },
   });
+
+  const BUILTIN_PERSONALITIES: Opt[] = [
+    { value: "wec_pro", label: "WEC Pro" },
+    { value: "motivator", label: "Motivador" },
+    { value: "strategist", label: "Estratega" },
+    { value: "streamer_hype", label: "Streamer Hype" },
+  ];
 
   const CATEGORIES: Category[] = [
     {
@@ -224,6 +257,20 @@
           },
         },
         {
+          kind: "choice",
+          label: "Vista del menú",
+          hint: "Panel lateral izquierdo (estilo NVIDIA, deja el juego visible) o ventana centrada. Atajo: V.",
+          options: () => [
+            { value: "sidebar", label: "Panel lateral" },
+            { value: "center", label: "Centrado" },
+          ],
+          get: () => g().quickMenuLayout ?? "sidebar",
+          set: (v) => {
+            g().quickMenuLayout = v as "sidebar" | "center";
+            saveConfig();
+          },
+        },
+        {
           kind: "action",
           label: "✥ Mover widgets…",
           hint: "Cierra este menú y abre el modo edición para arrastrar y redimensionar los widgets.",
@@ -234,6 +281,27 @@
           },
         },
       ],
+    },
+    {
+      id: "widgets",
+      icon: "🧩",
+      title: "Widgets",
+      subtitle: "Activar o quitar en vivo",
+      items: WIDGETS.map(
+        (w): Item => ({
+          kind: "toggle",
+          label: w.name,
+          hint: w.description || `Muestra u oculta el widget ${w.name} al instante en pantalla.`,
+          get: () => Boolean(config.value.widgets[w.id]?.enabled),
+          set: (v) => {
+            const cur = config.value.widgets[w.id];
+            if (cur) {
+              cur.enabled = v;
+              saveConfig();
+            }
+          },
+        }),
+      ),
     },
     {
       id: "radio",
@@ -300,10 +368,26 @@
             saveConfig();
           },
         },
-        spotterToggle("traffic", "Coches al lado", "Avisa de coches a tu izquierda o derecha."),
+        {
+          kind: "slider",
+          label: "Veces que dice tu nombre",
+          hint: "Cuántos mensajes de la radio te llaman por tu nombre (0 = nunca).",
+          min: 0,
+          max: 0.6,
+          step: 0.05,
+          fmt: pct,
+          get: () => config.value.spotter.driverNameFrequency ?? 0.15,
+          set: (v) => {
+            config.value.spotter.driverNameFrequency = v;
+            saveConfig();
+          },
+        },
+        spotterToggle("traffic", "Coches al lado", "Avisa de coches a tu izquierda o derecha y tráfico rápido."),
         spotterToggle("flags", "Banderas", "Amarillas, azules, FCY y lluvia."),
-        spotterToggle("strategy", "Estrategia y boxes", "Combustible, energía y cuándo parar."),
-        spotterToggle("carStatus", "Estado del coche", "Gomas frías, frenos, motor y daños."),
+        spotterToggle("strategy", "Estrategia y boxes", "Combustible, energía, lluvia y ventana de parada."),
+        spotterToggle("carStatus", "Estado del coche", "Gomas, frenos, degradación, motor y daños."),
+        spotterToggle("encouragement", "Mensajes de ánimo", "Enhorabuenas por adelantamientos, duelos, remontadas y ánimos tras fallo."),
+        spotterToggle("quietInFastCorners", "Silencio en curvas rápidas", "Retrasa avisos no urgentes mientras frenas fuerte o vas en apoyo lateral."),
         {
           kind: "toggle",
           label: "Ingeniero de carrera",
@@ -313,6 +397,25 @@
           set: (v) => {
             if (!config.value.aiEngineer) return;
             config.value.aiEngineer.enabled = v;
+            saveConfig();
+          },
+        },
+        {
+          kind: "choice",
+          label: "Personalidad",
+          hint: "Tono y estilo del ingeniero y del spotter (WEC Pro, Motivador, Estratega, Streamer Hype o personalizadas).",
+          options: () => [
+            ...BUILTIN_PERSONALITIES,
+            ...Object.entries(config.value.aiEngineer?.customPersonalities ?? {}).map(([id, p]) => ({
+              value: id,
+              label: p.name || id,
+            })),
+          ],
+          visible: () => Boolean(config.value.aiEngineer),
+          get: () => config.value.aiEngineer?.personality ?? "wec_pro",
+          set: (v) => {
+            if (!config.value.aiEngineer) return;
+            config.value.aiEngineer.personality = v;
             saveConfig();
           },
         },
@@ -331,6 +434,22 @@
           set: (v) => {
             if (!config.value.aiEngineer) return;
             config.value.aiEngineer.brainMode = v as "local_rules" | "mdt_ia" | "ollama" | "lmstudio";
+            saveConfig();
+          },
+        },
+        {
+          kind: "choice",
+          label: "Procesador MDT IA",
+          hint: "Ejecuta MDT IA en CPU o en tu gráfica (AMD / NVIDIA / Intel vía Vulkan).",
+          options: () => [
+            { value: "cpu", label: "CPU" },
+            { value: "gpu", label: "GPU (Vulkan)" },
+          ],
+          visible: () => Boolean(config.value.aiEngineer?.enabled && (config.value.aiEngineer?.brainMode ?? "local_rules") === "mdt_ia"),
+          get: () => config.value.aiEngineer?.llmDevice ?? "cpu",
+          set: (v) => {
+            if (!config.value.aiEngineer) return;
+            config.value.aiEngineer.llmDevice = v as "cpu" | "gpu";
             saveConfig();
           },
         },
@@ -481,6 +600,24 @@
             saveConfig();
           },
         },
+        fxSlider("exposure", "Exposición", "Luminosidad general de la imagen en directo.", -0.8, 0.8, 0.02, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`),
+        fxSlider("contrast", "Contraste", "Separación entre luces y sombras.", 0.7, 1.5, 0.02, (v) => v.toFixed(2)),
+        fxSlider("saturation", "Saturación", "Intensidad del color en pista.", 0.5, 1.5, 0.02, pct),
+        fxSlider("warmth", "Temperatura color", "Tono más frío (negativo) o más cálido (positivo).", -35, 35, 1, (v) => `${v > 0 ? "+" : ""}${Math.round(v)}`),
+        fxSlider("casSharpen", "Nitidez (CAS)", "Enfoque de textura sin halo artificial.", 0, 1, 0.02, pct),
+        fxSlider("vignette", "Viñeta", "Oscurecimiento suave en los bordes de la pantalla.", 0, 0.7, 0.02, pct),
+        fxSlider("bloom", "Bloom", "Halo suave en faros, focos y reflejos intensos.", 0, 0.6, 0.02, pct),
+        {
+          kind: "action",
+          label: "↺ Restablecer FX",
+          hint: "Devuelve todos los deslizadores de imagen a valores neutros.",
+          visible: () => fx().enabled,
+          run: () => {
+            Object.assign(fx(), CLEAN_FX_SLIDERS);
+            fx().preset = "custom";
+            saveConfig();
+          },
+        },
         {
           kind: "action",
           label: "🎛️ Editor FX completo…",
@@ -571,6 +708,12 @@
   const current = $derived(items[Math.min(rowIdx, items.length - 1)]);
   const shortcutLabel = $derived(g().shortcuts?.quickMenu || "Ctrl+Shift+F3");
   const profileName = $derived(config.value.profiles[config.value.activeProfile]?.name ?? "");
+  const isSidebar = $derived((g().quickMenuLayout ?? "sidebar") === "sidebar");
+
+  function toggleLayout() {
+    g().quickMenuLayout = isSidebar ? "center" : "sidebar";
+    saveConfig();
+  }
 
   $effect(() => {
     if (rowIdx > items.length - 1) rowIdx = Math.max(0, items.length - 1);
@@ -622,6 +765,7 @@
     else if (k === "Tab") selectCat(catIdx + (e.shiftKey ? -1 : 1));
     else if (k === "q" || k === "Q" || k === "PageUp") selectCat(catIdx - 1);
     else if (k === "e" || k === "E" || k === "PageDown") selectCat(catIdx + 1);
+    else if (k === "v" || k === "V") toggleLayout();
     else handled = false;
     if (handled) {
       e.preventDefault();
@@ -688,49 +832,105 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="qm-backdrop pointer-events-auto fixed inset-0 z-[95] flex items-center justify-center p-6" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="qm-panel flex h-[min(640px,86vh)] w-[min(980px,94vw)] flex-col overflow-hidden rounded-2xl text-white select-none">
+<div
+  class={[
+    "pointer-events-auto fixed inset-0 z-[95] flex",
+    isSidebar ? "qm-backdrop-side items-stretch justify-start p-0" : "qm-backdrop items-center justify-center p-6",
+  ]}
+  onclick={(e) => e.target === e.currentTarget && close()}
+>
+  <div
+    class={[
+      "flex flex-col overflow-hidden text-white select-none",
+      isSidebar
+        ? "qm-panel-side h-screen w-[min(440px,92vw)]"
+        : "qm-panel h-[min(660px,88vh)] w-[min(1000px,94vw)] rounded-2xl",
+    ]}
+  >
     <!-- Header -->
-    <div class="flex items-center gap-3 border-b border-white/10 px-5 py-3">
-      <Logo size={26} />
+    <div class={["flex items-center gap-2.5 border-b border-white/10", isSidebar ? "px-3.5 py-2.5" : "px-5 py-3"]}>
+      <Logo size={isSidebar ? 22 : 26} />
       <div class="min-w-0 flex-1">
-        <div class="font-display text-lg font-black uppercase italic leading-none tracking-wider">Menú rápido</div>
-        <div class="mt-0.5 text-[11px] text-white/50">Los cambios se guardan al momento</div>
+        <div class={["font-display font-black uppercase italic leading-none tracking-wider", isSidebar ? "text-base" : "text-lg"]}>
+          Menú rápido
+        </div>
+        <div class="mt-0.5 truncate text-[10px] text-white/50">
+          {#if isSidebar && profileName}
+            Perfil · {profileName} · cambios en directo
+          {:else}
+            Los cambios se guardan al momento
+          {/if}
+        </div>
       </div>
-      {#if profileName}
+      {#if !isSidebar && profileName}
         <span class="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-white/75">Perfil · {profileName}</span>
       {/if}
+      <button
+        type="button"
+        class="qm-layout-btn"
+        onclick={toggleLayout}
+        title={isSidebar ? "Cambiar a ventana centrada (V)" : "Cambiar a panel lateral tipo NVIDIA (V)"}
+      >
+        {isSidebar ? "▣" : "◧"} {isSidebar ? "Centro" : "Lateral"}
+      </button>
       <button type="button" class="qm-close" onclick={close} title="Cerrar ({shortcutLabel} o Esc)">✕</button>
     </div>
 
-    <div class="flex min-h-0 flex-1">
-      <!-- Categories -->
-      <nav class="flex w-56 shrink-0 flex-col gap-1 border-r border-white/10 bg-black/25 p-2.5">
+    {#if isSidebar}
+      <!-- Compact horizontal category strip for NVIDIA-style left panel -->
+      <nav class="grid grid-cols-4 gap-1 border-b border-white/10 bg-black/35 p-2">
         {#each CATEGORIES as c, i (c.id)}
-          <button type="button" class={["qm-cat", i === catIdx && "qm-cat-on"]} onclick={() => selectCat(i)}>
-            <span class="text-xl leading-none">{c.icon}</span>
-            <span class="min-w-0 text-left">
-              <span class="block truncate text-sm font-extrabold uppercase tracking-wide">{c.title}</span>
-              <span class="block truncate text-[10px] text-white/50">{c.subtitle}</span>
-            </span>
+          <button
+            type="button"
+            class={["qm-tab", i === catIdx && "qm-tab-on"]}
+            onclick={() => selectCat(i)}
+            title="{c.title} — {c.subtitle}"
+          >
+            <span class="text-sm leading-none">{c.icon}</span>
+            <span class="truncate text-[10px] font-extrabold uppercase tracking-wide">{c.title}</span>
           </button>
         {/each}
       </nav>
+    {/if}
+
+    <div class="flex min-h-0 flex-1">
+      {#if !isSidebar}
+        <!-- Categories sidebar (centered mode) -->
+        <nav class="flex w-56 shrink-0 flex-col gap-1 border-r border-white/10 bg-black/25 p-2.5">
+          {#each CATEGORIES as c, i (c.id)}
+            <button type="button" class={["qm-cat", i === catIdx && "qm-cat-on"]} onclick={() => selectCat(i)}>
+              <span class="text-xl leading-none">{c.icon}</span>
+              <span class="min-w-0 text-left">
+                <span class="block truncate text-sm font-extrabold uppercase tracking-wide">{c.title}</span>
+                <span class="block truncate text-[10px] text-white/50">{c.subtitle}</span>
+              </span>
+            </button>
+          {/each}
+        </nav>
+      {/if}
 
       <!-- Settings of the category -->
       <div class="flex min-w-0 flex-1 flex-col">
-        <div class="min-h-0 flex-1 overflow-y-auto p-3" bind:this={listEl}>
+        <div class={["min-h-0 flex-1 overflow-y-auto", isSidebar ? "p-2.5" : "p-3"]} bind:this={listEl}>
           {#key cat.id}
             <div class="qm-list flex flex-col gap-1">
               {#each items as it, i (it.label)}
                 <!-- svelte-ignore a11y_mouse_events_have_key_events -->
                 <div
-                  class={["qm-row", i === rowIdx && "qm-row-on"]}
+                  class={["qm-row", isSidebar && "qm-row-compact", i === rowIdx && "qm-row-on"]}
                   data-row={i}
                   onmouseenter={() => (rowIdx = i)}
                   onclick={() => it.kind === "action" && it.run()}
                 >
-                  <span class={["flex-1 truncate text-sm font-bold", it.kind === "action" && "text-accent-hi"]}>{it.label}</span>
+                  <span
+                    class={[
+                      "flex-1 truncate font-bold",
+                      isSidebar ? "text-xs" : "text-sm",
+                      it.kind === "action" && "text-accent-hi",
+                    ]}
+                  >
+                    {it.label}
+                  </span>
 
                   {#if it.kind === "toggle"}
                     {@const on = it.get()}
@@ -739,20 +939,20 @@
                       <span class={["qm-pill", on && "qm-pill-sel"]}>ON</span>
                     </button>
                   {:else if it.kind === "choice"}
-                    <div class="flex w-72 items-center gap-1">
+                    <div class={["flex items-center gap-1", isSidebar ? "w-44" : "w-72"]}>
                       <button type="button" class="qm-arrow" onclick={() => stepValue(it, -1)}>◀</button>
-                      <span class="flex-1 truncate text-center text-sm font-bold">{choiceLabel(it)}</span>
+                      <span class={["flex-1 truncate text-center font-bold", isSidebar ? "text-xs" : "text-sm"]}>{choiceLabel(it)}</span>
                       <button type="button" class="qm-arrow" onclick={() => stepValue(it, 1)}>▶</button>
                     </div>
                   {:else if it.kind === "slider"}
                     {@const v = it.get()}
-                    <div class="flex w-72 items-center gap-2">
+                    <div class={["flex items-center gap-1.5", isSidebar ? "w-48" : "w-72 gap-2"]}>
                       <button type="button" class="qm-arrow" onclick={() => stepValue(it, -1)}>◀</button>
                       <div class="qm-bar" onpointerdown={(e) => sliderPointer(e, it)}>
                         <div class="qm-bar-fill" style:width="{((v - it.min) / (it.max - it.min)) * 100}%"></div>
                       </div>
                       <button type="button" class="qm-arrow" onclick={() => stepValue(it, 1)}>▶</button>
-                      <span class="w-11 text-right font-mono text-xs font-bold tabular-nums">{it.fmt ? it.fmt(v) : v.toFixed(2)}</span>
+                      <span class="w-10 text-right font-mono text-[11px] font-bold tabular-nums">{it.fmt ? it.fmt(v) : v.toFixed(2)}</span>
                     </div>
                   {:else}
                     <span class="text-xs font-bold text-white/50">Enter ↵</span>
@@ -764,23 +964,25 @@
         </div>
 
         <!-- Description of the selected setting -->
-        <div class="min-h-[58px] border-t border-white/10 bg-black/30 px-4 py-2.5">
+        <div class={["border-t border-white/10 bg-black/35", isSidebar ? "min-h-[50px] px-3 py-2" : "min-h-[58px] px-4 py-2.5"]}>
           {#if current}
-            <div class="text-xs font-extrabold uppercase tracking-wide text-accent-hi">{current.label}</div>
-            <div class="mt-0.5 text-xs leading-snug text-white/70">{current.hint}</div>
+            <div class="text-[11px] font-extrabold uppercase tracking-wide text-accent-hi">{current.label}</div>
+            <div class="mt-0.5 text-[11px] leading-snug text-white/70">{current.hint}</div>
           {/if}
         </div>
       </div>
     </div>
 
     <!-- Controls -->
-    <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-white/10 bg-black/40 px-4 py-2 text-[11px] text-white/55">
+    <div class={["flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-white/10 bg-black/45 text-white/55", isSidebar ? "px-2.5 py-1.5 text-[10px]" : "px-4 py-2 text-[11px]"]}>
       <span><kbd class="qm-kbd">↑</kbd><kbd class="qm-kbd">↓</kbd> elegir</span>
       <span><kbd class="qm-kbd">←</kbd><kbd class="qm-kbd">→</kbd> cambiar</span>
-      <span><kbd class="qm-kbd">Q</kbd><kbd class="qm-kbd">E</kbd> / <kbd class="qm-kbd">Tab</kbd> apartado</span>
-      <span><kbd class="qm-kbd">Enter</kbd> activar</span>
-      <span><kbd class="qm-kbd">Esc</kbd> / <kbd class="qm-kbd">{shortcutLabel}</kbd> cerrar</span>
-      <span class="text-white/35">· mando: cruceta, A, B, LB/RB</span>
+      <span><kbd class="qm-kbd">Q</kbd><kbd class="qm-kbd">E</kbd> apartado</span>
+      <span><kbd class="qm-kbd">V</kbd> vista</span>
+      <span><kbd class="qm-kbd">Esc</kbd> cerrar</span>
+      {#if !isSidebar}
+        <span class="text-white/35">· mando: cruceta, A, B, LB/RB</span>
+      {/if}
     </div>
   </div>
 </div>
@@ -791,6 +993,10 @@
     backdrop-filter: blur(3px);
     animation: qm-fade 0.16s ease-out;
   }
+  .qm-backdrop-side {
+    background: transparent;
+    backdrop-filter: none;
+  }
   .qm-panel {
     background: linear-gradient(160deg, rgb(14 20 34 / 0.96), rgb(5 7 12 / 0.97));
     border: 1px solid rgb(255 255 255 / 0.12);
@@ -798,6 +1004,53 @@
       0 30px 80px rgb(0 0 0 / 0.7),
       inset 0 1px 0 rgb(255 255 255 / 0.06);
     animation: qm-in 0.22s cubic-bezier(0.2, 0.9, 0.25, 1.1);
+  }
+  .qm-panel-side {
+    background: linear-gradient(180deg, rgb(10 15 26 / 0.9), rgb(5 7 12 / 0.93));
+    border-right: 1px solid rgb(255 255 255 / 0.14);
+    box-shadow:
+      14px 0 42px rgb(0 0 0 / 0.55),
+      inset -1px 0 0 rgb(255 255 255 / 0.05);
+    backdrop-filter: blur(12px);
+    animation: qm-slide-left 0.2s cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+  .qm-layout-btn {
+    border-radius: 0.45rem;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    background: rgb(255 255 255 / 0.06);
+    padding: 0.25rem 0.55rem;
+    font-size: 0.7rem;
+    font-weight: 800;
+    color: rgb(255 255 255 / 0.85);
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .qm-layout-btn:hover {
+    background: color-mix(in srgb, var(--color-accent, #2287ec) 30%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent, #2287ec) 65%, transparent);
+    color: white;
+  }
+  .qm-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.18rem;
+    border-radius: 0.45rem;
+    padding: 0.38rem 0.25rem;
+    border: 1px solid transparent;
+    color: rgb(255 255 255 / 0.65);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .qm-tab:hover {
+    background: rgb(255 255 255 / 0.07);
+    color: white;
+  }
+  .qm-tab-on {
+    background: color-mix(in srgb, var(--color-accent, #2287ec) 28%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent, #2287ec) 65%, transparent);
+    color: white;
   }
   .qm-close {
     border-radius: 0.5rem;
@@ -843,6 +1096,11 @@
     border: 1px solid transparent;
     cursor: default;
   }
+  .qm-row-compact {
+    gap: 0.55rem;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.55rem;
+  }
   .qm-row-on {
     background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent, #2287ec) 22%, transparent), rgb(255 255 255 / 0.03));
     border-color: color-mix(in srgb, var(--color-accent, #2287ec) 55%, transparent);
@@ -857,10 +1115,10 @@
     cursor: pointer;
   }
   .qm-pill {
-    min-width: 2.6rem;
+    min-width: 2.4rem;
     border-radius: 0.35rem;
-    padding: 0.2rem 0.5rem;
-    font-size: 0.72rem;
+    padding: 0.18rem 0.45rem;
+    font-size: 0.7rem;
     font-weight: 900;
     color: rgb(255 255 255 / 0.35);
     text-align: center;
@@ -873,10 +1131,10 @@
     background: #16a34a;
   }
   .qm-arrow {
-    width: 1.6rem;
-    height: 1.6rem;
+    width: 1.5rem;
+    height: 1.5rem;
     border-radius: 0.4rem;
-    font-size: 0.65rem;
+    font-size: 0.62rem;
     color: rgb(255 255 255 / 0.6);
     background: rgb(255 255 255 / 0.06);
     cursor: pointer;
@@ -902,12 +1160,12 @@
   }
   .qm-kbd {
     display: inline-block;
-    min-width: 1.3rem;
+    min-width: 1.25rem;
     margin: 0 1px;
     border-radius: 0.3rem;
     border: 1px solid rgb(255 255 255 / 0.2);
     background: rgb(255 255 255 / 0.07);
-    padding: 0 0.3rem;
+    padding: 0 0.28rem;
     text-align: center;
     font-family: ui-monospace, monospace;
     color: rgb(255 255 255 / 0.85);
@@ -921,6 +1179,12 @@
     from {
       opacity: 0;
       transform: scale(0.96) translateY(10px);
+    }
+  }
+  @keyframes qm-slide-left {
+    from {
+      opacity: 0;
+      transform: translateX(-100%);
     }
   }
   @keyframes qm-slide {

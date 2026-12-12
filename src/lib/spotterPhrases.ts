@@ -1,3 +1,4 @@
+import { VARIETY } from "./spotterVariety";
 export type EngineerPersonality = "wec_pro" | "motivator" | "strategist" | "streamer_hype" | string;
 
 export interface SpotterEventContext {
@@ -15,6 +16,16 @@ export interface SpotterEventContext {
   gained?: number;
   lost?: number;
   delta?: string;
+  wet?: number;
+  count?: number;
+  classLabel?: string;
+  eta?: number;
+  axle?: string;
+  reason?: string;
+  /** True only when live telemetry shows the driver actually needs to save fuel/VE. */
+  needsSave?: boolean;
+  /** True when the current car uses Virtual Energy (Hypercar/LMGT3). */
+  hasVe?: boolean;
 }
 
 export const EDITABLE_SPOTTER_EVENTS: { key: string; label: string; hint?: string }[] = [
@@ -38,8 +49,10 @@ export const EDITABLE_SPOTTER_EVENTS: { key: string; label: string; hint?: strin
   { key: "Defensa Rival", label: "Predicción de Defensa (Rival acercándose)", hint: "Variables: {driver}, {delta}, {laps}" },
   { key: "Sector Verde", label: "Sector Verde", hint: "Variables: {sector}" },
   { key: "Sector Purpura", label: "Sector Púrpura", hint: "Variables: {sector}" },
-  { key: "Posicion Ganada", label: "Posición Ganada", hint: "Variables: {place}" },
-  { key: "Posicion Perdida", label: "Posición Perdida", hint: "Variables: {place}" },
+  { key: "Posicion Ganada", label: "Posición Ganada (Adelantamiento)", hint: "Variables: {place}" },
+  { key: "Ganadas Incidente", label: "Posiciones Ganadas (Incidente / Múltiples)", hint: "Variables: {place}, {gained}" },
+  { key: "Posicion Perdida", label: "Posición Perdida (Duelo en pista)", hint: "Variables: {place}" },
+  { key: "Perdidas Por Fallo", label: "Posiciones Perdidas (Fallo / Múltiples)", hint: "Variables: {place}, {lost}" },
   { key: "Victoria", label: "Final: Victoria (P1)" },
   { key: "Podio", label: "Final: Podio (P2 / P3)", hint: "Variables: {place}" },
   { key: "Final Remontada", label: "Final: Enhorabuena / Remontada", hint: "Variables: {place}, {gained}" },
@@ -50,6 +63,17 @@ export const EDITABLE_SPOTTER_EVENTS: { key: string; label: string; hint?: strin
   { key: "Animo Remontada", label: "Ánimo: Remontada en marcha", hint: "Variables: {gained}, {place}" },
   { key: "Animo Tramo Final", label: "Ánimo: Empujón en tramo final de carrera" },
   { key: "Animo Stint Limpio", label: "Ánimo: Stint largo limpio sin errores", hint: "Variables: {laps}" },
+  { key: "Salida Limpia Ganando", label: "Vuelta 1: Salida limpia ganando puestos", hint: "Variables: {gained}, {place}" },
+  { key: "Salida Limpia Solida", label: "Vuelta 1: Salida limpia manteniendo puesto", hint: "Variables: {place}" },
+  { key: "Salida Caotica", label: "Vuelta 1: Salida caótica o con pérdida", hint: "Variables: {lost}, {place}" },
+  { key: "Duelo Rueda a Rueda", label: "Batalla larga rueda a rueda", hint: "Variables: {driver}" },
+  { key: "Batalla Ganada", label: "Batalla larga ganada (Adelantamiento trabajado)", hint: "Variables: {driver}, {place}" },
+  { key: "Cambiar a Lluvia", label: "Estrategia lluvia: entrar a montar lluvia", hint: "Variables: {wet}" },
+  { key: "Cambiar a Slicks", label: "Estrategia lluvia: entrar a montar slicks", hint: "Variables: {wet}" },
+  { key: "Trafico Rapido Detras", label: "Tráfico multicategoría: prototipos doblando detrás", hint: "Variables: {count}, {classLabel}, {eta}" },
+  { key: "Degradacion Desequilibrada", label: "Coaching: desgaste desigual delantero vs trasero", hint: "Variables: {axle}, {advice}" },
+  { key: "Ventana Parada", label: "Estrategia: pre-aviso de ventana de parada (2 vueltas)", hint: "Variables: {laps}, {reason}, {advice}" },
+  { key: "Bandera a Cuadros Lider", label: "Bandera a cuadros para el líder (aún te falta cruzar meta)" },
 ];
 
 type PhraseBank = Partial<Record<string, string[]>>;
@@ -152,12 +176,24 @@ const PHRASES: Record<string, PhraseBank> = {
       "Gran vuelta, nuevo mejor tiempo personal.",
     ],
     "Posicion Ganada": [
-      "Posición ganada, estás en P{place}. Consolida el hueco.",
-      "Buen adelantamiento, ya eres P{place}.",
+      "Enhorabuena, gran adelantamiento, ya estás en P{place}. Consolida el hueco.",
+      "Muy bien ejecutado, posición ganada, eres P{place}. Buen trabajo.",
+      "Limpio y decidido, subes a P{place}. Ahora mantén ritmo y abre margen.",
+    ],
+    "Ganadas Incidente": [
+      "Bien sorteado el lío de delante, ganas {gained} posiciones y subes a P{place}.",
+      "Gran reflejo evitando el incidente, avanzas {gained} puestos hasta P{place}. Mantén la calma.",
+      "Has aprovechado bien el incidente delante, {gained} posiciones arriba hasta P{place}. A consolidar.",
     ],
     "Posicion Perdida": [
-      "Posición perdida, bajas a P{place}. Mantén la calma y recupera ritmo.",
-      "Estás P{place}, no te precipites, vuelve a presionar.",
+      "Posición perdida, bajas a P{place}. Ánimo, mantén la calma y recupera ritmo.",
+      "Te han superado, estás P{place}. Sin nervios, quédate cerca y prepara la réplica.",
+      "Bajas a P{place}, buen duelo igualmente. Cabeza fría que tienes ritmo para devolvérsela.",
+    ],
+    "Perdidas Por Fallo": [
+      "Hemos perdido {lost} posiciones por ese fallo, estás en P{place}. Respira, borrón y cuenta nueva.",
+      "Error caro, bajas {lost} puestos hasta P{place}. Cabeza fría, limpia los neumáticos y a remontar.",
+      "Ánimo, han sido {lost} posiciones cedidas hasta P{place}. Queda carrera, vuelve a tu ritmo base.",
     ],
     "Daños Coche": [
       "Atención, detectamos daños en el coche. Evalúa el equilibrio en la siguiente curva.",
@@ -265,6 +301,50 @@ const PHRASES: Record<string, PhraseBank> = {
       "{laps} vueltas seguidas sin un solo fallo. Stint de libro, mantén el foco.",
       "Conducción muy madura, {laps} vueltas limpias consecutivas. Excelente trabajo en pista.",
     ],
+    "Salida Limpia Ganando": [
+      "Gran primera vuelta, limpia y {gained} posiciones ganadas hasta P{place}. Enhorabuena, ahora asienta tu ritmo.",
+      "Salida impecable, sin un toque y {gained} puestos arriba hasta P{place}. Buen trabajo.",
+    ],
+    "Salida Limpia Solida": [
+      "Primera vuelta limpia en P{place}, sin sustos ni toques. Ahora a coger ritmo de carrera.",
+      "Bien sobrevivida la primera vuelta en P{place}. Coche intacto, empieza tu carrera.",
+    ],
+    "Salida Caotica": [
+      "Vuelta uno complicada en P{place}, ánimo. Cabeza fría que queda toda la carrera para remontar.",
+      "Inicio difícil, estás P{place} tras ese lío inicial. Respira, asienta el coche y a recuperar.",
+    ],
+    "Duelo Rueda a Rueda": [
+      "Llevas una batalla muy intensa con {driver}. Respira, cuida la salida de curva y fuerza su error.",
+      "Duelo largo rueda a rueda con {driver}. Cabeza fría, elige bien dónde atacar o cerrar.",
+    ],
+    "Batalla Ganada": [
+      "Enhorabuena, qué batalla te has llevado contra {driver}, ya eres P{place}. Ahora abre hueco.",
+      "Duelo ganado frente a {driver}, P{place}. Muy trabajado, consolida ahora un segundo de margen.",
+    ],
+    "Cambiar a Lluvia": [
+      "La pista ya está al {wet} por ciento de agua y vas con secos. Te recomiendo entrar a montar gomas de lluvia.",
+      "Atención estrategia: pista al {wet} por ciento mojada. Es el momento de entrar a cambiar a neumáticos de lluvia.",
+    ],
+    "Cambiar a Slicks": [
+      "La pista ha bajado al {wet} por ciento de humedad y ya no llueve. Es ventana clara para entrar a slicks.",
+      "Estrategia: pista secándose al {wet} por ciento. Te recomiendo parar y montar neumáticos de seco.",
+    ],
+    "Trafico Rapido Detras": [
+      "Atención retrovisores, vienen {count} {classLabel} doblándote en {eta} segundos. Mantén tu trazada predecible.",
+      "Tráfico rápido por detrás: {count} {classLabel} a {eta} segundos, facilita el paso sin salirte de tu línea.",
+    ],
+    "Degradacion Desequilibrada": [
+      "Telemetría de gomas: estás cargando bastante más el eje {axle}. Te sugiero: {advice}.",
+      "Aviso de degradación en el eje {axle}. Para equilibrar el stint, {advice}.",
+    ],
+    "Ventana Parada": [
+      "Pre-aviso de estrategia: te quedan {laps} vueltas de {reason}. En breve toca parar; {advice}.",
+      "Se abre tu ventana de parada en {laps} vueltas por {reason}. Referencia de neumáticos: {advice}.",
+    ],
+    "Bandera a Cuadros Lider": [
+      "Bandera a cuadros para el líder. Mantén la concentración y completa esta vuelta hasta meta.",
+      "El líder ya ha terminado la carrera, aún te falta cruzar meta. Trae el coche limpio.",
+    ],
   },
 
   motivator: {
@@ -339,12 +419,24 @@ const PHRASES: Record<string, PhraseBank> = {
       "Brutal esa vuelta, nuevo récord personal.",
     ],
     "Posicion Ganada": [
-      "Qué adelantamiento, ya estás en P{place}. Ahora a abrir hueco.",
-      "Toma ya, P{place}. Sigue apretando que tienes ritmo de sobra.",
+      "Enhorabuena campeón, qué adelantamiento, ya estás en P{place}. Ahora a abrir hueco.",
+      "Toma ya, P{place}. Qué bien la has metido, sigue apretando que tienes ritmo de sobra.",
+      "Brutal esa maniobra, subes a P{place}. Estás volando hoy.",
+    ],
+    "Ganadas Incidente": [
+      "Qué manos para librar ese lío, ganas {gained} posiciones de golpe hasta P{place}.",
+      "A río revuelto, {gained} puestos arriba y ya eres P{place}. Bien vista esa escapada.",
+      "Has salido limpio del caos y subes {gained} posiciones hasta P{place}. Sigue concentrado.",
     ],
     "Posicion Perdida": [
-      "No pasa nada, estás P{place}. Cabeza fría que se la devuelves en dos vueltas.",
-      "Has cedido a P{place}, respira y vuelve a pegarte a su alerón.",
+      "No pasa nada campeón, estás P{place}. Cabeza fría que se la devuelves en dos vueltas.",
+      "Has cedido a P{place}, ánimo, respira y vuelve a pegarte a su alerón.",
+      "Bajas a P{place}, ni un segundo de duda. Tienes ritmo de sobra para recuperarla.",
+    ],
+    "Perdidas Por Fallo": [
+      "Ey, cabeza arriba, hemos perdido {lost} posiciones hasta P{place}, pero esto no se acaba aquí.",
+      "Un fallo lo tiene cualquiera, bajas {lost} puestos a P{place}. Respira hondo y empieza la remontada.",
+      "Borrón y cuenta nueva en P{place} tras ceder {lost} posiciones. Queda mucho, vamos a por ellos.",
     ],
     "Frenos Calientes": [
       "Ojo con los frenos, están a {temp} grados. Suaviza un punto la frenada.",
@@ -426,6 +518,46 @@ const PHRASES: Record<string, PhraseBank> = {
     "Animo Stint Limpio": [
       "{laps} vueltas seguidas sin un error, qué barbaridad de stint. Sigue así campeón.",
     ],
+    "Salida Limpia Ganando": [
+      "Menudo salidón campeón, {gained} posiciones arriba en la primera vuelta hasta P{place}. Enhorabuena, a por todas.",
+      "Primera vuelta de libro, sin un rasguño y {gained} puestos ganados hasta P{place}. Estás enchufadísimo.",
+    ],
+    "Salida Limpia Solida": [
+      "Qué bien aguantada la primera vuelta en P{place}, coche limpio. Ahora a apretar que tienes ritmo.",
+      "Primera vuelta superada sin sustos en P{place}. Cabeza alta y a cazar al de delante.",
+    ],
+    "Salida Caotica": [
+      "No pasa nada campeón, la vuelta uno siempre es una selva. Estás en P{place} y queda un mundo para remontar.",
+      "Ánimo tras ese caos inicial en P{place}. Respira hondo que ahora empieza tu remontada.",
+    ],
+    "Duelo Rueda a Rueda": [
+      "Qué peleón llevas con {driver}, aguanta firme que lo tienes contra las cuerdas.",
+      "Duelo precioso con {driver}, mantén la calma que esta batalla es tuya campeón.",
+    ],
+    "Batalla Ganada": [
+      "Toma ya, qué batalla le has ganado a {driver}, ya eres P{place}. Espectacular, ahora a escaparte.",
+      "Enhorabuena campeón, has doblado a {driver} tras un duelo brutal y subes a P{place}.",
+    ],
+    "Cambiar a Lluvia": [
+      "La pista ya está al {wet} por ciento de agua, campeón. Entra a montar lluvia antes de que se complique.",
+      "Demasiada agua para secos, {wet} por ciento de humedad. Vamos a boxes a por gomas de lluvia.",
+    ],
+    "Cambiar a Slicks": [
+      "Pista al {wet} por ciento y seca de lluvia, campeón. Hora de entrar y montar slicks para volar.",
+      "Ya es momento de secos, humedad al {wet} por ciento. Entra a cambiar y a marcar tiempazos.",
+    ],
+    "Trafico Rapido Detras": [
+      "Ojo en los espejos campeón, llegan {count} {classLabel} en {eta} segundos. Quédate firme en tu línea y sin sustos.",
+    ],
+    "Degradacion Desequilibrada": [
+      "Estás castigando más el eje {axle}, campeón. Para llegar fuerte al final del stint, {advice}.",
+    ],
+    "Ventana Parada": [
+      "Atento campeón, en {laps} vueltas abrimos parada por {reason}. De gomas: {advice}.",
+    ],
+    "Bandera a Cuadros Lider": [
+      "El líder acaba de cruzar meta, campeón. Últimos metros para ti, llévalo limpio hasta la bandera a cuadros.",
+    ],
   },
 
   strategist: {
@@ -440,6 +572,8 @@ const PHRASES: Record<string, PhraseBank> = {
     "Full Course Yellow": [
       "Full Course Yellow activo. Limitador a ochenta, ahorra energía virtual y revisa ventana de boxes.",
       "FCY en pista, momento clave para ahorrar consumo y valorar estrategia.",
+      "Full Course Yellow activo. Limitador a ochenta, cuida temperaturas y mantén la posición.",
+      "FCY en pista, limitador a ochenta y revisamos la ventana de parada.",
     ],
     "Bandera Azul": [
       "Bandera azul detrás. Cede en recta perdiendo las mínimas décimas posibles.",
@@ -492,6 +626,8 @@ const PHRASES: Record<string, PhraseBank> = {
     ],
     "Coche Delante Cerca": [
       "{driver} a {gap} segundos, aprovecha el rebufo para ahorrar energía y adelantar.",
+      "{driver} a {gap} segundos, buena ventana para preparar el adelantamiento.",
+      "Tienes a {driver} a {gap} segundos, busca tracción limpia en la salida para pasarlo.",
     ],
     "Presion Detras": [
       "{driver} detrás a {gap} segundos, protege la trazada óptima.",
@@ -537,6 +673,55 @@ const PHRASES: Record<string, PhraseBank> = {
     ],
     "Animo Stint Limpio": [
       "{laps} vueltas limpias consecutivas sin degradación extra. Stint muy eficiente.",
+    ],
+    "Posicion Ganada": [
+      "Adelantamiento completado con éxito, subes a P{place}. Buen trabajo, ahora estabiliza el delta.",
+      "Enhorabuena, posición ganada hasta P{place}. Consolida un segundo de margen para salir del rebufo.",
+    ],
+    "Ganadas Incidente": [
+      "Incidente delante aprovechado: ganancia neta de {gained} posiciones hasta P{place}. Recalculamos referencias.",
+      "Maniobra evasiva limpia, subes {gained} puestos hasta P{place}. Mantén ritmo objetivo y asegura el coche.",
+    ],
+    "Posicion Perdida": [
+      "Posición cedida a P{place}. Sin riesgo innecesario, recupera ritmo y evalúa oportunidad en el siguiente sector.",
+      "Bajas a P{place}, mantén la calma. El stint es largo y tu ritmo medio sigue siendo competitivo.",
+    ],
+    "Perdidas Por Fallo": [
+      "Error registrado: pérdida neta de {lost} posiciones hasta P{place}. Reestabiliza ritmo base, aún hay margen estratégico.",
+      "Has cedido {lost} puestos hasta P{place} en ese incidente. Cero precipitación, limpia gomas y reconstruimos el stint.",
+    ],
+    "Salida Limpia Ganando": [
+      "Primera vuelta óptima: ganancia neta de {gained} posiciones hasta P{place} sin incidencias. Ejecutamos plan base.",
+    ],
+    "Salida Limpia Solida": [
+      "Primera vuelta completada sin incidencias en P{place}. Estabilizamos temperaturas y ritmo objetivo.",
+    ],
+    "Salida Caotica": [
+      "Primera vuelta adversa, estás en P{place}. Sin precipitación, recalculamos estrategia con toda la carrera por delante.",
+    ],
+    "Duelo Rueda a Rueda": [
+      "Duelo sostenido con {driver}. Prioriza tracción a la salida para no sobrecalentar las traseras.",
+    ],
+    "Batalla Ganada": [
+      "Batalla resuelta a tu favor frente a {driver}, subes a P{place}. Abre un segundo de margen y estabiliza ritmo.",
+    ],
+    "Cambiar a Lluvia": [
+      "Cruce de ventana húmeda alcanzado: {wet} por ciento de agua en pista con secos. Entra en esta vuelta a montar lluvia.",
+    ],
+    "Cambiar a Slicks": [
+      "Cruce a seco confirmado: humedad al {wet} por ciento sin lluvia activa. Entra para montar slicks y ganar tiempo.",
+    ],
+    "Trafico Rapido Detras": [
+      "Tráfico multicategoría detrás: {count} {classLabel} con llegada estimada en {eta} segundos. Mantén trazada predecible.",
+    ],
+    "Degradacion Desequilibrada": [
+      "Desequilibrio térmico y de desgaste en el eje {axle}. Ajuste recomendado: {advice}.",
+    ],
+    "Ventana Parada": [
+      "Ventana de parada en {laps} vueltas por {reason}. Estado de neumáticos: {advice}.",
+    ],
+    "Bandera a Cuadros Lider": [
+      "Bandera a cuadros desplegada tras el líder. Completa esta vuelta sin incidentes para cerrar tu clasificación.",
     ],
   },
 
@@ -637,12 +822,24 @@ const PHRASES: Record<string, PhraseBank> = {
       "Has reventado tu mejor vuelta, sigue así que los dejas atrás.",
     ],
     "Posicion Ganada": [
-      "Vaya pasada le acabas de meter, ya eres P{place}. A abrir hueco.",
-      "Adelantamiento de libro, P{place}. Que aprendan cómo se pilota.",
+      "Vaya pasada le acabas de meter, enhorabuena, ya eres P{place}. A abrir hueco.",
+      "Adelantamiento de libro, P{place}. Que aprendan cómo se pilota, brutal.",
+      "Limpiando rivales uno a uno, ya estás en P{place}. Qué espectáculo.",
+    ],
+    "Ganadas Incidente": [
+      "Pero qué caos delante y tú pasando como un rayo, {gained} posiciones arriba hasta P{place}.",
+      "Has esquivado el apocalipsis y te llevas {gained} puestos gratis hasta P{place}. Qué reflejos.",
+      "Festival de adelantamientos por el incidente, subes {gained} posiciones hasta P{place}. A volar.",
     ],
     "Posicion Perdida": [
-      "Te la han colado, bajas a P{place}. Pégate a su trasero y devuélvesela ya.",
+      "Te la han colado, bajas a P{place}. Ánimo, pégate a su trasero y devuélvesela ya.",
       "Bajas a P{place}, no te calientes que en dos vueltas lo pasas por encima.",
+      "Se te ha colado, P{place}. Ni caso, aprieta dientes que le vas a pasar otra vez.",
+    ],
+    "Perdidas Por Fallo": [
+      "Uf, fallo gordo, nos cuesta {lost} posiciones hasta P{place}. Respira, que ahora empieza el modo remontada.",
+      "Ay, ese susto nos baja {lost} puestos a P{place}. Cero drama, sacude el polvo y a comérselos otra vez.",
+      "Hemos regalado {lost} posiciones hasta P{place}, pero queda carrera para dar espectáculo. Cabeza arriba.",
     ],
     "Daños Coche": [
       "Uf, golpe duro, tenemos daños en el coche. Mira si gira bien o toca pasar por boxes.",
@@ -737,10 +934,94 @@ const PHRASES: Record<string, PhraseBank> = {
     "Animo Stint Limpio": [
       "{laps} vueltas seguidas sin un solo fallo, hermano. Qué clase tienes conduciendo, sigue así.",
     ],
+    "Salida Limpia Ganando": [
+      "Pero qué salida te has marcado hermano, {gained} posiciones arriba en la vuelta uno hasta P{place}. Qué escándalo.",
+      "Vuelta uno de jefe absoluto, limpio y {gained} puestos ganados hasta P{place}. Enhorabuena crack.",
+    ],
+    "Salida Limpia Solida": [
+      "Has sobrevivido limpio a la vuelta uno en P{place}, crack. Coche entero, ahora empieza el show.",
+    ],
+    "Salida Caotica": [
+      "Uf, vaya emboscada en la vuelta uno, bajas a P{place}. Cero drama hermano, ahora toca modo remontada épica.",
+    ],
+    "Duelo Rueda a Rueda": [
+      "Qué barbaridad de pelea con {driver}, hermano. Esto es cine, aguanta y dale el hachazo.",
+    ],
+    "Batalla Ganada": [
+      "Batalla ganada contra {driver} y ya eres P{place}, crack. Qué espectáculo le acabas de dar, a volar.",
+    ],
+    "Cambiar a Lluvia": [
+      "Hermano, pista al {wet} por ciento de agua y vas con secos, esto es una piscina. Entra ya a poner lluvia.",
+    ],
+    "Cambiar a Slicks": [
+      "La pista ya está al {wet} por ciento y no llueve, crack. Entra a montar slicks que vas a volar.",
+    ],
+    "Trafico Rapido Detras": [
+      "Cuidado detrás hermano, viene tren de {count} {classLabel} volando en {eta} segundos. No te muevas raro que pasan solos.",
+    ],
+    "Degradacion Desequilibrada": [
+      "Hermano, te estás comiendo el eje {axle} mucho antes de tiempo. Hazme caso: {advice}.",
+    ],
+    "Ventana Parada": [
+      "Ojo crack, en {laps} vueltas toca parada por {reason}. Con las gomas: {advice}.",
+    ],
+    "Bandera a Cuadros Lider": [
+      "El líder ya cruzó meta, hermano, pero a ti todavía te falta pasar por la línea. No te relajes ni un segundo.",
+    ],
   },
 };
 
-const lastIndexByKey = new Map<string, number>();
+/** Lines not said yet, per personality and event: every line is used once before any repeats. */
+const bags = new Map<string, string[]>();
+/** The last line said for each event, so a refilled bag does not start with it. */
+const lastLine = new Map<string, string>();
+/** First words of the last few messages: two calls in a row never open the same way. */
+const recentOpenings: string[] = [];
+
+const opening = (line: string) =>
+  line
+    .toLowerCase()
+    .replace(/[^a-záéíóúñü ]/g, "")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(" ");
+
+/** Every placeholder of `line` has a value in `context` ({name} is handled apart). */
+function fillable(line: string, context?: SpotterEventContext): boolean {
+  for (const m of line.matchAll(/\{(\w+)\}/g)) {
+    const k = m[1];
+    if (k === "name") continue;
+    if (k === "place") {
+      if (!(context?.classPlace || context?.place)) return false;
+      continue;
+    }
+    const v = (context as Record<string, unknown> | undefined)?.[k];
+    if (v == null || v === "") return false;
+  }
+  return true;
+}
+
+/** Draws a line like a person would: no repeats until the pool is used, varied openings. */
+function draw(key: string, pool: string[], context?: SpotterEventContext): string | null {
+  const usable = pool.filter((l) => fillable(l, context));
+  if (!usable.length) return null;
+  let bag = (bags.get(key) ?? []).filter((l) => usable.includes(l));
+  if (!bag.length) {
+    bag = [...usable];
+    const last = lastLine.get(key);
+    if (bag.length > 1 && last) bag = bag.filter((l) => l !== last);
+  }
+  // Prefer a line whose opening was not used in the last messages.
+  const fresh = bag.filter((l) => !recentOpenings.includes(opening(l)));
+  const from = fresh.length ? fresh : bag;
+  const chosen = from[Math.floor(Math.random() * from.length)];
+  bags.set(key, bag.filter((l) => l !== chosen));
+  lastLine.set(key, chosen);
+  recentOpenings.push(opening(chosen));
+  if (recentOpenings.length > 4) recentOpenings.shift();
+  return chosen;
+}
 
 /** Returns all unique static (non-placeholder) phrases for a given personality so MDT-QWEN can pre-cache them all. */
 export function getStaticPhrasesForPersonality(
@@ -844,6 +1125,21 @@ const NAMED_EVENT_VARIANTS: Partial<Record<string, string[]>> = {
   ],
 };
 
+/**
+ * The name the radio calls the driver: the one set in Ajustes (as typed, it may be a nickname),
+ * else the first name of "Mi tarjeta", else of the game's driver name. Initials ("M Valiente")
+ * are skipped: "M" is not a name to call someone.
+ */
+export function driverCallName(configured?: string, cardName?: string, gameName?: string): string {
+  const own = configured?.trim();
+  if (own) return own;
+  for (const full of [cardName, gameName]) {
+    const first = full?.trim().split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, "") ?? "";
+    if (first.length >= 3) return first.charAt(0).toUpperCase() + first.slice(1);
+  }
+  return "";
+}
+
 function injectDriverNameNaturally(
   text: string,
   folder: string,
@@ -873,7 +1169,8 @@ function injectDriverNameNaturally(
     if (context?.delta) pick = pick.replace(/\{delta\}/g, context.delta);
     if (context?.laps) pick = pick.replace(/\{laps\}/g, context.laps);
     if (context?.gained != null) pick = pick.replace(/\{gained\}/g, String(context.gained));
-    return pick;
+    // A named line needing a value this call does not have: weave the name into the normal one.
+    if (!/\{\w+\}/.test(pick)) return pick;
   }
 
   // Otherwise weave the driver's name organically into the existing sentence
@@ -920,19 +1217,28 @@ export function pickSpotterPhrase(
   const builtInPool = p in PHRASES ? PHRASES[p]?.[folder] : undefined;
   const pool = (customPool && customPool.length > 0 ? customPool : null) ?? builtInPool ?? PHRASES.wec_pro?.[folder];
   let chosen = fallbackText;
-  if (pool && pool.length > 0) {
-    if (pool.length === 1) {
-      chosen = pool[0];
-    } else {
-      const key = `${p}::${folder}`;
-      const prev = lastIndexByKey.get(key) ?? -1;
-      let idx = Math.floor(Math.random() * pool.length);
-      if (idx === prev) {
-        idx = (idx + 1) % pool.length;
-      }
-      lastIndexByKey.set(key, idx);
-      chosen = pool[idx];
+  // The driver's own phrases stay as they wrote them; built-in ones get the shared variety too.
+  const custom = Boolean(customPool && customPool.length > 0);
+  let merged = custom ? (pool ?? []) : [...(pool ?? []), ...(VARIETY[folder] ?? [])];
+  // Telemetry-aware filtering ("think" before speaking): never tell the driver to save fuel/energy
+  // when they already have plenty, and never mention virtual energy in a car that doesn't use it.
+  if (!custom && merged.length > 1) {
+    const isSaveEvent =
+      folder === "Lift And Coast" ||
+      folder === "Combustible Bajo" ||
+      folder === "Energia Virtual Baja" ||
+      folder === "Box Esta Vuelta";
+    if (context?.needsSave === false && !isSaveEvent) {
+      const noSave = merged.filter((line) => !/ahorr|lift and coast|consumo/i.test(line));
+      if (noSave.length > 0) merged = noSave;
     }
+    if (context?.hasVe === false) {
+      const noVe = merged.filter((line) => !/energ[ií]a virtual/i.test(line));
+      if (noVe.length > 0) merged = noVe;
+    }
+  }
+  if (merged.length > 0) {
+    chosen = draw(`${p}::${folder}`, merged, context) ?? (fillable(fallbackText, context) ? fallbackText : merged[0]);
   }
   const pos = context?.classPlace || context?.place;
   if (pos) chosen = chosen.replace(/\{place\}/g, String(pos));
@@ -948,10 +1254,46 @@ export function pickSpotterPhrase(
   if (context?.gained != null) chosen = chosen.replace(/\{gained\}/g, String(context.gained));
   if (context?.lost != null) chosen = chosen.replace(/\{lost\}/g, String(context.lost));
   if (context?.delta) chosen = chosen.replace(/\{delta\}/g, context.delta);
+  if (context?.wet != null) chosen = chosen.replace(/\{wet\}/g, String(context.wet));
+  if (context?.count != null) chosen = chosen.replace(/\{count\}/g, String(context.count));
+  if (context?.classLabel) chosen = chosen.replace(/\{classLabel\}/g, context.classLabel);
+  if (context?.eta != null) chosen = chosen.replace(/\{eta\}/g, String(context.eta));
+  if (context?.axle) chosen = chosen.replace(/\{axle\}/g, context.axle);
+  if (context?.reason) chosen = chosen.replace(/\{reason\}/g, context.reason);
   if (driverName && driverName.trim()) {
-    chosen = injectDriverNameNaturally(chosen, folder, driverName, driverNameFrequency, context);
+    chosen = noPauseAroundName(injectDriverNameNaturally(chosen, folder, driverName, driverNameFrequency, context), driverName.trim());
   } else {
     chosen = chosen.replace(/\{name\}/g, "").replace(/\s{2,}/g, " ").trim();
   }
-  return chosen;
+  return singularOne(chosen);
+}
+
+/**
+ * The voice pauses at every comma: "Miguel, tienes a Brown" comes out as "Miguel... tienes a
+ * Brown". Without the commas next to the name it is said in one breath, like a person does.
+ */
+export function noPauseAroundName(text: string, name: string): string {
+  if (!name) return text;
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text
+    .replace(new RegExp(`([.!?]\\s+|^)${n}\\s*,\\s*`, "g"), (_m, lead: string) => `${lead}${name} `)
+    .replace(new RegExp(`\\s*,\\s*${n}(?=\\s*[.!?]|$)`, "g"), ` ${name}`)
+    .replace(new RegExp(`\\s*,\\s*${n}\\s*,\\s*`, "g"), ` ${name} `)
+    .replace(new RegExp(`${n}\\s*,\\s*`, "g"), `${name} `);
+}
+
+/** "1 posiciones" → "1 posición", "1 puestos ganados" → "1 puesto ganado" (templates say plural). */
+export function singularOne(text: string): string {
+  return text
+    .replace(/\bvienen 1\b/gi, (m) => (m[0] === "V" ? "Viene 1" : "viene 1"))
+    .replace(/\bllegan 1\b/gi, (m) => (m[0] === "L" ? "Llega 1" : "llega 1"))
+    .replace(/\bse acercan 1\b/gi, (m) => (m[0] === "S" ? "Se acerca 1" : "se acerca 1"))
+    .replace(/\btren de 1\b/gi, "1")
+    .replace(/\b1 posiciones\b/g, "1 posición")
+    .replace(/\b1 puestos (ganados|abajo|arriba|perdidos)\b/g, (_m, w: string) => `1 puesto ${w === "ganados" ? "ganado" : w === "perdidos" ? "perdido" : w}`)
+    .replace(/\b1 puestos\b/g, "1 puesto")
+    .replace(/\b1 segundos\b/g, "1 segundo")
+    .replace(/\b1 vueltas\b/g, "1 vuelta")
+    .replace(/\b1 paradas\b/g, "1 parada")
+    .replace(/\b1 minutos\b/g, "1 minuto");
 }

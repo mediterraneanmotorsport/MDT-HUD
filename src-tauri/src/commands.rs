@@ -960,8 +960,31 @@ fn resolve_official_discord_webhook() -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
-/// Sends a session report (text + optional PNG image) to Discord from the Rust backend
-/// so the official default webhook URL is never exposed to the frontend, config.json, or DevTools.
+static FX_DISCORD_LAST_SENT_SECS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn resolve_fx_discord_webhook() -> String {
+    if let Some(env_url) = option_env!("MDT_FX_DISCORD_WEBHOOK_URL") {
+        let trimmed = env_url.trim();
+        if trimmed.starts_with("https://") {
+            return trimmed.to_string();
+        }
+    }
+    const MASK: [u8; 12] = [0x6f, 0x2a, 0x91, 0x53, 0xc4, 0x18, 0x7e, 0x3b, 0xa5, 0x42, 0xd9, 0x0e];
+    const ENC: [u8; 121] = [
+        7, 94, 229, 35, 183, 34, 81, 20, 193, 43, 170, 109, 0, 88, 245, 125, 167, 119, 19, 20, 196,
+        50, 176, 33, 24, 79, 243, 59, 171, 119, 21, 72, 138, 115, 236, 54, 95, 19, 162, 97, 246,
+        42, 71, 10, 145, 116, 239, 63, 94, 18, 160, 103, 235, 86, 21, 75, 205, 17, 144, 74, 88, 72,
+        168, 16, 131, 117, 61, 11, 220, 112, 169, 121, 10, 24, 235, 102, 145, 71, 9, 121, 235, 46,
+        233, 103, 93, 73, 166, 24, 161, 115, 71, 115, 224, 122, 139, 100, 8, 115, 218, 4, 245, 92,
+        9, 74, 144, 24, 169, 116, 88, 109, 230, 4, 181, 74, 46, 67, 244, 27, 148, 122, 14,
+    ];
+    let bytes: Vec<u8> = ENC.iter().enumerate().map(|(i, b)| b ^ MASK[i % MASK.len()]).collect();
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+/// Sends a session report (text + optional PNG image) or FX preset to Discord from the Rust backend
+/// so default webhook URLs are never exposed to the frontend, config.json, or DevTools.
 #[tauri::command]
 pub async fn send_discord_webhook(
     custom_webhook: Option<String>,
@@ -969,20 +992,73 @@ pub async fn send_discord_webhook(
     content: String,
     image_png_base64: Option<String>,
     filename: Option<String>,
+    channel: Option<String>,
+    extra_file_name: Option<String>,
+    extra_file_text: Option<String>,
 ) -> CmdResult<()> {
+    let is_fx_channel = channel.as_deref() == Some("fx");
+    let using_default_fx = is_fx_channel
+        && !custom_webhook
+            .as_deref()
+            .map(|s| s.trim().starts_with("https://"))
+            .unwrap_or(false);
+
+    if is_fx_channel {
+        let lower = content.to_ascii_lowercase();
+        if content.len() > 1950
+            || !content.contains("\"mdtFxPreset\":1")
+            || !content.contains("\"values\":{")
+            || lower.contains("@everyone")
+            || lower.contains("@here")
+            || lower.contains("http://")
+            || lower.contains("https://")
+        {
+            return Err("Contenido de preset FX no válido o bloqueado por seguridad".into());
+        }
+        if using_default_fx {
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let prev = FX_DISCORD_LAST_SENT_SECS.load(std::sync::atomic::Ordering::Relaxed);
+            if now_secs.saturating_sub(prev) < 30 {
+                return Err("Espera 30 segundos antes de compartir otro preset FX".into());
+            }
+            FX_DISCORD_LAST_SENT_SECS.store(now_secs, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     let target = custom_webhook
         .map(|s| s.trim().to_string())
         .filter(|s| s.starts_with("https://"))
-        .unwrap_or_else(resolve_official_discord_webhook);
+        .unwrap_or_else(|| {
+            if is_fx_channel {
+                resolve_fx_discord_webhook()
+            } else {
+                resolve_official_discord_webhook()
+            }
+        });
 
     if !target.starts_with("https://") {
-        return Err("URL del webhook de Discord no configurada".into());
+        return Err(if is_fx_channel {
+            "Configura el Webhook de Discord para FX en el botón ⚙ del editor FX".into()
+        } else {
+            "URL del webhook de Discord no configurada".into()
+        });
     }
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+
+    let extra_attachment = match (
+        extra_file_name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        extra_file_text.filter(|s| !s.is_empty() && s.len() <= 512 * 1024),
+    ) {
+        (Some(name), Some(text)) => Some((name, text)),
+        _ => None,
+    };
 
     let resp = if let Some(b64) = image_png_base64.filter(|s| !s.is_empty()) {
         use base64::Engine;
@@ -995,11 +1071,13 @@ pub async fn send_discord_webhook(
         let payload_json = serde_json::json!({
             "username": username,
             "content": content,
+            "allowed_mentions": { "parse": [] },
         })
         .to_string();
 
         let boundary = "----MdtHudDiscordBoundary7MA4YWxkTrZu0gW";
-        let mut body: Vec<u8> = Vec::with_capacity(png_bytes.len() + payload_json.len() + 512);
+        let extra_len = extra_attachment.as_ref().map(|(_, t)| t.len() + 256).unwrap_or(0);
+        let mut body: Vec<u8> = Vec::with_capacity(png_bytes.len() + payload_json.len() + extra_len + 512);
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{payload_json}\r\n"
@@ -1013,7 +1091,19 @@ pub async fn send_discord_webhook(
             .as_bytes(),
         );
         body.extend_from_slice(&png_bytes);
-        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        body.extend_from_slice(b"\r\n");
+        if let Some((extra_name, extra_text)) = extra_attachment {
+            let safe_name = extra_name.replace(['"', '\r', '\n'], "_");
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"files[1]\"; filename=\"{safe_name}\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(extra_text.as_bytes());
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
         client
             .post(&target)
@@ -1026,6 +1116,7 @@ pub async fn send_discord_webhook(
         let payload_json = serde_json::json!({
             "username": username,
             "content": content,
+            "allowed_mentions": { "parse": [] },
         })
         .to_string();
         client
@@ -1043,6 +1134,167 @@ pub async fn send_discord_webhook(
         return Err(format!("Discord respondió error HTTP {}: {}", status.as_u16(), err_text.chars().take(200).collect::<String>()));
     }
     Ok(())
+}
+
+fn norm_match_tokens(s: &str) -> Vec<String> {
+    s.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .map(|w| w.to_string())
+        .collect()
+}
+
+/// Locates and reads the active LMU car setup (`.svm`) used in the current/finished session
+/// so it can be optionally attached alongside the Discord session summary.
+#[tauri::command]
+pub async fn read_active_lmu_setup(
+    state: State<'_, AppState>,
+    track: String,
+    car: String,
+) -> CmdResult<Option<(String, String)>> {
+    // 1. Try live LMU REST API to get the active setup filename if LMU is running
+    let mut live_setup_hint: Option<String> = None;
+    if let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(800))
+        .build()
+    {
+        if let Ok(resp) = client
+            .get("http://127.0.0.1:6397/rest/garage/UIScreen/CarSetupOverview")
+            .send()
+            .await
+        {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                for key in ["activeSetupName", "setupName", "currentSetup", "name"] {
+                    if let Some(s) = val
+                        .get("carSetup")
+                        .and_then(|cs| cs.get(key))
+                        .or_else(|| val.get(key))
+                        .and_then(|v| v.as_str())
+                    {
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            live_setup_hint = Some(trimmed.to_ascii_lowercase());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Resolve LMU UserData/player/Settings directory
+    let mut game_dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(d) = state
+        .shared
+        .game_dir
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        game_dirs.push(d);
+    }
+    game_dirs.push(std::path::PathBuf::from(
+        r"C:\Program Files (x86)\Steam\steamapps\common\Le Mans Ultimate",
+    ));
+    game_dirs.push(std::path::PathBuf::from(
+        r"D:\SteamLibrary\steamapps\common\Le Mans Ultimate",
+    ));
+
+    let settings_dir = game_dirs
+        .into_iter()
+        .map(|d| d.join("UserData").join("player").join("Settings"))
+        .find(|p| p.is_dir());
+    let Some(settings_dir) = settings_dir else {
+        return Ok(None);
+    };
+
+    let track_tokens = norm_match_tokens(&track);
+    let car_tokens = norm_match_tokens(&car);
+    let mut best: Option<(i64, u64, std::path::PathBuf)> = None;
+
+    let mut stack = vec![settings_dir];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("svm"))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.len() == 0 || meta.len() > 256 * 1024 {
+                continue;
+            }
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let fname_low = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let parent_low = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            let mut score: i64 = 0;
+            if let Some(ref hint) = live_setup_hint {
+                let stem = fname_low.trim_end_matches(".svm");
+                if fname_low == *hint || stem == hint.trim_end_matches(".svm") {
+                    score += 1000;
+                }
+            }
+            let track_hits = track_tokens.iter().filter(|t| parent_low.contains(t.as_str())).count() as i64;
+            score += track_hits * 60;
+            let car_name_hits = car_tokens.iter().filter(|t| fname_low.contains(t.as_str())).count() as i64;
+            score += car_name_hits * 40;
+
+            if score > 0 {
+                if let Ok(head) = std::fs::read(&path) {
+                    let head_str = String::from_utf8_lossy(&head[..head.len().min(600)]).to_ascii_lowercase();
+                    let head_hits = car_tokens.iter().filter(|t| head_str.contains(t.as_str())).count() as i64;
+                    score += head_hits * 50;
+                }
+            }
+
+            let better = match &best {
+                None => true,
+                Some((bs, bt, _)) => score > *bs || (score == *bs && mtime > *bt),
+            };
+            if better {
+                best = Some((score, mtime, path));
+            }
+        }
+    }
+
+    let Some((score, _, path)) = best else {
+        return Ok(None);
+    };
+    if score <= 0 && live_setup_hint.is_none() {
+        return Ok(None);
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("setup.svm")
+        .to_string();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("Error leyendo setup: {e}"))?;
+    Ok(Some((name, text)))
 }
 
 // =========================================================================
@@ -1365,7 +1617,9 @@ pub async fn synthesize_onnx_tts(
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         }
 
         let mut child = cmd.spawn().map_err(|e| format!("Error iniciando piper: {e}"))?;
@@ -1787,6 +2041,9 @@ pub async fn listen_voice_command(
             for (whisper_cli, whisper_model) in whispers {
                 let Some(ref wav_path) = tmp_wav else { break };
                 let whisper_model = small.clone().unwrap_or(whisper_model);
+                let whisper_threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8) / 2)
+                    .clamp(2, 4)
+                    .to_string();
                 let mut cmd = Command::new(&whisper_cli);
                 cmd.args([
                     "-m",
@@ -1799,11 +2056,14 @@ pub async fn listen_voice_command(
                     "-nt",
                     "-np",
                     "-t",
-                    "8",
+                    &whisper_threads,
                     "--prompt",
-                    "Ingeniero de pista de simracing en español: neumáticos, gasolina, energía virtual, boxes, vuelta rápida, posición, líder, frenos, lluvia, daños, sanciones, ritmo.",
+                    // ASCII only: Windows hands the argument to whisper-cli in the ANSI code page, the
+                    // accented letters arrived as invalid UTF-8 and came back in the text ("neum\u{fffd}ticos").
+                    "Ingeniero de pista de simracing: neumaticos, gomas, gasolina, energia virtual, boxes, vuelta rapida, posicion, lider, frenos, lluvia, danos, sanciones, ritmo, limites de pista.",
                 ])
-                .creation_flags(0x0800_0000);
+                // Below-normal priority + capped threads so Whisper never steals CPU frames from LMU.
+                .creation_flags(0x0800_0000 | 0x0000_4000);
                 if let Some(parent) = whisper_cli.parent() {
                     cmd.current_dir(parent);
                 }
@@ -3142,6 +3402,36 @@ pub fn update_native_fx(
     params: crate::fx_engine::NativeFxParams,
 ) {
     state.fx.update_params(params);
+}
+
+/// One radio exchange (what the driver said, how MDT IA read it, the answer) appended to
+/// %APPDATA%\MDT-HUD\RadioLog\radio_<day>.log, to find the questions it does not understand.
+/// Keeps the last 15 days.
+#[tauri::command]
+pub fn radio_log_append(state: State<'_, AppState>, day: String, line: String) {
+    use std::io::Write;
+    let day: String = day.chars().filter(|c| c.is_ascii_digit() || *c == '-').take(10).collect();
+    if day.is_empty() {
+        return;
+    }
+    let dir = state.data_dir.join("RadioLog");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join(format!("radio_{day}.log"));
+    let new_file = !path.exists();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", line.replace(['\r', '\n'], " "));
+    }
+    if new_file {
+        let mut logs: Vec<_> = std::fs::read_dir(&dir)
+            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect())
+            .unwrap_or_default();
+        logs.sort();
+        while logs.len() > 15 {
+            let _ = std::fs::remove_file(logs.remove(0));
+        }
+    }
 }
 
 /// FX ON/OFF from a wheel button, the voice or a menu: reaches the engine even while the overlay is hidden.

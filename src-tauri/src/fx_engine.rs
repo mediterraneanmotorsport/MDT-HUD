@@ -4715,6 +4715,87 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 println!("\nSIN EFECTO VISIBLE ({}): {}", dead.len(), dead.join(", "));
             }
         }
+
+        /// Renders a real screenshot through the FX shader with a set of values, to compare
+        /// presets against reference onboards. MDT_FX_IN = RGBA PNG, MDT_FX_PARAMS = lines
+        /// "shader_field=value", MDT_FX_OUT = PNG written. Run with --ignored.
+        #[test]
+        #[ignore]
+        fn fx_preview_on_a_screenshot() {
+            let (Ok(inp), Ok(params), Ok(outp)) = (std::env::var("MDT_FX_IN"), std::env::var("MDT_FX_PARAMS"), std::env::var("MDT_FX_OUT")) else {
+                return;
+            };
+            let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&inp).unwrap()));
+            let mut reader = dec.read_info().unwrap();
+            let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut buf).unwrap();
+            assert_eq!(info.color_type, png::ColorType::Rgba, "PNG must be RGBA");
+            let (w, h) = (info.width, info.height);
+            let px = &buf[..(w * h * 4) as usize];
+            unsafe {
+                let mut dev = None; let mut ctx = None;
+                D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, windows::Win32::Foundation::HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)).unwrap();
+                let (dev, ctx): (ID3D11Device, ID3D11DeviceContext) = (dev.unwrap(), ctx.unwrap());
+                let vs_b = compile_shader(s!("VSMain"), s!("vs_5_0")).unwrap();
+                let ps_b = compile_shader(s!("PSMain"), s!("ps_5_0")).unwrap();
+                let mut vs = None; dev.CreateVertexShader(&vs_b, None, Some(&mut vs)).unwrap();
+                let mut ps = None; dev.CreatePixelShader(&ps_b, None, Some(&mut ps)).unwrap();
+                let desc = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R8G8B8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
+                let init = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr() as *const c_void, SysMemPitch: w * 4, SysMemSlicePitch: 0 };
+                let mut t = None; dev.CreateTexture2D(&desc, Some(&init), Some(&mut t)).unwrap();
+                let mut src = None; dev.CreateShaderResourceView(&t.unwrap(), None, Some(&mut src)).unwrap(); let src = src.unwrap();
+                let lut: Vec<u8> = (0..8).flat_map(|i| [((i & 1) * 255) as u8, (((i >> 1) & 1) * 255) as u8, (((i >> 2) & 1) * 255) as u8, 255]).collect();
+                let d3 = D3D11_TEXTURE3D_DESC { Width: 2, Height: 2, Depth: 2, MipLevels: 1, Format: DXGI_FORMAT_R8G8B8A8_UNORM, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
+                let li = D3D11_SUBRESOURCE_DATA { pSysMem: lut.as_ptr() as *const c_void, SysMemPitch: 8, SysMemSlicePitch: 16 };
+                let mut t3 = None; dev.CreateTexture3D(&d3, Some(&li), Some(&mut t3)).unwrap();
+                let mut lut_srv = None; dev.CreateShaderResourceView(&t3.unwrap(), None, Some(&mut lut_srv)).unwrap();
+                let sd = D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: f32::MAX, ..Default::default() };
+                let mut samp = None; dev.CreateSamplerState(&sd, Some(&mut samp)).unwrap();
+                let rd = D3D11_TEXTURE2D_DESC { BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..desc };
+                let mut rt = None; dev.CreateTexture2D(&rd, None, Some(&mut rt)).unwrap(); let rt = rt.unwrap();
+                let mut rtv = None; dev.CreateRenderTargetView(&rt, None, Some(&mut rtv)).unwrap();
+                let sdsc = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..rd };
+                let mut stg = None; dev.CreateTexture2D(&sdsc, None, Some(&mut stg)).unwrap(); let stg = stg.unwrap();
+                let nfl = std::mem::size_of::<FxCBuffer>() / 4;
+                let cbd = D3D11_BUFFER_DESC { ByteWidth: (nfl * 4) as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
+                let mut cb = None; dev.CreateBuffer(&cbd, None, Some(&mut cb)).unwrap(); let cb = cb.unwrap();
+                let mut vals = vec![0f32; nfl];
+                vals[0] = w as f32; vals[1] = h as f32;
+                for (k, v) in [("time_sec", 5.0), ("contrast", 1.0), ("saturation", 1.0), ("brightness", 1.0), ("gamma", 1.0), ("gain", 1.0), ("sepia_r", 1.0), ("sepia_g", 1.0), ("sepia_b", 1.0), ("color_space_strength", 1.0), ("dof_focus", 0.5), ("track_temp", 30.0), ("auto_ev_smooth", 1.0)] {
+                    vals[slot(k)] = v;
+                }
+                for line in std::fs::read_to_string(&params).unwrap().lines() {
+                    if let Some((k, v)) = line.split_once('=') {
+                        if FIELDS.contains(&k.trim()) {
+                            vals[slot(k.trim())] = v.trim().parse().unwrap();
+                        }
+                    }
+                }
+                ctx.UpdateSubresource(&cb, 0, None, vals.as_ptr() as *const c_void, 0, 0);
+                ctx.OMSetRenderTargets(Some(&[rtv.clone()]), None);
+                ctx.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: w as f32, Height: h as f32, MaxDepth: 1.0, ..Default::default() }]));
+                ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                ctx.VSSetShader(vs.as_ref(), None);
+                ctx.PSSetShader(ps.as_ref(), None);
+                ctx.PSSetConstantBuffers(0, Some(&[Some(cb.clone())]));
+                ctx.PSSetSamplers(0, Some(&[samp.clone()]));
+                ctx.PSSetShaderResources(0, Some(&[Some(src.clone()), lut_srv.clone(), Some(src.clone()), Some(src.clone()), Some(src.clone()), Some(src.clone()), Some(src.clone())]));
+                ctx.Draw(3, 0);
+                ctx.CopyResource(&stg, &rt);
+                let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+                ctx.Map(&stg, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+                let mut out = vec![0u8; (w * h * 4) as usize];
+                for y in 0..h as usize {
+                    std::ptr::copy_nonoverlapping((m.pData as *const u8).add(y * m.RowPitch as usize), out.as_mut_ptr().add(y * w as usize * 4), w as usize * 4);
+                }
+                ctx.Unmap(&stg, 0);
+                let f = std::fs::File::create(&outp).unwrap();
+                let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header().unwrap().write_image_data(&out).unwrap();
+            }
+        }
     }
 
 }

@@ -4,6 +4,7 @@ import { renderSessionSummaryBlob, renderSessionSummaryGif } from "./exportSessi
 import { config } from "./config.svelte";
 import type { LapRecord, SessionSummary } from "./types";
 import { dateTime, lapTime } from "./format";
+import { formatMdtSetupFilename } from "./setupName";
 
 export interface DiscordPostResult {
   ok: boolean;
@@ -49,12 +50,24 @@ export async function sendSessionToDiscord(
     const carName = session.car?.trim() || session.vehicleName || "Coche";
     const carClass = session.carClass || "LMU";
 
+    let setupAttachment: [string, string] | null = null;
+    if (isNativeTauri() && config.value.discord?.includeSetup) {
+      const rawSetup = await invoke<[string, string] | null>("read_active_lmu_setup", {
+        track: trackName,
+        car: carName,
+      }).catch(() => null);
+      if (rawSetup && rawSetup[1]) {
+        setupAttachment = [formatMdtSetupFilename(carName, trackName, driverName), rawSetup[1]];
+      }
+    }
+
     const content =
       `🏁 **Sesión Finalizada · MDT-HUD Telemetría Oficial**\n` +
       `👤 **Piloto:** **${driverName}**\n` +
       `📍 **Circuito:** ${trackName}\n` +
       `🏎️ **Coche:** ${carName} (${carClass})\n` +
       `⏱️ **Mejor Vuelta:** \`${bestStr}\` · **Vueltas completadas:** ${laps.length} (${cleanLaps.length} válidas)\n` +
+      (setupAttachment ? `🔧 **Setup adjunto:** \`${setupAttachment[0]}\`\n` : "") +
       `📅 **Fecha:** ${dateTime(session.startedAt)}`;
 
     const botName = config.value.discord?.botName?.trim() || DEFAULT_BOT_NAME;
@@ -83,6 +96,8 @@ export async function sendSessionToDiscord(
         content,
         imagePngBase64,
         filename,
+        extraFileName: setupAttachment ? setupAttachment[0] : null,
+        extraFileText: setupAttachment ? setupAttachment[1] : null,
       });
       return { ok: true };
     }

@@ -4,10 +4,21 @@ export type Source = "none" | "lmu" | "demo";
 export type SessionKind = "unknown" | "testDay" | "practice" | "qualifying" | "warmup" | "race";
 
 export interface Penalty {
-  kind: "stopGo" | "driveThrough" | "other";
-  /** Stationary time for a stop/go, 0 otherwise. */
+  kind: "stopGo" | "driveThrough" | "timePenalty" | "other";
+  /** Stationary time for a stop/go, seconds added for a time penalty, 0 otherwise. */
   seconds: number;
   reason: string;
+}
+
+/** A race control message for the player, from LMU's trace log (see lmu/penalties.rs). */
+export interface RaceControlMsg {
+  seq: number;
+  kind: "giveBackPlaces" | "tlEvaluating" | "tlState" | "tlClear" | "trackLimitsWarning" | "penalty";
+  /** Places to give back, advantage points (tlState/tlClear), or penalty seconds. */
+  value: number;
+  reason: string;
+  /** For penalties: "timePenalty", "driveThrough", "stopGo". */
+  detail: string;
 }
 
 export interface Weather {
@@ -250,6 +261,7 @@ export interface Snapshot {
   timing: Timing;
   strategy: Strategy;
   focusedSlot?: number | null;
+  raceControl?: RaceControlMsg[];
 }
 
 export interface Status {

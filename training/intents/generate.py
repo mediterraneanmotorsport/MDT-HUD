@@ -41,6 +41,17 @@ def rival(rng: random.Random) -> str:
 
 # Speech-to-text slips heard with engine noise.
 SWAPS = [("v", "b"), ("b", "v"), ("ll", "y"), ("y", "ll"), ("c", "s"), ("z", "s"), ("h", "")]
+# Whole words as Whisper heard them in real radio logs (engine noise, accent, a short word glued on).
+WORD_ERRORS = {
+    "neumaticos": ["llamaticos", "neumatico", "newmaticos", "neumaticas", "numaticos"],
+    "sancion": ["insancion", "desancion", "sanciones", "sansion"],
+    "gomas": ["bomas", "gomitas"],
+    "boxes": ["boxe", "bosses", "box"],
+    "gasolina": ["gasolin", "la solina"],
+    "energia": ["enerjia", "energa"],
+    "vueltas": ["vuelta", "buelta"],
+    "limites": ["limite", "limits"],
+}
 
 
 def noisy(q: str, rng: random.Random) -> str:
@@ -58,6 +69,10 @@ def noisy(q: str, rng: random.Random) -> str:
             words[i] = words[i].replace(a, b, 1)
     elif r < 0.36:  # filler
         words.insert(rng.randrange(len(words) + 1), rng.choice(["eh", "em", "esto", "o sea"]))
+    if rng.random() < 0.15:  # a known word misheard as a whole
+        for i, w in enumerate(words):
+            if w in WORD_ERRORS and rng.random() < 0.6:
+                words[i] = rng.choice(WORD_ERRORS[w])
     if rng.random() < 0.05:  # stutter
         i = rng.randrange(len(words))
         words.insert(i, words[i])

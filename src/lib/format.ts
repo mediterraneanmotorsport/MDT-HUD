@@ -139,17 +139,66 @@ export function classColor(cls: string): string {
   return "#8b8d98";
 }
 
+/** LMU's penalty reasons in Spanish ("Speeding In Pitlane" → "exceso de velocidad en el pit lane"). */
+export function penaltyReasonEs(reason: string): string {
+  const r = reason.trim().toLowerCase();
+  const known: Record<string, string> = {
+    "speeding in pitlane": "exceso de velocidad en el pit lane",
+    speeding: "exceso de velocidad",
+    "track limits": "límites de pista",
+    "illegal pass": "adelantamiento ilegal",
+    "exiting pits under red": "salir de boxes en rojo",
+    "ignored blue flags": "ignorar banderas azules",
+    "ignoring blue flags": "ignorar banderas azules",
+    "passing under yellow": "adelantar con amarilla",
+    "passing on formation lap": "adelantar en la vuelta de formación",
+    "pit entry line crossing": "pisar la línea de entrada a boxes",
+    "pit exit line crossing": "pisar la línea de salida de boxes",
+    "crossing pit lane line": "pisar la línea del pit lane",
+    "false start": "salida anticipada",
+    "jump start": "salida anticipada",
+    "avoidable contact": "contacto evitable",
+    "unsafe release": "salida insegura de boxes",
+    "speeding under full course yellow": "exceso de velocidad con full course yellow",
+    "fcy speeding": "exceso de velocidad con full course yellow",
+  };
+  return known[r] ?? reason.trim();
+}
+
+/** "un drive-through", "un stop and go de 10 segundos", "20 segundos de penalización". */
+export function penaltyKindEs(kind: string, seconds: number): string {
+  if (kind === "driveThrough") return "un drive-through";
+  if (kind === "stopGo") return `un stop and go${seconds > 0 ? ` de ${Math.round(seconds)} segundos` : ""}`;
+  if (kind === "timePenalty") return `${Math.round(seconds)} segundos de penalización`;
+  return "una sanción";
+}
+
 /** Short badge text for a car's next penalty: "S/G 10s", "DT", "PEN"; "+1" when more are waiting. */
 export function penaltyBadge(v: Vehicle): string {
   const p = v.penalties[0];
-  const head = !p ? "PEN" : p.kind === "stopGo" ? `S/G${p.seconds > 0 ? ` ${p.seconds}s` : ""}` : p.kind === "driveThrough" ? "DT" : "PEN";
+  const head = !p
+    ? "PEN"
+    : p.kind === "stopGo"
+      ? `S/G${p.seconds > 0 ? ` ${p.seconds}s` : ""}`
+      : p.kind === "driveThrough"
+        ? "DT"
+        : p.kind === "timePenalty"
+          ? `+${p.seconds}s`
+          : "PEN";
   return v.numPenalties > 1 ? `${head} +${v.numPenalties - 1}` : head;
 }
 
 /** Full description of one penalty, e.g. "Stop/Go 10s: Speeding In Pitlane". */
 export function penaltyText(p: Penalty): string {
-  const kind = p.kind === "stopGo" ? `Stop/Go${p.seconds > 0 ? ` ${p.seconds}s` : ""}` : p.kind === "driveThrough" ? "Drive-through" : "Penalty";
-  return p.reason ? `${kind}: ${p.reason}` : kind;
+  const kind =
+    p.kind === "stopGo"
+      ? `Stop & Go${p.seconds > 0 ? ` ${p.seconds}s` : ""}`
+      : p.kind === "driveThrough"
+        ? "Drive-through"
+        : p.kind === "timePenalty"
+          ? `+${p.seconds} s`
+          : "Sanción";
+  return p.reason ? `${kind}: ${penaltyReasonEs(p.reason)}` : kind;
 }
 
 /** Tooltip listing every unserved penalty, oldest first. */

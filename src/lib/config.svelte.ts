@@ -113,7 +113,18 @@ export const DEFAULT_ANIMATIONS: HudAnimationsConfig = {
   electronicsPopupAnim: true,
 };
 
-export type OnboardFxPresetId = "onboard_master" | "imsa_onboard" | "onboard_real" | "clean" | "f1_tcam" | "wec_film" | "kodak_2383" | "helmet_gopro" | "night_hdr" | "vhs_90s" | "custom";
+export type OnboardFxPresetId =
+  | "onboard_master"
+  | "imsa_onboard"
+  | "onboard_real"
+  | "gt3_cockpit"
+  | "hypercar_tv"
+  | "hypercar_low"
+  | "lemans_dusk"
+  | "clean"
+  | "f1_tcam"
+  | "helmet_gopro"
+  | "custom";
 
 export interface OnboardFxConfig {
   enabled: boolean;
@@ -278,6 +289,15 @@ export interface OnboardFxConfig {
   /** Sections switched OFF in FX Studio: section id -> the values to restore when switched ON
    *  (while OFF those fields hold their neutral value, so the engine skips their GPU passes). */
   sectionOff?: Record<string, Record<string, number | boolean>>;
+  /** Editor FX acoplado al lateral izquierdo tipo NVIDIA (true por defecto) o ventana flotante. */
+  editorDocked?: boolean;
+  /** Cambiar automáticamente de preset FX según Día / Noche / Lluvia en LMU. */
+  autoConditionEnabled?: boolean;
+  dayPreset?: string;
+  nightPreset?: string;
+  rainPreset?: string;
+  /** Webhook de Discord dedicado solo a compartir ajustes gráficos FX (separado del de telemetría). */
+  discordWebhookUrl?: string;
 }
 
 export interface UserFxPreset {
@@ -370,7 +390,7 @@ export const CLEAN_FX_SLIDERS: Partial<Omit<OnboardFxConfig, "enabled" | "onlyOn
 
 export const DEFAULT_ONBOARD_FX: OnboardFxConfig = {
   enabled: false,
-  preset: "wec_film",
+  preset: "onboard_master",
   onlyOnTrack: true,
   contrast: 1.08,
   saturation: 1.06,
@@ -564,35 +584,6 @@ export const ONBOARD_FX_PRESETS: Record<
       lumenSkyBounce: 0.16,
     },
   },
-  wec_film: {
-    name: "WEC Le Mans Film",
-    desc: "LUT cinematográfico cálido, ACES Filmic, CAS Sharpening 45% y Speed Blur sutil.",
-    values: {
-      contrast: 1.08,
-      saturation: 1.06,
-      vibrance: 0.22,
-      brightness: 1.0,
-      exposure: 0.04,
-      warmth: 6,
-      tint: 0,
-      acesTonemap: 0.35,
-      casSharpen: 0.45,
-      chromaticAberration: 0.14,
-      speedBlur: 0.28,
-      vignette: 0.32,
-      speedVignette: true,
-      visorFrame: false,
-      visorDirt: 0.12,
-      filmGrain: 0.08,
-      scanlines: 0,
-      rainDrops: true,
-      recBadge: false,
-      gForceVignette: true,
-      cameraShake: true,
-      lutStrength: 0.65,
-      lutPreset: 1,
-    },
-  },
   f1_tcam: {
     name: "F1 T-Cam Broadcast",
     desc: "Nitidez CAS alta (65%), LUT TV frío técnico, aberración gran angular y REC.",
@@ -620,35 +611,6 @@ export const ONBOARD_FX_PRESETS: Record<
       cameraShake: true,
       lutStrength: 0.7,
       lutPreset: 2,
-    },
-  },
-  kodak_2383: {
-    name: "Kodak 2383 Cinema",
-    desc: "Sombras azul petróleo + luces doradas de película 35mm, grano fino y ACES.",
-    values: {
-      contrast: 1.1,
-      saturation: 1.04,
-      vibrance: 0.15,
-      brightness: 0.99,
-      exposure: 0.05,
-      warmth: 5,
-      tint: -2,
-      acesTonemap: 0.5,
-      casSharpen: 0.35,
-      chromaticAberration: 0.12,
-      speedBlur: 0.2,
-      vignette: 0.38,
-      speedVignette: true,
-      visorFrame: false,
-      visorDirt: 0.1,
-      filmGrain: 0.14,
-      scanlines: 0,
-      rainDrops: true,
-      recBadge: false,
-      gForceVignette: true,
-      cameraShake: true,
-      lutStrength: 0.85,
-      lutPreset: 3,
     },
   },
   helmet_gopro: {
@@ -680,62 +642,167 @@ export const ONBOARD_FX_PRESETS: Record<
       lutPreset: 4,
     },
   },
-  night_hdr: {
-    name: "Noche HDR Resistencia",
-    desc: "Negros profundos, realce de faros/pilotos traseros y CAS Sharpening nocturno.",
+  // ---- Calibrated against official onboards vs LMU screenshots (2026-12-10). Measured: real
+  // onboards keep the cockpit almost black (luma ~0.06 vs ~0.2-0.35 in LMU), expose for the
+  // outside (sky clips to white, track brighter), grass olive-yellow instead of LMU's cyan-green.
+  gt3_cockpit: {
+    name: "📹 GT3 Cámara de Habitáculo (Spa)",
+    desc: "Como la GoPro del habitáculo de un GT3: gran angular, interior oscuro, exterior luminoso con el cielo quemado, hierba oliva y tono algo cálido.",
     values: {
-      contrast: 1.18,
-      saturation: 1.08,
-      vibrance: 0.2,
-      brightness: 0.96,
-      exposure: 0.06,
-      warmth: -10,
+      // Tuned with the real shader on LMU screenshots against a Ferrari 296 GT3 cockpit cam at Spa:
+      // track ~0.70 luma (real 0.73), sky clipped, grass olive (b-r -0.19), cockpit 0.15 (LMU 0.36).
+      exposure: 0.45,
+      contrast: 1.28,
+      lrBlackLevel: 0.12,
+      lift: -0.1,
+      gamma: 0.82,
+      saturation: 0.8,
+      vibrance: 0.0,
+      warmth: 2,
       tint: 0,
-      acesTonemap: 0.4,
-      casSharpen: 0.5,
-      chromaticAberration: 0.16,
-      speedBlur: 0.25,
-      vignette: 0.4,
-      speedVignette: true,
-      visorFrame: false,
-      visorDirt: 0.14,
-      filmGrain: 0.1,
-      scanlines: 0,
-      rainDrops: true,
-      recBadge: false,
-      gForceVignette: true,
+      grassRealism: 0.7,
+      lrGreenSat: -0.35,
+      lrBlueSat: -0.25,
+      lrYellowSat: 0.08,
+      skyRealism: 0.6,
+      highlightRolloff: 0.0,
+      agxTonemap: 0.0,
+      casSharpen: 0.28,
+      broadcastSensor: 0.45,
+      deband: 0.5,
+      lensDistortion: 0.48,
+      chromaticAberration: 0.12,
+      vignette: 0.3,
+      filmGrain: 0.05,
+      lutPreset: 0,
+      lutStrength: 0.0,
+      autoExposure: false,
       cameraShake: true,
-      lutStrength: 0.85,
-      lutPreset: 5,
+      rpmVibration: true,
+      gforceShift: true,
+      cameraShakeIntensity: 1.0,
+      rpmVibrationIntensity: 1.0,
+      autoWeatherTimeFx: true,
     },
   },
-  vhs_90s: {
-    name: "Onboard Retro 90s",
-    desc: "Cámara analógica clásica con scanlines, grano visible, aberración y tono cálido.",
+  hypercar_tv: {
+    name: "🏎️ Hypercar Onboard TV (WEC)",
+    desc: "La cámara de televisión del Hypercar sobre el morro: imagen muy luminosa, cielo blanco, rojos intensos, compresión de retransmisión y algo de aberración en los bordes.",
     values: {
-      contrast: 1.1,
-      saturation: 0.86,
-      vibrance: -0.05,
-      brightness: 0.98,
-      exposure: 0.0,
-      warmth: 16,
-      tint: 3,
-      acesTonemap: 0.25,
-      casSharpen: 0.1,
-      chromaticAberration: 0.45,
-      speedBlur: 0.18,
-      vignette: 0.48,
-      speedVignette: false,
-      visorFrame: false,
-      visorDirt: 0.2,
-      filmGrain: 0.26,
-      scanlines: 0.24,
-      rainDrops: false,
-      recBadge: true,
-      gForceVignette: false,
+      // Against Ferrari 499P TV onboards (Fuji, COTA): bright track, white sky, strong reds.
+      exposure: 0.42,
+      contrast: 1.26,
+      lrBlackLevel: 0.12,
+      lift: -0.08,
+      gamma: 0.84,
+      saturation: 0.88,
+      vibrance: 0.08,
+      warmth: 2,
+      tint: 0,
+      lrRedSat: 0.35,
+      grassRealism: 0.6,
+      lrGreenSat: -0.3,
+      lrBlueSat: -0.2,
+      skyRealism: 0.5,
+      highlightRolloff: 0.0,
+      agxTonemap: 0.0,
+      casSharpen: 0.2,
+      broadcastSensor: 0.75,
+      deband: 0.6,
+      lensDistortion: 0.26,
+      chromaticAberration: 0.14,
+      vignette: 0.16,
+      filmGrain: 0.04,
+      lutPreset: 0,
+      lutStrength: 0.0,
+      autoExposure: false,
       cameraShake: true,
-      lutStrength: 0.5,
-      lutPreset: 3,
+      rpmVibration: true,
+      gforceShift: true,
+      cameraShakeIntensity: 1.1,
+      rpmVibrationIntensity: 0.9,
+      autoWeatherTimeFx: true,
+    },
+  },
+  hypercar_low: {
+    name: "📷 Hypercar Cámara Baja (Lateral)",
+    desc: "La cámara baja junto al piloto: gran angular fuerte, horizonte bajo, cielo quemado, asfalto con textura y vibración marcada en los pianos.",
+    values: {
+      // Low side camera: the strongest curve and the widest lens, more texture on the asphalt.
+      exposure: 0.5,
+      contrast: 1.32,
+      lrBlackLevel: 0.13,
+      lift: -0.12,
+      gamma: 0.8,
+      saturation: 0.82,
+      vibrance: 0.0,
+      warmth: 2,
+      tint: 0,
+      lrRedSat: 0.25,
+      grassRealism: 0.65,
+      lrGreenSat: -0.3,
+      lrBlueSat: -0.25,
+      skyRealism: 0.7,
+      clarity: 0.2,
+      highlightRolloff: 0.0,
+      agxTonemap: 0.0,
+      casSharpen: 0.26,
+      broadcastSensor: 0.7,
+      deband: 0.6,
+      lensDistortion: 0.55,
+      chromaticAberration: 0.16,
+      vignette: 0.24,
+      filmGrain: 0.05,
+      lutPreset: 0,
+      lutStrength: 0.0,
+      autoExposure: false,
+      cameraShake: true,
+      rpmVibration: true,
+      gforceShift: true,
+      cameraShakeIntensity: 1.3,
+      rpmVibrationIntensity: 1.1,
+      autoWeatherTimeFx: true,
+    },
+  },
+  lemans_dusk: {
+    name: "🌆 Le Mans al Atardecer (Hypercar)",
+    desc: "Onboard de Le Mans con poca luz: dominante azul en todo el cuadro, negros levantados, luces con halo y destellos, parabrisas sucio y ruido de sensor.",
+    values: {
+      // Against the Toyota #7 Le Mans onboard at dusk: blue cast everywhere (b-r +0.11 on the
+      // track, real +0.10), track ~0.38 luma (real 0.28-0.30), cockpit 0.22 (real 0.19).
+      warmth: -30,
+      tint: 2,
+      exposure: -0.6,
+      saturation: 1.15,
+      vibrance: 0.0,
+      lrBlackLevel: 0.04,
+      gamma: 0.95,
+      gain: 1.12,
+      lrGreenSat: -0.3,
+      contrast: 1.0,
+      highlightRolloff: 0.2,
+      agxTonemap: 0.0,
+      proMist: 0.2,
+      bloom: 0.3,
+      pyramidalBloom: 0.25,
+      starburst: 0.5,
+      dirtyLens: 0.55,
+      casSharpen: 0.12,
+      broadcastSensor: 0.72,
+      deband: 0.7,
+      lensDistortion: 0.22,
+      chromaticAberration: 0.12,
+      vignette: 0.3,
+      filmGrain: 0.16,
+      lutPreset: 0,
+      lutStrength: 0.0,
+      autoExposure: false,
+      cameraShake: true,
+      cameraShakeIntensity: 0.9,
+      rpmVibration: true,
+      rpmVibrationIntensity: 0.8,
+      gforceShift: true,
+      autoWeatherTimeFx: false,
     },
   },
   clean: {
@@ -1285,6 +1352,8 @@ export interface AppConfig {
     /** Whisper model for the radio: "base" (bundled, fast) or "small" (downloaded, more accurate). */
     sttModel?: "base" | "small";
     audioOutputId?: string;
+    /** Disposición del menú rápido in-game: panel lateral izquierdo tipo NVIDIA o ventana centrada. */
+    quickMenuLayout?: "sidebar" | "center";
   };
   /** Lap rankings and car setup sharing. Off until the user opts in. */
   online: {
@@ -1329,6 +1398,8 @@ export interface AppConfig {
     autoExport: boolean;
     /** Send the session card as an animated GIF (default) instead of a still PNG. */
     animatedCard?: boolean;
+    /** Attach the active LMU car setup (.svm) alongside the Discord session summary. */
+    includeSetup?: boolean;
   };
   /** Retransmisión pública de telemetría en vivo con la comunidad y el equipo */
   broadcast: {
@@ -1352,6 +1423,8 @@ export interface AppConfig {
     enabled: boolean;
     /** "mdt_ia": own model, downloaded from Ajustes and run locally (src-tauri/src/llm_local.rs). */
     brainMode: "local_rules" | "mdt_ia" | "ollama" | "lmstudio";
+    /** Where MDT IA runs: CPU (0 VRAM) or GPU (AMD/NVIDIA/Intel via Vulkan). */
+    llmDevice?: "cpu" | "gpu";
     endpoint: string;
     model: string;
     personality: string;
@@ -2409,6 +2482,7 @@ function defaults(): AppConfig {
     aiEngineer: {
       enabled: false,
       brainMode: "local_rules",
+      llmDevice: "cpu",
       endpoint: "http://127.0.0.1:11434",
       model: "gemma3:4b",
       personality: "wec_pro",
@@ -2456,7 +2530,13 @@ function merge(stored: any): AppConfig {
     ...base.general,
     ...(stored.general ?? {}),
     animations: { ...DEFAULT_ANIMATIONS, ...(stored.general?.animations ?? {}) },
-    onboardFx: { ...DEFAULT_ONBOARD_FX, ...(stored.general?.onboardFx ?? {}) },
+    onboardFx: (() => {
+      const fx = { ...DEFAULT_ONBOARD_FX, ...(stored.general?.onboardFx ?? {}) };
+      // A preset that no longer exists (WEC Le Mans Film, Kodak 2383, Noche HDR, Retro 90s):
+      // keep its values as the driver's own setting.
+      if (fx.preset !== "custom" && !(fx.preset in ONBOARD_FX_PRESETS)) fx.preset = "custom";
+      return fx;
+    })(),
     soundFx: { ...DEFAULT_SOUND_FX, ...(stored.general?.soundFx ?? {}) },
     audio3d: { ...DEFAULT_AUDIO3D, ...(stored.general?.audio3d ?? {}) },
     dlssNr: { ...DEFAULT_DLSS_NR, ...(stored.general?.dlssNr ?? {}) },
