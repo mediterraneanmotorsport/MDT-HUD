@@ -157,6 +157,10 @@ pub struct Player {
     pub lap_number: i32,
     pub lap_start_et: f64,
     pub lap_dist: f64,
+    #[serde(skip)]
+    pub path_lateral: f64,
+    #[serde(skip)]
+    pub track_edge: f64,
     pub sector: i8,
     pub in_pits: bool,
 
@@ -291,6 +295,10 @@ pub struct Vehicle {
     pub is_player: bool,
     pub total_laps: i16,
     pub lap_dist: f64,
+    #[serde(skip)]
+    pub path_lateral: f64,
+    #[serde(skip)]
+    pub track_edge: f64,
     /// 1, 2 or 3.
     pub sector: u8,
     pub best_lap: f64,

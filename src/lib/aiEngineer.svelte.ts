@@ -3136,6 +3136,8 @@ class AiEngineerEngine {
     }
   }
 
+  private penaltyAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
+
   /** A new penalty, a reminder every lap until it is served, and when it is. */
   private watchPenalties(snap: Snapshot) {
     const me = snap.vehicles.find((v) => v.isPlayer);
@@ -3146,20 +3148,70 @@ class AiEngineerEngine {
       return;
     }
     if (count > this.penalties.count) {
-      const pen = me.penalties[me.penalties.length - 1];
-      // Already said from race control a moment ago (same penalty, more detail there).
-      if (Date.now() - this.rcPenaltySaidAt < 15_000) {
+      const announce = (vehicle: typeof me) => {
+        const pen = vehicle.penalties[vehicle.penalties.length - 1] ?? vehicle.penalties[0];
+        // Already said from race control a moment ago (same penalty, more detail there).
+        if (Date.now() - this.rcPenaltySaidAt < 15_000) return;
+        const what = pen ? penaltyKindEs(pen.kind, pen.seconds) : "una sanción";
+        const why = pen?.reason ? ` por ${penaltyReasonEs(pen.reason)}` : "";
+        const serve =
+          pen?.kind === "timePenalty"
+            ? "Se suma a tu tiempo final, no hay que entrar."
+            : "Cúmplela en boxes en las próximas vueltas.";
+        this.say("penalty", `${pickOne(["Nos han sancionado:", "Sanción:", "Dirección de carrera:"])} ${what}${why}. ${serve}`, true);
+      };
+
+      const penNow = me.penalties[me.penalties.length - 1];
+      if (this.penaltyAnnounceTimer) {
+        clearTimeout(this.penaltyAnnounceTimer);
+        this.penaltyAnnounceTimer = null;
+      }
+      if (penNow) {
+        announce(me);
+      } else {
+        // Give LMU's trace log ~650 ms to flush the exact penalty kind & reason before speaking.
+        this.penaltyAnnounceTimer = setTimeout(() => {
+          this.penaltyAnnounceTimer = null;
+          void api.getSnapshot().then((fresh) => {
+            const freshMe = fresh?.vehicles.find((v) => v.isPlayer);
+            if (freshMe && freshMe.numPenalties > 0) announce(freshMe);
+          }).catch(() => announce(me));
+        }, 650);
+      }
+      this.penalties = { count, lap: me.totalLaps };
+      return;
+    } else if (count < this.penalties.count) {
+      if (this.penaltyAnnounceTimer) {
+        clearTimeout(this.penaltyAnnounceTimer);
+        this.penaltyAnnounceTimer = null;
+      }
+      if (count === 0) {
+        this.say("penalty", "Sanción cumplida.", true);
+      } else {
+        const serveable = me.penalties.filter((p) => p.kind !== "timePenalty");
+        if (serveable.length > 0) {
+          const next = serveable[0];
+          const why = next.reason ? ` por ${penaltyReasonEs(next.reason)}` : "";
+          this.say("penalty", `Sanción cumplida. Todavía te queda ${penaltyKindEs(next.kind, next.seconds)}${why}.`, true);
+        } else {
+          this.say("penalty", "Sanción cumplida.", true);
+        }
+      }
+    } else if (count > 0 && me.totalLaps !== this.penalties.lap) {
+      // Do not remind about post-race time penalties that cannot be served in the pits.
+      const serveable = me.penalties.filter((p) => p.kind !== "timePenalty");
+      if (me.penalties.length > 0 && serveable.length === 0) {
         this.penalties = { count, lap: me.totalLaps };
         return;
       }
-      const what = pen ? penaltyKindEs(pen.kind, pen.seconds) : "una sanción";
-      const why = pen?.reason ? ` por ${penaltyReasonEs(pen.reason)}` : "";
-      const serve = pen?.kind === "timePenalty" ? "Se suma a tu tiempo final, no hay que entrar." : "Cúmplela en las próximas vueltas.";
-      this.say("penalty", `${pickOne(["Nos han sancionado:", "Sanción:", "Dirección de carrera:"])} ${what}${why}. ${serve}`, true);
-    } else if (count < this.penalties.count && count === 0) {
-      this.say("penalty", "Sanción cumplida.", true);
-    } else if (count > 0 && me.totalLaps !== this.penalties.lap) {
-      this.say("penalty", `Recuerda: tienes ${count === 1 ? "una sanción pendiente" : `${count} sanciones pendientes`}.`, true);
+      const next = serveable[0] ?? me.penalties[0];
+      if (next) {
+        const why = next.reason ? ` por ${penaltyReasonEs(next.reason)}` : "";
+        const extra = serveable.length > 1 ? ` y ${serveable.length - 1} más` : "";
+        this.say("penalty", `Recuerda: tienes ${penaltyKindEs(next.kind, next.seconds)} pendiente${why}${extra}.`, true);
+      } else {
+        this.say("penalty", `Recuerda: tienes ${count === 1 ? "una sanción pendiente" : `${count} sanciones pendientes`}.`, true);
+      }
     }
     this.penalties = { count, lap: me.totalLaps };
   }

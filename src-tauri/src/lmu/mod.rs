@@ -183,6 +183,8 @@ fn parse_vehicle(v: &VehicleScoring) -> Vehicle {
         is_player: v.is_player != 0,
         total_laps: v.total_laps,
         lap_dist: v.lap_dist,
+        path_lateral: v.path_lateral,
+        track_edge: v.track_edge,
         sector: match v.sector {
             1 => 1,
             2 => 2,
@@ -315,6 +317,8 @@ fn parse_player(t: &TelemInfo, scoring: Option<&Vehicle>, info: &ScoringInfo) ->
         lap_number: t.lap_number,
         lap_start_et: t.lap_start_et,
         lap_dist: scoring.map(|s| s.lap_dist).unwrap_or(0.0),
+        path_lateral: scoring.map(|s| s.path_lateral).unwrap_or(0.0),
+        track_edge: scoring.map(|s| s.track_edge).unwrap_or(0.0),
         sector: scoring.map(|s| s.sector as i8).unwrap_or(0),
         in_pits: scoring.map(|s| s.in_pits).unwrap_or(false) || t.current_sector < 0,
 

@@ -65,7 +65,8 @@
         next = { tone: "green", text: "DENTRO DEL MARGEN" };
         holdMs = 3000;
       } else if (m.kind === "trackLimitsWarning") {
-        next = { tone: "red", text: "AVISO DE LÍMITES" };
+        const ptsLabel = m.value > 0 ? ` +${m.value.toFixed(2).replace(/\.00$/, "")}` : "";
+        next = { tone: "red", text: m.reason === "lapInvalidated" ? `VUELTA ANULADA${ptsLabel}` : `AVISO DE LÍMITES${ptsLabel}` };
         holdMs = 4500;
       }
       if (!next) continue;

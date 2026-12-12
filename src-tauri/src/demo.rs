@@ -311,6 +311,8 @@ impl DemoSim {
             lap_number: self.lap_number,
             lap_start_et: self.lap_start,
             lap_dist: self.progress,
+            path_lateral: 0.0,
+            track_edge: 6.0,
             sector: if self.progress < len / 3.0 { 1 } else if self.progress < len * 2.0 / 3.0 { 2 } else { 3 },
             in_pits: false,
             speed: eff_speed,

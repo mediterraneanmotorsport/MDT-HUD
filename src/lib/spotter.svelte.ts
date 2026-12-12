@@ -1052,7 +1052,10 @@ class SpotterEngine {
 
     const curPenalties = me?.numPenalties ?? 0;
     if (curPenalties > this.lastPenalties && curPenalties > 0) {
-      this.trigger("Bandera Negra");
+      // The engineer announces the exact kind and reason; the spotter only plays the call
+      // (forced when the penalty detail is already known, as in beta.16).
+      const known = (me?.penalties?.length ?? 0) > 0;
+      this.trigger("Bandera Negra", known);
     }
     this.lastPenalties = curPenalties;
 

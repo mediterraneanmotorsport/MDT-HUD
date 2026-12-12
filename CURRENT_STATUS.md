@@ -5,8 +5,8 @@ Detalle en `PROJECT_CONTEXT.md`. Reglas en `AGENTS.md`.
 
 <!-- ctx:git:start -->
 _Bloque automático (`ctx.mjs handoff` / `ctx.mjs status --write`). No editar a mano._
-- Rama: `trabajo/ingeniero-boxes-electronica` · HEAD `4029d27` (release: v1.5.5 — MDT IA, tarjetas de piloto TV, menú rápido, vibració) · actualizado 2026-12-12 17:26
-- Sin confirmar: 34 modificados, 59 nuevos, 0 borrados — `.gitignore`, `CLAUDE.md`, `src-tauri/src/commands.rs`, `src-tauri/src/demo.rs`, `src-tauri/src/fx_engine.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/llm_local.rs`, `src-tauri/src/lmu/mod.rs`, `src-tauri/src/lmu/penalties.rs`, `src-tauri/src/model.rs`, `src/companion/components/ControlsSettings.svelte`, `src/companion/components/MdtIaCard.svelte` …
+- Rama: `trabajo/ingeniero-boxes-electronica` · HEAD `c284ea2` (wip: 1.5.6 beta.9 recuperada + sistema de memoria entre agentes) · actualizado 2026-12-12 17:31
+- Sin confirmar: 15 modificados, 6 nuevos, 0 borrados — `CURRENT_STATUS.md`, `TASK_LOG.md`, `src-tauri/src/demo.rs`, `src-tauri/src/engine.rs`, `src-tauri/src/llm_local.rs`, `src-tauri/src/lmu/layout.rs`, `src-tauri/src/lmu/mod.rs`, `src-tauri/src/lmu/penalties.rs`, `src-tauri/src/model.rs`, `src/lib/aiEngineer.svelte.ts`, `src/lib/spotter.svelte.ts`, `src/overlay/BroadcastAlertToast.svelte` …
 - Archivos locales del usuario (no versionar): 184 en `VocesMDTQwen/`
 <!-- ctx:git:end -->
 
@@ -27,12 +27,17 @@ v1.5.5 (2026-12-09). En curso: **1.5.6**, probada por el usuario hasta la beta.6
   deshicieron en orden inverso las 64 ediciones de Gemini posteriores a la compilación de la beta.9
   (paso 11829 de su conversación) sobre 30 archivos. Copia de la beta.16 en
   `D:\MDT-backups\beta16-antes-de-volver-a-beta9_2026-12-12\beta16\`. **Ya NO está en el código** lo de la lista
-  siguiente (era de las betas 10–16); se puede recuperar pieza a pieza desde esa copia si el usuario lo pide:
-- (RETIRADO) Fixes de pruebas en carrera (post-beta.9):
-  - **Límites de pista y tipos de sanción** (`penalties.rs`, `BroadcastAlertToast.svelte`, `aiEngineer.svelte.ts`, `spotter.svelte.ts`): corregido el fallo NTFS en Windows donde `metadata().len()` cacheaba el tamaño del `trace_*.txt` activo de LMU (ahora usa `SeekFrom::End(0)` + `read_to_end`, poll cada 150 ms, fallback de carpeta Steam, ventana 15 s y prioridad al coche del jugador); banner central en pantalla para evaluación de límites (`EVALUANDO…` / `LEVANTA` / `¡LEVANTA YA!` / `SIN CORTE`), badge exacto de sanción (`DT`, `S/G`, `+Xs`), anuncio y recordatorio de voz con el tipo/motivo exacto y sin recordar `timePenalty` post-carrera.
-  - **Semáforo de salida LMU** (`BroadcastAlertToast.svelte`, `Flags.svelte`): sin cuenta atrás artificial; 5 luces totalmente en rojo al acercarse la salida y cambio instantáneo a 5 luces verdes al darse la salida.
-  - **Edición manual de parada tras el ingeniero** (`pitMenu.svelte.ts`, `lmu_pit.rs`, `PitMenu.svelte`): snapshot de `base` dentro de la cola, reset de `lmuDrives` tras cada escritura de voz, sincronización de `TIRES:` con las 4 ruedas en `loadPitMenu` y botones `◂`/`▸` clicables.
-  - **Modo «⚡ Máximo rendimiento»** (`config.svelte.ts`, `Companion.svelte`, `Settings.svelte`, `QuickMenu.svelte`): 1 clic reversible que baja a 5 Hz y pausa FX/Audio3D/SonidosFX/animaciones/IA manteniendo 100% activo el registro de tiempos y el envío a Discord.
+  siguiente (era de las betas 10–16); se puede recuperar pieza a pieza desde esa copia si el usuario lo pide.
+  **Recuperado de la beta.16 (el usuario confirma que funcionaba):** límites de pista + tipos de sanción
+  (incluye lectura nativa de `scoringStream` en `LMU_Data`, detección fuera de pista con
+  `path_lateral`/`track_edge`, «vuelta anulada») y el semáforo rojo→verde. En el spotter, la llamada
+  `trigger("Bandera Negra", texto)` de la beta.16 era errónea (el texto nunca sonaba): queda como
+  `trigger("Bandera Negra", known)`, mismo comportamiento.
+- Fixes de pruebas en carrera (post-beta.9):
+  - (RECUPERADO) **Límites de pista y tipos de sanción** (`penalties.rs`, `BroadcastAlertToast.svelte`, `aiEngineer.svelte.ts`, `spotter.svelte.ts`): corregido el fallo NTFS en Windows donde `metadata().len()` cacheaba el tamaño del `trace_*.txt` activo de LMU (ahora usa `SeekFrom::End(0)` + `read_to_end`, poll cada 150 ms, fallback de carpeta Steam, ventana 15 s y prioridad al coche del jugador); banner central en pantalla para evaluación de límites (`EVALUANDO…` / `LEVANTA` / `¡LEVANTA YA!` / `SIN CORTE`), badge exacto de sanción (`DT`, `S/G`, `+Xs`), anuncio y recordatorio de voz con el tipo/motivo exacto y sin recordar `timePenalty` post-carrera.
+  - (RECUPERADO) **Semáforo de salida LMU** (`BroadcastAlertToast.svelte`, `Flags.svelte`): sin cuenta atrás artificial; 5 luces totalmente en rojo al acercarse la salida y cambio instantáneo a 5 luces verdes al darse la salida.
+  - (RETIRADO) **Edición manual de parada tras el ingeniero** (`pitMenu.svelte.ts`, `lmu_pit.rs`, `PitMenu.svelte`): snapshot de `base` dentro de la cola, reset de `lmuDrives` tras cada escritura de voz, sincronización de `TIRES:` con las 4 ruedas en `loadPitMenu` y botones `◂`/`▸` clicables.
+  - (RETIRADO) **Modo «⚡ Máximo rendimiento»** (`config.svelte.ts`, `Companion.svelte`, `Settings.svelte`, `QuickMenu.svelte`): 1 clic reversible que baja a 5 Hz y pausa FX/Audio3D/SonidosFX/animaciones/IA manteniendo 100% activo el registro de tiempos y el envío a Discord.
 - MDT IA ronda 5 (48 intenciones, 42.905 ejemplos + paráfrasis verificadas en `catalog.py`) entrenada en GPU RX 9070 XT en `34m 18s`: **99.4% (1491/1500)** en val y **100.0% (81/81)** en holdout nunca visto! Convertida a GGUF Q5_K_M (`D:/MDT-cache/llm/release/mdt-ia-intents-2.gguf`, SHA256 `b3bcc333b52b44060091e30c6818d3de9a989d7e558631ba803ad5ad8719fd86`) e instalada localmente.
 - Sistema de memoria entre agentes instalado (`AGENTS.md`, `ctx.mjs`, `tasks/`, skills, hooks): ver `IMPLEMENTATION_PROGRESS.md`.
 
@@ -41,7 +46,9 @@ Ver `node scripts/agent-context/ctx.mjs task list` (índice en `tasks/INDEX.md`)
 
 ## Bloqueos y problemas conocidos
 - GPU (ROCm, RX 9070 XT): **resuelto y verificado** (`T-0007 VERIFIED`: 2 épocas completas en `8m 19s`, 0 cortes).
-- Modelo MDT IA ronda 3/4 sin publicar: la app 1.5.6 aún apunta a `mdt-ia-intents-1.gguf` (`llm_local.rs`).
+- MDT IA ronda 5: `llm_local.rs` ya apunta a `mdt-ia-2/mdt-ia-intents-2.gguf` (SHA b3bcc333…) y está copiado en el
+  PC del usuario, pero **el asset aún no está subido a GitHub**: hasta que el usuario lo suba (release `mdt-ia-2`,
+  sin marcar latest), una instalación nueva de MDT IA fallará en la descarga.
 
 ## Último punto validado
 - 2026-12-12 (código = beta.9 reconstruida): `ctx.mjs verify --full` → npm test 58 OK / 1 fallo conocido, cargo check OK,

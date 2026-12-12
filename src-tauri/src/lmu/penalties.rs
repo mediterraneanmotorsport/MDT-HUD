@@ -19,10 +19,10 @@ use crate::model::{Penalty, PenaltyKind, RaceControlKind, RaceControlMsg, Snapsh
 const RC_SHOW_FOR: Duration = Duration::from_secs(8);
 
 /// Max session-time difference between a log line and a count change.
-const MATCH_WINDOW: f64 = 5.0;
+const MATCH_WINDOW: f64 = 15.0;
 /// Log lines that matched no car within this long are dropped.
 const EVENT_TTL: f64 = 60.0;
-const POLL_EVERY: Duration = Duration::from_millis(500);
+const POLL_EVERY: Duration = Duration::from_millis(150);
 const RESCAN_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,10 +42,21 @@ struct Slot {
 pub struct PenaltyTracker {
     log: TraceLog,
     events: Vec<Event>,
+    /// Exact vehicle-ID penalties parsed directly from LMU_Data `scoringStream` (0 ms latency).
+    direct_penalties: HashMap<i32, VecDeque<Penalty>>,
+    /// Recently seen `scoringStream` XML lines so repeated frames never double-fire.
+    seen_stream: VecDeque<String>,
     cars: HashMap<i32, VecDeque<Slot>>,
     session: Option<(i32, f64)>,
     race_control: VecDeque<(Instant, RaceControlMsg)>,
     rc_seq: u64,
+    // Real-time 100 Hz off-track evaluation state (synced with LMU_Data telemetry + scoringStream).
+    tl_eval_active: bool,
+    tl_off_track_since: Option<Instant>,
+    tl_rejoined_at: Option<Instant>,
+    tl_cooldown_until: Option<Instant>,
+    tl_prev_lap_invalidated: bool,
+    tl_prev_steps: Option<u8>,
 }
 
 /// Something LMU's trace log says, for any car (penalties) or for the player (track limits).
@@ -56,25 +67,196 @@ enum Line {
 }
 
 impl PenaltyTracker {
-    /// Fills `Vehicle::penalties` from the trace log next to the game that owns `hwnd`.
-    pub fn update(&mut self, snap: &mut Snapshot, hwnd: u64) {
+    fn push_rc(&mut self, kind: RaceControlKind, value: f64, reason: String, detail: String) {
+        self.rc_seq += 1;
+        let msg = RaceControlMsg { seq: self.rc_seq, kind, value, reason, detail };
+        self.race_control.push_back((Instant::now(), msg));
+    }
+
+    fn reset_tl_eval(&mut self, cooldown_ms: u64) {
+        self.tl_eval_active = false;
+        self.tl_off_track_since = None;
+        self.tl_rejoined_at = None;
+        if cooldown_ms > 0 {
+            self.tl_cooldown_until = Some(Instant::now() + Duration::from_millis(cooldown_ms));
+        }
+    }
+
+    /// Fills `Vehicle::penalties` and `Snapshot::race_control` from native `LMU_Data::scoringStream`
+    /// (0 ms latency) + 100 Hz off-track telemetry, with `trace_*.txt` as secondary enrichment.
+    pub fn update(&mut self, snap: &mut Snapshot, buf: &[u8], hwnd: u64) {
         let et = snap.session.current_et;
         let code = snap.session.code;
         // A new session restarts the clock: forget everything from the old one.
         if self.session.is_some_and(|(c, last)| c != code || et + 1.0 < last) {
             self.events.clear();
+            self.direct_penalties.clear();
+            self.seen_stream.clear();
             self.cars.clear();
+            self.tl_eval_active = false;
+            self.tl_off_track_since = None;
+            self.tl_rejoined_at = None;
+            self.tl_cooldown_until = None;
+            self.tl_prev_lap_invalidated = false;
+            self.tl_prev_steps = None;
         }
         self.session = Some((code, et));
 
+        let player_id = snap
+            .player
+            .as_ref()
+            .map(|p| p.id)
+            .or_else(|| snap.vehicles.iter().find(|v| v.is_player).map(|v| v.id));
+
+        // 1. Native LMU_Data `scoringStream` XML (0 ms latency, zero C-stdio file buffering).
+        let stream = super::layout::scoring_stream(buf);
+        if !stream.is_empty() {
+            for raw_line in stream.lines() {
+                let line = raw_line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                if !line.contains("<TrackLimits ") && !line.contains("<Penalty ") {
+                    continue;
+                }
+                if self.seen_stream.iter().any(|s| s == line) {
+                    continue;
+                }
+                if self.seen_stream.len() >= 128 {
+                    self.seen_stream.pop_front();
+                }
+                self.seen_stream.push_back(line.to_string());
+
+                if let Some((car_id, ev)) = parse_stream_penalty(line) {
+                    self.direct_penalties.entry(car_id).or_default().push_back(ev.penalty.clone());
+                    if player_id == Some(car_id) {
+                        let detail = match ev.penalty.kind {
+                            PenaltyKind::TimePenalty => "timePenalty",
+                            PenaltyKind::DriveThrough => "driveThrough",
+                            PenaltyKind::StopGo => "stopGo",
+                            PenaltyKind::Other => "other",
+                        };
+                        self.push_rc(
+                            RaceControlKind::Penalty,
+                            ev.penalty.seconds as f64,
+                            ev.penalty.reason.clone(),
+                            detail.into(),
+                        );
+                    }
+                } else if let Some(tl) = parse_stream_track_limits(line) {
+                    if player_id == Some(tl.id) {
+                        self.reset_tl_eval(1200);
+                        if tl.resolution == 7 || tl.text.eq_ignore_ascii_case("No Further Action") {
+                            self.push_rc(RaceControlKind::TlClear, 0.0, String::new(), String::new());
+                        } else if tl.resolution == 5 || tl.text.contains("Invalid") {
+                            self.push_rc(
+                                RaceControlKind::TrackLimitsWarning,
+                                tl.warning_points,
+                                "lapInvalidated".into(),
+                                String::new(),
+                            );
+                        } else {
+                            self.push_rc(
+                                RaceControlKind::TrackLimitsWarning,
+                                tl.warning_points,
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Real-time 100 Hz off-track detection (`path_lateral` vs `track_edge` + 4-wheel surface).
+        // Triggers "EVALUANDO..." at 0 ms latency when leaving the track, and closes automatically
+        // on `scoringStream` `<TrackLimits>`, `lap_invalidated`, `track_limits_steps` jump, or timeout.
+        if snap.in_realtime && snap.session.phase == 5 {
+            if let Some(p) = snap.player.as_ref() {
+                let now = Instant::now();
+                let on_track_driving = !p.in_pits && p.speed > 8.0;
+                if on_track_driving {
+                    let lateral_off =
+                        p.track_edge.abs() > 1.5 && p.path_lateral.abs() > p.track_edge.abs() + 0.85;
+                    let surface_off = p.wheels.iter().all(|w| matches!(w.surface_type, 2..=4));
+                    let off_track = lateral_off || surface_off;
+
+                    if off_track {
+                        self.tl_rejoined_at = None;
+                        let since = *self.tl_off_track_since.get_or_insert(now);
+                        let past_cooldown = self.tl_cooldown_until.is_none_or(|t| now >= t);
+                        if !self.tl_eval_active && since.elapsed() >= Duration::from_millis(80) && past_cooldown {
+                            self.tl_eval_active = true;
+                            self.push_rc(RaceControlKind::TlEvaluating, 0.0, String::new(), String::new());
+                        }
+                    } else {
+                        self.tl_off_track_since = None;
+                        if self.tl_eval_active {
+                            let rejoined = *self.tl_rejoined_at.get_or_insert(now);
+                            if rejoined.elapsed() >= Duration::from_secs(6) {
+                                self.reset_tl_eval(1200);
+                                self.push_rc(RaceControlKind::TlClear, 0.0, String::new(), String::new());
+                            }
+                        }
+                    }
+
+                    // Instant verdict from live shared-memory flags if they flip before scoringStream.
+                    if self.tl_eval_active {
+                        if !self.tl_prev_lap_invalidated && p.lap_invalidated {
+                            self.reset_tl_eval(1500);
+                            self.push_rc(
+                                RaceControlKind::TrackLimitsWarning,
+                                0.0,
+                                "lapInvalidated".into(),
+                                String::new(),
+                            );
+                        } else if let Some(prev) = self.tl_prev_steps {
+                            if p.track_limits_steps > prev {
+                                let delta_pts = if p.track_limits_steps_per_point > 0 {
+                                    (p.track_limits_steps - prev) as f64 / p.track_limits_steps_per_point as f64
+                                } else {
+                                    0.0
+                                };
+                                self.reset_tl_eval(1500);
+                                self.push_rc(
+                                    RaceControlKind::TrackLimitsWarning,
+                                    (delta_pts * 100.0).round() / 100.0,
+                                    String::new(),
+                                    String::new(),
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    self.tl_eval_active = false;
+                    self.tl_off_track_since = None;
+                    self.tl_rejoined_at = None;
+                }
+                self.tl_prev_lap_invalidated = p.lap_invalidated;
+                self.tl_prev_steps = Some(p.track_limits_steps);
+            }
+        } else {
+            self.tl_eval_active = false;
+            self.tl_off_track_since = None;
+            self.tl_rejoined_at = None;
+        }
+
+        // 3. Secondary trace log poll: keeps `Local penalty` fallback, `GiveBackPlaces`, and live
+        // `TlState` (only if an evaluation is currently active, ignoring stale 4KB-buffered lines).
         for line in self.log.poll(hwnd) {
             match line {
                 Line::Penalty(e) => self.events.push(e),
-                Line::Rc(kind, value, reason, detail) => {
-                    self.rc_seq += 1;
-                    let msg = RaceControlMsg { seq: self.rc_seq, kind, value, reason, detail };
-                    self.race_control.push_back((Instant::now(), msg));
-                }
+                Line::Rc(kind, value, reason, detail) => match kind {
+                    RaceControlKind::GiveBackPlaces | RaceControlKind::Penalty => {
+                        self.push_rc(kind, value, reason, detail);
+                    }
+                    RaceControlKind::TlState if self.tl_eval_active => {
+                        self.push_rc(kind, value, reason, detail);
+                    }
+                    // Suppress stale buffered TlEvaluating / TlClear / TrackLimitsWarning from
+                    // trace_*.txt because LMU_Data telemetry + scoringStream handle them at 0 ms.
+                    _ => {}
+                },
             }
         }
         while self.race_control.front().is_some_and(|(t, _)| t.elapsed() > RC_SHOW_FOR) {
@@ -84,7 +266,13 @@ impl PenaltyTracker {
         self.events.retain(|e| e.et > et - EVENT_TTL);
 
         let first_seen = self.cars.is_empty();
-        for v in &mut snap.vehicles {
+        // Match the player car first so an online rival can never steal the player's
+        // "Local penalty" trace line when multiple penalties arrive in the same window.
+        let mut order: Vec<usize> = (0..snap.vehicles.len()).collect();
+        order.sort_by_key(|&i| if snap.vehicles[i].is_player { 0u8 } else { 1u8 });
+
+        for idx in order {
+            let v = &mut snap.vehicles[idx];
             let count = v.num_penalties.max(0) as usize;
             let slots = self.cars.entry(v.id).or_default();
             // Served penalties come off the front.
@@ -96,6 +284,13 @@ impl PenaltyTracker {
                 slots.push_back(Slot { added_et, penalty: None });
             }
             for slot in slots.iter_mut().filter(|s| s.penalty.is_none()) {
+                // Prefer exact vehicle-ID match from native `scoringStream` (0 ms latency).
+                if let Some(q) = self.direct_penalties.get_mut(&v.id) {
+                    if let Some(p) = q.pop_front() {
+                        slot.penalty = Some(p);
+                        continue;
+                    }
+                }
                 let Some(added) = slot.added_et else { continue };
                 let best = self
                     .events
@@ -133,9 +328,12 @@ impl TraceLog {
             return Vec::new();
         }
         self.last_poll = Some(Instant::now());
-        if hwnd != self.hwnd {
+        if hwnd != self.hwnd || self.dir.is_none() {
             self.hwnd = hwnd;
-            self.dir = super::shm::process_dir(hwnd).map(|d| d.join("UserData").join("Log"));
+            self.dir = super::shm::process_dir(hwnd)
+                .map(|d| d.join("UserData").join("Log"))
+                .filter(|d| d.is_dir())
+                .or_else(fallback_log_dir);
             self.last_scan = None;
         }
         if self.last_scan.is_none_or(|t| t.elapsed() >= RESCAN_EVERY) {
@@ -143,23 +341,35 @@ impl TraceLog {
             let newest = self.dir.as_deref().and_then(newest_trace);
             if newest != self.path {
                 // Start at the end: earlier lines belong to sessions we can't match against.
-                self.offset = newest.as_deref().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len());
+                // Use SeekFrom::End(0) instead of metadata().len() so Windows NTFS gives the real EOF.
+                self.offset = newest
+                    .as_deref()
+                    .and_then(|p| File::open(p).ok())
+                    .and_then(|mut f| f.seek(SeekFrom::End(0)).ok())
+                    .unwrap_or(0);
                 self.partial.clear();
                 self.path = newest;
             }
         }
         let Some(path) = &self.path else { return Vec::new() };
         let Ok(mut file) = File::open(path) else { return Vec::new() };
-        let len = file.metadata().map_or(0, |m| m.len());
-        if len < self.offset {
+        // On Windows NTFS, metadata().len() can return a stale cached size for an actively
+        // written log file (LMU holds the handle open). Seek to End(0) to get the true size,
+        // and always attempt read_to_end from self.offset.
+        let real_len = file.seek(SeekFrom::End(0)).unwrap_or(self.offset);
+        if real_len < self.offset {
             self.offset = 0;
             self.partial.clear();
         }
-        if len == self.offset || file.seek(SeekFrom::Start(self.offset)).is_err() {
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
             return Vec::new();
         }
         let mut data = std::mem::take(&mut self.partial);
         let Ok(read) = file.read_to_end(&mut data) else { return Vec::new() };
+        if read == 0 {
+            self.partial = data;
+            return Vec::new();
+        }
         self.offset += read as u64;
         // Keep an unfinished last line for the next poll.
         let complete = data.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
@@ -175,6 +385,16 @@ impl TraceLog {
         }
         out
     }
+}
+
+fn fallback_log_dir() -> Option<PathBuf> {
+    let candidates = [
+        r"C:\Program Files (x86)\Steam\steamapps\common\Le Mans Ultimate\UserData\Log",
+        r"C:\Program Files\Steam\steamapps\common\Le Mans Ultimate\UserData\Log",
+        r"D:\SteamLibrary\steamapps\common\Le Mans Ultimate\UserData\Log",
+        r"E:\SteamLibrary\steamapps\common\Le Mans Ultimate\UserData\Log",
+    ];
+    candidates.iter().map(PathBuf::from).find(|p| p.is_dir())
 }
 
 fn newest_trace(dir: &Path) -> Option<PathBuf> {
@@ -261,6 +481,66 @@ fn parse_track_limits(line: &str, context: &mut Option<String>) -> Option<Line> 
     None
 }
 
+/// Extracts an XML attribute value `key="value"` from a single-line tag.
+fn xml_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("{key}=\"");
+    let rest = tag.split_once(&needle)?.1;
+    Some(rest.split_once('"')?.0)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct StreamTrackLimits {
+    id: i32,
+    warning_points: f64,
+    resolution: i32,
+    text: String,
+}
+
+/// Parses `<TrackLimits Driver="..." ID="1" Lap="0" WarningPoints="0.25" CurrentPoints="0.5" Resolution="4" et="271.5">Warning</TrackLimits>`.
+fn parse_stream_track_limits(line: &str) -> Option<StreamTrackLimits> {
+    let start = line.find("<TrackLimits ")?;
+    let tag_end = line[start..].find('>')? + start;
+    let tag = &line[start..=tag_end];
+    let close = line[tag_end + 1..].find("</TrackLimits>")? + tag_end + 1;
+    let text = line[tag_end + 1..close].trim().to_string();
+    let id = xml_attr(tag, "ID")?.parse::<i32>().ok()?;
+    let warning_points = xml_attr(tag, "WarningPoints").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let resolution = xml_attr(tag, "Resolution").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    Some(StreamTrackLimits { id, warning_points, resolution, text })
+}
+
+/// Parses `<Penalty Driver="..." ID="51" Penalty="Drive Thru" Time="0" Laps="0" Reason="Speeding" et="247.2">...</Penalty>`.
+fn parse_stream_penalty(line: &str) -> Option<(i32, Event)> {
+    let start = line.find("<Penalty ")?;
+    let tag_end = line[start..].find('>')? + start;
+    let tag = &line[start..=tag_end];
+    let id = xml_attr(tag, "ID")?.parse::<i32>().ok()?;
+    let et = xml_attr(tag, "et").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let pen_str = xml_attr(tag, "Penalty").unwrap_or("");
+    let kind = if pen_str.contains("Drive") {
+        PenaltyKind::DriveThrough
+    } else if pen_str.contains("Stop") {
+        PenaltyKind::StopGo
+    } else if pen_str.contains("Time") {
+        PenaltyKind::TimePenalty
+    } else {
+        PenaltyKind::Other
+    };
+    let seconds = xml_attr(tag, "Time").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let reason = xml_attr(tag, "Reason").unwrap_or("").to_string();
+    Some((
+        id,
+        Event {
+            et,
+            penalty: Penalty {
+                kind,
+                seconds: if matches!(kind, PenaltyKind::StopGo | PenaltyKind::TimePenalty) { seconds } else { 0 },
+                reason,
+            },
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,21 +574,21 @@ mod tests {
     #[test]
     fn matches_events_to_cars_by_session_time() {
         let mut t = PenaltyTracker::default();
-        t.update(&mut snap(100.0, &[(1, 0), (2, 0)]), 0);
+        t.update(&mut snap(100.0, &[(1, 0), (2, 0)]), &[], 0);
 
         // Car 2 gets a penalty; the log line arrives a moment later.
         let mut s = snap(132.9, &[(1, 0), (2, 1)]);
-        t.update(&mut s, 0);
+        t.update(&mut s, &[], 0);
         assert!(s.vehicles[1].penalties.is_empty());
         t.events.push(event(132.9, PenaltyKind::DriveThrough, 0, "Speeding"));
         let mut s = snap(133.4, &[(1, 0), (2, 1)]);
-        t.update(&mut s, 0);
+        t.update(&mut s, &[], 0);
         assert!(s.vehicles[0].penalties.is_empty());
         assert_eq!(s.vehicles[1].penalties[0].reason, "Speeding");
 
         // Served: the detail goes with it.
         let mut s = snap(200.0, &[(1, 0), (2, 0)]);
-        t.update(&mut s, 0);
+        t.update(&mut s, &[], 0);
         assert!(s.vehicles[1].penalties.is_empty());
     }
 
@@ -317,18 +597,18 @@ mod tests {
         let mut t = PenaltyTracker::default();
         t.events.push(event(50.0, PenaltyKind::StopGo, 10, "Speeding In Pitlane"));
         let mut s = snap(52.0, &[(1, 1)]);
-        t.update(&mut s, 0);
+        t.update(&mut s, &[], 0);
         assert!(s.vehicles[0].penalties.is_empty());
     }
 
     #[test]
     fn new_session_drops_old_events() {
         let mut t = PenaltyTracker::default();
-        t.update(&mut snap(900.0, &[(1, 0)]), 0);
+        t.update(&mut snap(900.0, &[(1, 0)]), &[], 0);
         t.events.push(event(120.0, PenaltyKind::StopGo, 10, "Old"));
-        t.update(&mut snap(10.0, &[(1, 0)]), 0);
+        t.update(&mut snap(10.0, &[(1, 0)]), &[], 0);
         let mut s = snap(120.0, &[(1, 1)]);
-        t.update(&mut s, 0);
+        t.update(&mut s, &[], 0);
         assert!(s.vehicles[0].penalties.is_empty());
     }
 
@@ -362,6 +642,30 @@ mod tests {
         assert_eq!(
             parse_line(r#"2277.15s score.cpp    1401: Local penalty et=316.2 3 20 0 0 "Illegal Pass""#),
             Some(event(316.2, PenaltyKind::TimePenalty, 20, "Illegal Pass"))
+        );
+    }
+
+    #[test]
+    fn parses_native_scoring_stream_xml() {
+        let tl_clear = r#"<TrackLimits Driver="Miguel Valiente" ID="1" Lap="0" WarningPoints="0" CurrentPoints="0" Resolution="7" et="1878.3">No Further Action</TrackLimits>"#;
+        assert_eq!(
+            parse_stream_track_limits(tl_clear),
+            Some(StreamTrackLimits { id: 1, warning_points: 0.0, resolution: 7, text: "No Further Action".into() })
+        );
+        let tl_warn = r#"<TrackLimits Driver="Battery Voltas" ID="24" Lap="0" WarningPoints="0.5" CurrentPoints="0.5" Resolution="4" et="271.5">Warning</TrackLimits>"#;
+        assert_eq!(
+            parse_stream_track_limits(tl_warn),
+            Some(StreamTrackLimits { id: 24, warning_points: 0.5, resolution: 4, text: "Warning".into() })
+        );
+        let tl_inv = r#"<TrackLimits Driver="duane hegedus" ID="2" Lap="4" WarningPoints="0.5" CurrentPoints="0.5" Resolution="5" et="1847.6">Invalid Lap Cut Track</TrackLimits>"#;
+        assert_eq!(
+            parse_stream_track_limits(tl_inv),
+            Some(StreamTrackLimits { id: 2, warning_points: 0.5, resolution: 5, text: "Invalid Lap Cut Track".into() })
+        );
+        let pen = r#"<Penalty Driver="Kiga Gubica" ID="51" Penalty="Drive Thru" Time="0" Laps="0" Reason="Driving Too Slow" et="247.2">Kiga Gubica received Drive Thru penalty</Penalty>"#;
+        assert_eq!(
+            parse_stream_penalty(pen),
+            Some((51, event(247.2, PenaltyKind::DriveThrough, 0, "Driving Too Slow")))
         );
     }
 }

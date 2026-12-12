@@ -25,7 +25,10 @@ pub const OFF_GENERIC_APP_INFO: usize = 72;
 pub const OFF_PATHS: usize = 332;
 pub const OFF_SCORING: usize = 1632;
 pub const OFF_SCORING_INFO: usize = OFF_SCORING;
+pub const OFF_SCORING_STREAM_SIZE: usize = OFF_SCORING + 552;
 pub const OFF_SCORING_VEHICLES: usize = OFF_SCORING + 560;
+pub const OFF_SCORING_STREAM: usize = OFF_SCORING_VEHICLES + MAX_VEHICLES * std::mem::size_of::<VehicleScoring>();
+pub const SCORING_STREAM_CAP: usize = 65_536;
 pub const OFF_TELEMETRY: usize = 128_464;
 pub const OFF_TELEMETRY_ACTIVE_VEHICLES: usize = OFF_TELEMETRY;
 pub const OFF_TELEMETRY_PLAYER_IDX: usize = OFF_TELEMETRY + 1;
@@ -340,6 +343,21 @@ pub fn cstr(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).trim().to_string()
 }
 
+/// Reads the live XML results/scoring stream from `LMU_Data` (`SharedMemoryScoringData::scoringStream`).
+pub fn scoring_stream(buf: &[u8]) -> String {
+    if buf.len() < OFF_SCORING_STREAM + SCORING_STREAM_CAP {
+        return String::new();
+    }
+    let raw_len: usize = read_at(buf, OFF_SCORING_STREAM_SIZE);
+    let len = raw_len.min(SCORING_STREAM_CAP);
+    if len == 0 {
+        return String::new();
+    }
+    let slice = &buf[OFF_SCORING_STREAM..OFF_SCORING_STREAM + len];
+    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+    String::from_utf8_lossy(&slice[..end]).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +372,8 @@ mod tests {
         assert_eq!(size_of::<VehicleScoring>(), 584);
         assert_eq!(size_of::<ScoringInfo>(), 548);
         assert_eq!(size_of::<ApplicationState>(), 260);
+        assert_eq!(OFF_SCORING_STREAM, 62_928);
+        assert_eq!(OFF_SCORING_STREAM + SCORING_STREAM_CAP, OFF_TELEMETRY);
     }
 
     #[test]

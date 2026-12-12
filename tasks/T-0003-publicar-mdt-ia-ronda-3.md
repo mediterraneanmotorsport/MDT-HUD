@@ -20,7 +20,7 @@
 - `cargo test --lib intents_match_catalog` pasa.
 
 ## Cambios realizados
-- (vacío)
+- 2026-12-12 claude: 2026-12-12 claude: llm_local.rs apunta a la ronda 5 (release mdt-ia-2, mdt-ia-intents-2.gguf, SHA b3bcc333…). Copiado en %APPDATA%/MDT-HUD/LLM/models del PC del usuario. Falta que el usuario suba el asset mdt-ia-2 a GitHub (sin marcar latest).
 
 ## Validaciones
 - 2026-12-10 claude: ronda 3 holdout 75/81 (antiguas 59/63, nuevas 16/18); 10/10 con llama-server real.

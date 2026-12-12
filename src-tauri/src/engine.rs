@@ -231,7 +231,7 @@ fn run_loop(app: AppHandle, shared: Arc<Shared>, mut recorder: Recorder) {
                         let focused_slot = shared.focused_slot.load(Ordering::Acquire);
                         let focused_opt = if focused_slot >= 0 { Some(focused_slot) } else { None };
                         let mut s = lmu::parse(&buf, focused_opt);
-                        penalties.update(&mut s, hwnd);
+                        penalties.update(&mut s, &buf, hwnd);
                         let key = (s.session.current_et, s.player.as_ref().map_or(0.0, |p| p.elapsed_time));
                         if key != last_key {
                             last_key = key;

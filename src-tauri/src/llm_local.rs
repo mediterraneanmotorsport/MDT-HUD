@@ -19,10 +19,10 @@ use crate::AppState;
 
 const LLAMA_ZIP_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b13098/llama-b13098-bin-win-vulkan-x64.zip";
 const LLAMA_ZIP_SHA256: &str = "5db8455b6047fc7a17524b5244c9e1f5a3855bfeff9e889a4c4b7eeb37ea4a95";
-/// Published as an asset of the app's own GitHub release "mdt-ia-1".
-const MODEL_URL: &str = "https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/mdt-ia-1/mdt-ia-intents-1.gguf";
-const MODEL_SHA256: &str = "8432025544cbba81dd09bc68a8f3bc2a91d5447ed51934f0a728dc79056da4c6";
-const MODEL_FILE: &str = "mdt-ia-intents-1.gguf";
+/// Published as an asset of the app's own GitHub release "mdt-ia-2" (round 5: 99.4 % val, 81/81 holdout).
+const MODEL_URL: &str = "https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/mdt-ia-2/mdt-ia-intents-2.gguf";
+const MODEL_SHA256: &str = "b3bcc333b52b44060091e30c6818d3de9a989d7e558631ba803ad5ad8719fd86";
+const MODEL_FILE: &str = "mdt-ia-intents-2.gguf";
 
 /// Intent ids the model may answer (training/intents/catalog.py; test `intents_match_catalog`).
 pub const INTENTS: &[&str] = &[

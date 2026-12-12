@@ -23,3 +23,4 @@ Formato: `AAAA-MM-DD HH:MM · agente · tarea · texto`.
 2026-12-10 12:55 · claude · T-0012 · IN_PROGRESS → IMPLEMENTED: Selector CPU/GPU Vulkan para MDT IA + prioridad baja en Whisper y Piper (cargo check/test + vite build OK)
 2026-12-10 13:55 · claude · T-0007 · IN_PROGRESS → VERIFIED: 2 epocas completas en RX 9070 XT en 8m 19s (410 pasos, 0 cortes, val 98.0%, holdout 93.8% = 76/81)
 2026-12-12 17:26 · claude · - · código devuelto a la beta.9 (64 ediciones de Gemini de las betas 10–16 deshechas en 30 archivos; copia de la beta.16 en D:\MDT-backups\beta16-antes-de-volver-a-beta9_2026-12-12)
+2026-12-12 17:31 · claude · - · recuperados de la beta.16 sobre la beta.9: límites de pista + tipos de sanción (penalties.rs scoringStream/NTFS, banner central, TrackLimits) y semáforo rojo→verde; MDT IA apunta a la ronda 5 (mdt-ia-2)

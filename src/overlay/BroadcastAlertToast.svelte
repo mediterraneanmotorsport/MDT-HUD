@@ -45,20 +45,18 @@
 
   interface StartLightsState {
     total: number;
-    lit: number;
     lightsOut: boolean;
-    /** Rolling start: seconds left to green (LMU shows no countdown there). */
-    countdown?: number;
   }
   const countdown = new StartCountdown();
 
-  // LMU race control for the player (give back places, time gained, last warning, penalty),
-  // shown like the game's own on-screen messages.
+  // LMU race control for the player (track limits evaluation, give back places, last warning, penalty),
+  // shown directly on screen like the game's own messages (even if the TrackLimits widget is hidden).
   interface RcBanner {
     seq: number;
     head: string;
     text: string;
-    tone: "warn" | "danger";
+    tone: "yellow" | "orange" | "danger" | "green";
+    holdMs: number;
   }
   let rcBanner = $state<RcBanner | null>(null);
   let rcTimer: ReturnType<typeof setTimeout> | null = null;
@@ -67,14 +65,30 @@
   function rcText(m: RaceControlMsg): RcBanner | null {
     const n = Math.round(m.value);
     switch (m.kind) {
+      case "tlEvaluating":
+        return { seq: m.seq, head: "LÍMITES DE PISTA", text: "EVALUANDO SALIDA DE PISTA…", tone: "yellow", holdMs: 9000 };
+      case "tlState":
+        if (m.value > 0.12) {
+          return { seq: m.seq, head: "LÍMITES DE PISTA", text: "¡LEVANTA YA! · VENTAJA DETECTADA", tone: "danger", holdMs: 9000 };
+        }
+        if (m.value > 0.05) {
+          return { seq: m.seq, head: "LÍMITES DE PISTA", text: "LEVANTA EL PIE · EVALUANDO", tone: "orange", holdMs: 9000 };
+        }
+        return { seq: m.seq, head: "LÍMITES DE PISTA", text: "EVALUANDO…", tone: "yellow", holdMs: 9000 };
+      case "tlClear":
+        return { seq: m.seq, head: "LÍMITES DE PISTA", text: "SIN CORTE · DENTRO DEL MARGEN", tone: "green", holdMs: 2800 };
       case "giveBackPlaces":
-        return { seq: m.seq, head: "LÍMITES DE PISTA", text: `DEVUELVE ${n === 1 ? "LA POSICIÓN" : `${n} POSICIONES`} O SERÁS SANCIONADO`, tone: "danger" };
-      // The evaluation itself (evaluating / lift / green) is shown by the track limits widget.
-      case "trackLimitsWarning":
-        return { seq: m.seq, head: "ÚLTIMO AVISO", text: "LÍMITES DE PISTA · EL SIGUIENTE ES SANCIÓN", tone: "danger" };
+        return { seq: m.seq, head: "LÍMITES DE PISTA", text: `DEVUELVE ${n === 1 ? "LA POSICIÓN" : `${n} POSICIONES`} O SERÁS SANCIONADO`, tone: "danger", holdMs: 8000 };
+      case "trackLimitsWarning": {
+        const ptsLabel = m.value > 0 ? ` (+${m.value.toFixed(2).replace(/\.00$/, "")} PTS)` : "";
+        const text = m.reason === "lapInvalidated"
+          ? `VUELTA ANULADA · LÍMITES DE PISTA${ptsLabel}`
+          : `CORTE REGISTRADO${ptsLabel} · CUIDADO CON SANCIÓN`;
+        return { seq: m.seq, head: "AVISO DE LÍMITES DE PISTA", text, tone: "danger", holdMs: 5000 };
+      }
       case "penalty": {
         const what = m.detail === "timePenalty" ? `+${n} SEGUNDOS` : m.detail === "driveThrough" ? "DRIVE-THROUGH" : `STOP & GO ${n > 0 ? `${n} s` : ""}`.trim();
-        return { seq: m.seq, head: "SANCIÓN", text: `${what}${m.reason ? ` · ${penaltyReasonEs(m.reason).toUpperCase()}` : ""}`, tone: "danger" };
+        return { seq: m.seq, head: "SANCIÓN", text: `${what}${m.reason ? ` · ${penaltyReasonEs(m.reason).toUpperCase()}` : ""}`, tone: "danger", holdMs: 7000 };
       }
     }
     return null;
@@ -82,14 +96,15 @@
 
   $effect(() => {
     const list = snap?.raceControl ?? [];
-    const last = list[list.length - 1];
-    if (!last || last.seq <= rcSeen) return;
-    rcSeen = last.seq;
-    const b = rcText(last);
-    if (!b) return;
-    rcBanner = b;
-    if (rcTimer) clearTimeout(rcTimer);
-    rcTimer = setTimeout(() => (rcBanner = null), b.tone === "danger" ? 7000 : 4500);
+    for (const m of list) {
+      if (m.seq <= rcSeen) continue;
+      rcSeen = m.seq;
+      const b = rcText(m);
+      if (!b) continue;
+      rcBanner = b;
+      if (rcTimer) clearTimeout(rcTimer);
+      rcTimer = setTimeout(() => (rcBanner = null), b.holdMs);
+    }
   });
 
   interface PenaltyAlertState {
@@ -122,9 +137,17 @@
     if (!(config.value.general.animations?.penaltyAlertAnim ?? true)) return null;
     if (penaltyTest) return penaltyTest;
     // Penalties live on the player's car in the standings, not on the telemetry player.
-    const list = snap?.vehicles.find((v) => v.isPlayer)?.penalties;
-    if (!list || list.length === 0) return null;
+    const me = snap?.vehicles.find((v) => v.isPlayer);
+    if (!me || me.numPenalties <= 0) return null;
+    const list = me.penalties ?? [];
     const pen = list[0];
+    if (!pen) {
+      return {
+        title: "SANCIÓN ACTIVA",
+        detail: "CONSULTANDO TIPO DE SANCIÓN · CUMPLIR EN BOXES",
+        badge: me.numPenalties > 1 ? `×${me.numPenalties}` : "PEN",
+      };
+    }
     const title =
       pen.kind === "stopGo"
         ? `STOP & GO${pen.seconds > 0 ? ` · ${Math.round(pen.seconds)}s` : ""}`
@@ -133,10 +156,22 @@
           : pen.kind === "timePenalty"
             ? `+${Math.round(pen.seconds)} SEGUNDOS`
             : "SANCIÓN ACTIVA";
+    const shortBadge =
+      pen.kind === "stopGo"
+        ? `S/G${pen.seconds > 0 ? ` ${Math.round(pen.seconds)}s` : ""}`
+        : pen.kind === "driveThrough"
+          ? "DT"
+          : pen.kind === "timePenalty"
+            ? `+${Math.round(pen.seconds)}s`
+            : "PEN";
+    const fallbackDetail =
+      pen.kind === "timePenalty"
+        ? "SE SUMA AL TIEMPO FINAL DE CARRERA"
+        : "CUMPLIR EN BOXES ANTES DE 3 VUELTAS";
     return {
       title,
-      detail: pen.reason ? penaltyReasonEs(pen.reason).toUpperCase() : "CUMPLIR EN BOXES ANTES DE 3 VUELTAS",
-      badge: list.length > 1 ? `×${list.length}` : "PEN",
+      detail: pen.reason ? penaltyReasonEs(pen.reason).toUpperCase() : fallbackDetail,
+      badge: me.numPenalties > 1 ? `${shortBadge} +${me.numPenalties - 1}` : shortBadge,
     };
   });
 
@@ -243,22 +278,16 @@
     if (!(config.value.general.animations?.startLightsAnim ?? true)) return;
     if (startLightsTestInterval) clearInterval(startLightsTestInterval);
     if (startLightsTimer) clearTimeout(startLightsTimer);
-    let step = 1;
-    startLights = { total: 5, lit: 1, lightsOut: false };
-    startLightsTestInterval = setInterval(() => {
-      step++;
-      if (step <= 5) {
-        startLights = { total: 5, lit: step, lightsOut: false };
-      } else {
-        if (startLightsTestInterval) clearInterval(startLightsTestInterval);
-        startLightsTestInterval = null;
-        startLights = { total: 5, lit: 0, lightsOut: true };
-        startLightsTimer = setTimeout(() => {
-          startLights = null;
-          startLightsTimer = null;
-        }, 1700);
-      }
-    }, 850);
+    // Solid red gantry -> solid green on race start (matches LMU).
+    startLights = { total: 5, lightsOut: false };
+    startLightsTestInterval = setTimeout(() => {
+      startLightsTestInterval = null;
+      startLights = { total: 5, lightsOut: true };
+      startLightsTimer = setTimeout(() => {
+        startLights = null;
+        startLightsTimer = null;
+      }, 2000);
+    }, 2800) as unknown as ReturnType<typeof setInterval>;
   }
 
   function runPenaltyTest() {
@@ -355,42 +384,35 @@
     const cls = (me?.class || p.vehicleClass || "").toUpperCase();
     const curPos = me?.classPlace && me.classPlace > 0 ? me.classPlace : (me?.place ?? 0);
 
-    // #1 Start Lights TV Gantry (rF2/LMU startLight countdown)
+    // #1 Start Lights TV Gantry — solid RED when about to start, solid GREEN at race start (matches LMU)
     if ((config.value.general.animations?.startLightsAnim ?? true) && !startLightsTestInterval) {
       const total = Math.max(5, Math.min(6, s.numRedLights || 5));
       const sl = s.startLight || 0;
       const greenNow = s.kind === "race" && s.phase === 5 && (prevPhase === 3 || prevPhase === 4);
       const toGreen = countdown.update(snap);
-      if (toGreen != null) {
-        // Rolling start on its last approach: "VERDE EN 12 s", then a red light per second.
+      const aboutToStartRolling = s.phase === 3 && toGreen != null;
+      const aboutToStartStanding = s.phase === 4 && sl >= 1 && sl <= total;
+
+      if (aboutToStartStanding || aboutToStartRolling) {
         if (startLightsTimer) {
           clearTimeout(startLightsTimer);
           startLightsTimer = null;
         }
-        const lit = toGreen > 5 ? 0 : Math.min(5, 6 - Math.ceil(toGreen));
-        startLights = { total: 5, lit, lightsOut: false, countdown: toGreen };
-      } else if (startLights?.countdown != null && s.phase === 3) {
-        startLights = null;
-      }
-      // Red lights only in the countdown (phase 4), not when the formation lap begins.
-      if (s.phase === 4 && sl >= 1 && sl <= total) {
-        if (startLightsTimer) {
-          clearTimeout(startLightsTimer);
-          startLightsTimer = null;
-        }
-        startLights = { total, lit: sl, lightsOut: false };
+        startLights = { total: aboutToStartStanding ? total : 5, lightsOut: false };
       } else if (
         (s.phase >= 4 && prevStartLight >= 1 && prevStartLight <= total && (sl === 0 || sl > total)) ||
         (greenNow && Date.now() - lightsOutAt > 15_000)
       ) {
-        // Lights out, or the race going green (rolling start): the real start.
+        // Race start: all lights turn solid GREEN.
         lightsOutAt = Date.now();
-        startLights = { total, lit: 0, lightsOut: true };
+        startLights = { total: 5, lightsOut: true };
         if (startLightsTimer) clearTimeout(startLightsTimer);
         startLightsTimer = setTimeout(() => {
           startLights = null;
           startLightsTimer = null;
-        }, 1700);
+        }, 2000);
+      } else if (startLights && !startLights.lightsOut && s.phase !== 3 && s.phase !== 4) {
+        startLights = null;
       }
       prevStartLight = sl;
       prevPhase = s.phase;
@@ -578,18 +600,15 @@
       ]}
     >
       <div class="flex items-center gap-3">
-        {#each { length: startLights.total } as _, idx}
-          {@const isOn = !startLights.lightsOut && idx < startLights.lit}
+        {#each { length: startLights.total } as _}
           <div class="flex flex-col gap-1.5 rounded-lg border border-white/10 bg-black/80 p-1.5">
             {#each [0, 1] as _row}
               <div
                 class={[
                   "h-5 w-5 rounded-full transition-all duration-100",
                   startLights.lightsOut
-                    ? "bg-emerald-400 shadow-[0_0_18px_#34d399]"
-                    : isOn
-                      ? "bg-red-500 shadow-[0_0_22px_#ef4444,inset_0_0_8px_#fecaca]"
-                      : "bg-neutral-800/90",
+                    ? "bg-emerald-400 shadow-[0_0_22px_#34d399,inset_0_0_8px_#a7f3d0]"
+                    : "bg-red-500 shadow-[0_0_22px_#ef4444,inset_0_0_8px_#fecaca]",
                 ]}
               ></div>
             {/each}
@@ -603,10 +622,8 @@
         ]}
       >
         {startLights.lightsOut
-          ? "🟢 ¡SALIDA! LIGHTS OUT!"
-          : startLights.countdown != null
-            ? `SALIDA LANZADA · VERDE EN ${Math.max(1, Math.ceil(startLights.countdown))} s`
-            : `SEMÁFORO DE SALIDA · ${startLights.lit}/${startLights.total}`}
+          ? "🟢 ¡SALIDA! ¡BANDERA VERDE!"
+          : "🔴 SEMÁFORO EN ROJO · PREPARADOS"}
       </span>
     </div>
   </div>
@@ -619,10 +636,27 @@
         transition:fly={{ y: -20, duration: 220 }}
         class={[
           "flex flex-col items-center rounded-lg border-2 px-6 py-2 text-center shadow-[0_12px_40px_rgba(0,0,0,0.85)] backdrop-blur-md",
-          rcBanner.tone === "danger" ? "border-red-500 bg-[#1c0507]/95" : "border-amber-400 bg-[#1c1404]/95",
+          rcBanner.tone === "danger"
+            ? "border-red-500 bg-[#1c0507]/95"
+            : rcBanner.tone === "orange"
+              ? "border-orange-400 bg-[#1f0f04]/95"
+              : rcBanner.tone === "green"
+                ? "border-emerald-400 bg-[#051a10]/95"
+                : "border-amber-400 bg-[#1c1404]/95",
         ]}
       >
-        <span class={["font-display text-[11px] font-black tracking-[0.3em]", rcBanner.tone === "danger" ? "text-red-400" : "text-amber-300"]}>
+        <span
+          class={[
+            "font-display text-[11px] font-black tracking-[0.3em]",
+            rcBanner.tone === "danger"
+              ? "text-red-400"
+              : rcBanner.tone === "orange"
+                ? "text-orange-300"
+                : rcBanner.tone === "green"
+                  ? "text-emerald-300"
+                  : "text-amber-300",
+          ]}
+        >
           {rcBanner.head}
         </span>
         <span class="font-display text-lg font-black tracking-wide text-white">{rcBanner.text}</span>

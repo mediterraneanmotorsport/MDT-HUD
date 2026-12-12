@@ -29,6 +29,8 @@
   let trackLimitsUntil = $state(0);
   let wasCaution = false;
   let greenFlagUntil = $state(0);
+  let prevPhase = -1;
+  let startGreenUntil = $state(0);
   let now = $state(Date.now());
 
   $effect(() => {
@@ -39,6 +41,10 @@
 
     const s = snap?.session;
     const me = snap?.vehicles.find((v) => v.isPlayer);
+    if (s && s.kind === "race" && s.phase === 5 && (prevPhase === 3 || prevPhase === 4)) {
+      startGreenUntil = Date.now() + 2000;
+    }
+    prevPhase = s?.phase ?? -1;
     const isCaution = Boolean(
       s &&
         (s.phase === 6 ||
@@ -59,11 +65,13 @@
     const p = snap?.player;
     const me = snap?.vehicles.find((v) => v.isPlayer);
     const banners: Banner[] = [];
-    let lights: { total: number; lit: number } | null = null;
+    let lights: { total: number; green: boolean } | null = null;
     if (!s) return { banners, lights };
 
-    if (s.phase === 4 && s.numRedLights > 0) {
-      lights = { total: s.numRedLights, lit: Math.min(s.startLight, s.numRedLights) };
+    if (s.phase === 4 && s.numRedLights > 0 && s.startLight >= 1) {
+      lights = { total: s.numRedLights, green: false };
+    } else if (now < startGreenUntil && s.phase === 5) {
+      lights = { total: Math.max(5, s.numRedLights || 5), green: true };
     }
     if (s.phase === 6 || s.yellowFlagState > 0) {
       banners.push({ id: "fcy", text: "Full Course Yellow", bg: "#ffd400", fg: "#111", shimmer: true });
@@ -113,8 +121,12 @@
         transition:scale={animate ? { start: 0.85, duration: 220 } : { duration: 0 }}
         class="hud flex justify-center gap-2 p-2.5"
       >
-        {#each Array(view.lights.total) as _, i}
-          <div class="mdt-start-light h-7 w-7 rounded-full transition-colors duration-75" class:lit={i < view.lights.lit} style:background={i < view.lights.lit ? "#e3101f" : "rgb(255 255 255 / 0.1)"}></div>
+        {#each Array(view.lights.total) as _}
+          <div
+            class="mdt-start-light h-7 w-7 rounded-full transition-colors duration-75 lit"
+            style:background={view.lights.green ? "#22c55e" : "#e3101f"}
+            style:box-shadow={view.lights.green ? "0 0 14px #22c55e" : "0 0 14px #e3101f"}
+          ></div>
         {/each}
       </div>
     {/if}
