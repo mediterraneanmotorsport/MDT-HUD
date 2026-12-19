@@ -88,6 +88,7 @@ def main() -> None:
     ap.add_argument("--attn", default="eager", help="eager: ROCm SDPA failed with padded batches on the RX 9070 XT")
     ap.add_argument("--max-steps", type=int, default=0, help="stop early (smoke test)")
     ap.add_argument("--device", default="cuda", help="cpu when the GPU driver is unstable")
+    ap.add_argument("--pad-to", type=int, default=16, help="batch length rounded up to this (fewer shapes for ROCm)")
     ap.add_argument("--save-every", type=int, default=0,
                     help="save a resumable checkpoint every N steps (ROCm on Windows can abort mid-run)")
     args = ap.parse_args()
@@ -143,7 +144,9 @@ def main() -> None:
         random.Random(args.seed * 1000 + epoch).shuffle(enc)
         for i in range(start_i if epoch == start_epoch else 0, len(enc), args.bs):
             batch = enc[i : i + args.bs]
-            n = max(len(x) for x, _ in batch)
+            # Rounded up to 16: few different shapes, so ROCm does not compile kernels for each new
+            # length (round 6 phrases carry the conversation card and vary much more in length).
+            n = -(-max(len(x) for x, _ in batch) // args.pad_to) * args.pad_to
             ids = torch.full((len(batch), n), tok.pad_token_id, dtype=torch.long)
             lab = torch.full((len(batch), n), -100, dtype=torch.long)
             att = torch.zeros((len(batch), n), dtype=torch.long)

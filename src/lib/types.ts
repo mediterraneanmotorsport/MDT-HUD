@@ -70,6 +70,8 @@ export interface Wheel {
   flat: boolean;
   detached: boolean;
   surfaceType: number;
+  /** Contact patch slide along the tyre, m/s (lock-up under braking, wheelspin on power). */
+  longPatchVel?: number;
 }
 
 export interface Player {

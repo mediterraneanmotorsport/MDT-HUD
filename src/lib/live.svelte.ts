@@ -15,6 +15,7 @@ import { sendSessionToDiscord } from "./discord";
 import { aiEngineer } from "./aiEngineer.svelte";
 import { remoteControl } from "./remoteControl.svelte";
 import { remoteStream } from "./remoteStream.svelte";
+import { radio } from "./radioPolicy.svelte";
 import { spotter } from "./spotter.svelte";
 import type { Snapshot, Status } from "./types";
 import { wheelControl } from "./wheelControl.svelte";
@@ -222,8 +223,7 @@ export async function startLive() {
     live.status = { ...live.status, demo: e.payload };
   });
   await listen("shortcut-toggle-spotter", () => {
-    config.value.spotter.enabled = !config.value.spotter.enabled;
-    saveConfig();
+    radio.toggleSilence();
   });
   await listen("shortcut-next-profile", () => {
     cycleNextProfile();
@@ -231,12 +231,15 @@ export async function startLive() {
   await listen("shortcut-toggle-broadcast", () => {
     toggleBroadcastMode();
   });
+  // «Volver a mi coche»: point LMU's camera and the HUD back at the player's car. Only one window
+  // acts, or the request would go out once per window.
   await listen("shortcut-reset-focus", () => {
-    if (live.snap?.vehicles) {
-      for (const v of live.snap.vehicles) {
-        v.isFocused = v.isPlayer;
-      }
-    }
+    if (isOverlayWindow || isRemoteView) return;
+    const me = live.snap?.vehicles?.find((v) => v.isPlayer);
+    if (!me) return;
+    const slot = me.slotId ?? me.id;
+    void api.focusVehicle(slot);
+    void api.setFocusedSlot(slot);
   });
   await listen<{ action?: string; value?: string }>("streamer-action", (e) => {
     if (isRemoteView || isOverlayWindow) return;
@@ -245,8 +248,7 @@ export async function startLive() {
     if (act === "toggle_broadcast") {
       toggleBroadcastMode();
     } else if (act === "toggle_spotter") {
-      config.value.spotter.enabled = !config.value.spotter.enabled;
-      saveConfig();
+      radio.toggleSilence();
     } else if (act === "next_profile") {
       cycleNextProfile();
     } else if (act === "set_profile" && val && config.value.profiles[val]) {
@@ -288,3 +290,7 @@ export async function startLive() {
     } catch {}
   }
 }
+
+// Dev only: a hot update of this module would start a second copy next to the old one (two
+// engineers or spotters talking at once, listeners twice): reload the page instead.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());

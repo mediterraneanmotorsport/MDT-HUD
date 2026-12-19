@@ -11,6 +11,7 @@ import { config, saveConfig } from "./config.svelte";
 import { ELEC_LABELS, type ElecId, type ElecOrder } from "./elecVoice";
 import { LMU_REACTION_MS, mfdFollow, pitMenu, type PitNav } from "./pitMenu.svelte";
 import type { Player, Snapshot } from "./types";
+import { isHybrid } from "./hybrid";
 
 /** Presses closer than this to the previous one are the repeats of a held button. */
 const HOLD_GAP_MS = 400;
@@ -38,7 +39,7 @@ export const ELEC: ElecDef[] = [
   { id: "tcSlip", label: "TC slip", up: "Traction Control Slip Angle Up", down: "Traction Control Slip Angle Down", read: (p) => p.tcSlip, show: (p) => String(p.tcSlip), has: (p) => p.tcMax > 0 },
   { id: "abs", label: "ABS", up: "Antilock Brake System Up", down: "Antilock Brake System Down", read: (p) => p.abs, show: (p) => of(p.abs, p.absMax), has: (p) => p.absMax > 0 },
   { id: "motorMap", label: "Mapa motor", up: "Increment Motor Map", down: "Decrement Motor Map", read: (p) => p.motorMap, show: (p) => of(p.motorMap, p.motorMapMax), has: (p) => p.motorMapMax > 0 },
-  { id: "regen", label: "Regeneración", up: "Increment Regeneration", down: "Decrement Regeneration", read: () => null /* telemetry only has the live kW harvested, not the setting */, show: (p) => `${Math.round(p.regenKw)} kW`, has: (p) => p.electricMotorState > 0 || p.regenKw > 0 },
+  { id: "regen", label: "Regeneración", up: "Increment Regeneration", down: "Decrement Regeneration", read: () => null /* telemetry only has the live kW harvested, not the setting */, show: (p) => `${Math.round(p.regenKw)} kW`, has: (p) => isHybrid(p) || p.regenKw > 0 },
   { id: "bias", label: "Reparto frenada", up: "Bias Forward", down: "Bias Rearward", read: (p) => Math.round(p.brakeBiasFront * 1000) / 10, show: (p) => `${(p.brakeBiasFront * 100).toFixed(1)}% del.`, has: () => true },
   { id: "migration", label: "Migración", up: "Brake Migration Forward", down: "Brake Migration Rearward", read: (p) => p.migration, show: (p) => String(p.migration), has: () => true },
   { id: "arbF", label: "Barra delantera", up: "Inc Front ARB", down: "Dec Front ARB", read: (p) => p.frontArb, show: (p) => String(p.frontArb), has: () => true },

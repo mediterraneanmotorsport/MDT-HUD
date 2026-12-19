@@ -4,7 +4,7 @@
   import { classColor, clock, lapTime, shortName } from "../lib/format";
   import { isMainDriverOnTrack, live, startLive } from "../lib/live.svelte";
   import { mobileNoSleep } from "../lib/noSleep";
-  import type { Snapshot, Vehicle } from "../lib/types";
+  import type { Snapshot } from "../lib/types";
   import { MOBILE_SERVER_BASE, wheelControl } from "../lib/wheelControl.svelte";
 
   type DeckTab = "main" | "widgets" | "cameras" | "themes" | "streamdeck";
@@ -27,7 +27,8 @@
   const me = $derived(vehicles.find((v) => v.isPlayer) ?? null);
   const mainOnTrack = $derived(isMainDriverOnTrack(snap));
   const activeProfileName = $derived(config.value.profiles[config.value.activeProfile]?.name ?? "Principal");
-  const spotterOn = $derived(Boolean(config.value.spotter?.enabled));
+  // The radio is not in «Silencio» (the mobile only sees the general level).
+  const spotterOn = $derived((config.value.radio?.level ?? "normal") !== "silent");
 
   const availableClasses = $derived.by(() => {
     const set = new Set<string>();
@@ -105,7 +106,7 @@
     { id: "headtohead", label: "Cara a Cara", icon: "🆚", group: "Broadcast" },
     { id: "gridpodium", label: "Parrilla / Podio", icon: "🥇", group: "Broadcast" },
     { id: "trackmap", label: "Mapa Circuito", icon: "🗺️", group: "Pista" },
-    { id: "radar", label: "Radar Spotter", icon: "📡", group: "Pista" },
+    { id: "radar", label: "Radar", icon: "📡", group: "Pista" },
     { id: "dashboard", label: "Dashboard", icon: "🏎️", group: "Piloto" },
     { id: "customdash", label: "Dash Studio", icon: "🎨", group: "Piloto" },
     { id: "pitbox", label: "Guía Boxes", icon: "🛑", group: "Piloto" },
@@ -119,7 +120,7 @@
     { id: "tog-hud", label: "Mostrar / Ocultar Overlay", action: "toggle_overlay" },
     { id: "tog-bc", label: "Alternar Modo Broadcast", action: "toggle_broadcast" },
     { id: "tog-edit", label: "Modo Edición Overlay", action: "toggle_edit" },
-    { id: "tog-spot", label: "Silenciar / Activar Spotter", action: "toggle_spotter" },
+    { id: "tog-spot", label: "Radio en silencio / activa", action: "toggle_spotter" },
     { id: "next-prof", label: "Siguiente Perfil de Overlay", action: "next_profile" },
     { id: "foc-bat", label: "Cámara: Batalla más cerrada", action: "focus_battle" },
     { id: "foc-lead", label: "Cámara: Líder de carrera", action: "focus_leader" },
@@ -296,10 +297,10 @@
         <button
           type="button"
           class={["deck-pad", spotterOn ? "border-sky-400/70 bg-sky-950/45" : "border-white/15 bg-white/5"]}
-          onclick={() => sendCmd("toggle_spotter", "", spotterOn ? "Spotter Silenciado" : "Spotter Activado")}
+          onclick={() => sendCmd("toggle_spotter", "", spotterOn ? "Radio en silencio" : "Radio activa")}
         >
           <span class="text-2xl">{spotterOn ? "🎙️" : "🔇"}</span>
-          <span class="font-display text-xs font-black uppercase">SPOTTER {spotterOn ? "ON" : "OFF"}</span>
+          <span class="font-display text-xs font-black uppercase">RADIO {spotterOn ? "ON" : "SILENCIO"}</span>
           <span class="text-[10px] opacity-65">Radio Ingeniero</span>
         </button>
 

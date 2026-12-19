@@ -32,6 +32,8 @@
       params: {
         enabled: Boolean(f.enabled && !edit),
         onlyOnTrack: Boolean(f.onlyOnTrack),
+        recordingCapture: Boolean(f.recordingCapture),
+        outsideGame: Boolean(f.outsideGame),
         contrast: f.contrast ?? 1.0,
         saturation: f.saturation ?? 1.0,
         vibrance: f.vibrance ?? 0.0,

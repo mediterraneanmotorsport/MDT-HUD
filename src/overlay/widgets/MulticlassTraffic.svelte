@@ -50,7 +50,6 @@
     }
 
     const myRank = classRank(me.class);
-    const estLap = me.estimatedLapTime > 30 ? me.estimatedLapTime : me.bestLap > 30 ? me.bestLap : 120;
     const mySpeed = Math.max(20, me.speed);
 
     let bestBehind: TrafficAlert | null = null;

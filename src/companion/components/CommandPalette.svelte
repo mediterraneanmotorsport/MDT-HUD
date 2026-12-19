@@ -5,14 +5,14 @@
     applyCompleteOverlayTheme,
     config,
     HUD_THEMES,
-    saveConfig,
     switchProfile,
     type PresetThemeId,
   } from "../../lib/config.svelte";
+  import { radio } from "../../lib/radioPolicy.svelte";
   import { live } from "../../lib/live.svelte";
   import { toasts } from "../../lib/toasts.svelte";
   import { wheelControl } from "../../lib/wheelControl.svelte";
-  import { nav, type Page } from "../nav.svelte";
+  import { nav } from "../nav.svelte";
   import { goToSetting, searchSettings } from "../settingsSearch";
 
   let {
@@ -94,13 +94,12 @@
       {
         id: "act-spotter",
         group: "Acciones rápidas",
-        label: config.value.spotter.enabled ? "Silenciar Spotter" : "Activar Spotter",
+        label: radio.muted ? "Quitar el silencio de la radio" : "Radio en silencio",
         hint: "Ctrl+Shift+F8",
         icon: "🎙️",
         run: () => {
-          config.value.spotter.enabled = !config.value.spotter.enabled;
-          saveConfig();
-          toasts.push(config.value.spotter.enabled ? "Spotter activado" : "Spotter silenciado", { kind: "success" });
+          const muted = radio.toggleSilence();
+          toasts.push(muted ? "Radio en silencio (solo coches al lado)" : "Radio activa de nuevo", { kind: "success" });
         },
       },
       {

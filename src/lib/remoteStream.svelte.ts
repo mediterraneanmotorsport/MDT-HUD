@@ -1,7 +1,7 @@
 import mqtt, { type MqttClient } from "mqtt";
 import { live } from "./live.svelte";
 import { config } from "./config.svelte";
-import type { Snapshot, Vehicle } from "./types";
+import type { Snapshot } from "./types";
 
 export interface ActiveLiveSession {
   id: string;
@@ -52,7 +52,6 @@ class RemoteStreamStore {
   private lastBroadcastAt = 0;
   private lastAnnounceAt = 0;
   private lastDriverName = "";
-  private cleanupInterval?: ReturnType<typeof setInterval>;
   private originalLocalSnap: Snapshot | null = null;
   private usingFallback = false;
 
@@ -65,7 +64,7 @@ class RemoteStreamStore {
     this.connect(BROKER_PRIMARY);
 
     // Prune stale sessions every 1.5 seconds (prune if silent for > 5s)
-    this.cleanupInterval = setInterval(() => {
+    setInterval(() => {
       const now = Date.now();
       this.sessions = this.sessions.filter((s) => now - s.updatedAt < 5000);
       if (this.spectatingId && !this.sessions.some((s) => s.id === this.spectatingId)) {
@@ -204,8 +203,8 @@ class RemoteStreamStore {
     const inTrack = Boolean(snap.inRealtime || live.status.demo);
     const inPits = Boolean(!inTrack || snap.player?.inPits || !snap.player);
 
-    const carName = playerVeh?.model || snap.session?.car || snap.player?.vehicleModel || "LMU Car";
-    const carClassName = playerVeh?.class || snap.player?.carClass || snap.player?.vehicleClass || "LMU";
+    const carName = playerVeh?.model || snap.player?.vehicleModel || "LMU Car";
+    const carClassName = playerVeh?.class || snap.player?.vehicleClass || "LMU";
 
     // 1. Announce session metadata every 2 seconds
     if (now - this.lastAnnounceAt >= 2000) {
@@ -219,8 +218,8 @@ class RemoteStreamStore {
         carClass: carClassName,
         track: snap.session?.track || "Circuito en vivo",
         lap: snap.player?.lapNumber || playerVeh?.totalLaps || 1,
-        lastLapTime: snap.player?.lastLapTime || playerVeh?.lastLap || 0,
-        bestLapTime: snap.player?.bestLapTime || playerVeh?.bestLap || 0,
+        lastLapTime: snap.timing?.lastLapTime || playerVeh?.lastLap || 0,
+        bestLapTime: snap.timing?.personalBest || playerVeh?.bestLap || 0,
         speedKmh: Math.round((snap.player?.speed || 0) * 3.6),
         gear: snap.player?.gear ?? 0,
         rpm: Math.round(snap.player?.rpm || 0),

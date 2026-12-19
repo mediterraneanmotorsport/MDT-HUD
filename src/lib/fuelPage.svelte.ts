@@ -89,7 +89,7 @@ class FuelPageController {
       if (!plan?.changes.length) return "No encuentro la energía en el menú de boxes.";
       await pitMenu.applyChanges(plan.changes);
       const margin = this.margin ? ` con ${String(this.margin).replace(".", ",")} vueltas de margen` : "";
-      return `Hecho: ${plan.said.join(", ")}, para unas ${Math.round(need.lapsAfter)} vueltas${margin}.`;
+      return `Hecho, ${plan.said.join(", ")}. Te llega para unas ${Math.round(need.lapsAfter)} vueltas${margin}.`;
     } catch (e) {
       return `No he podido cambiar la parada: ${String(e)}`;
     } finally {

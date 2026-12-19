@@ -50,7 +50,7 @@ pub struct TelemWheel {
     pub suspension_deflection: f64,
     pub ride_height: f64,
     pub susp_force: f64,
-    pub brake_temp: f64, // Celsius
+    pub brake_temp: f64, // Kelvin in LMU (the rF2 header says Celsius)
     pub brake_pressure: f64,
     pub rotation: f64,
     pub lateral_patch_vel: f64,

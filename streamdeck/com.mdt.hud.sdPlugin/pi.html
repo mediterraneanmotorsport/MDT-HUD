@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>MDT HUD</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 8px 12px;
+        background: #2d2d2d;
+        color: #d8d8d8;
+        font: 13px "Segoe UI", Arial, sans-serif;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        margin: 6px 0;
+        gap: 10px;
+      }
+      .row label {
+        width: 96px;
+        flex: none;
+        text-align: right;
+        color: #9a9a9a;
+      }
+      .row select,
+      .row input {
+        flex: 1;
+        min-width: 0;
+        background: #3d3d3d;
+        color: #e6e6e6;
+        border: 1px solid #4a4a4a;
+        border-radius: 3px;
+        padding: 4px 6px;
+        font: inherit;
+      }
+      .hint {
+        margin: 2px 0 8px 106px;
+        color: #8a8a8a;
+        font-size: 12px;
+        line-height: 1.35;
+      }
+      .btns {
+        display: flex;
+        gap: 6px;
+        flex: 1;
+      }
+      .btns button {
+        flex: 1;
+        background: #3d3d3d;
+        color: #e6e6e6;
+        border: 1px solid #555;
+        border-radius: 3px;
+        padding: 4px 0;
+        font: inherit;
+        cursor: pointer;
+      }
+      .btns button:hover {
+        background: #4a4a4a;
+      }
+      .section {
+        margin: 14px 0 4px;
+        padding-top: 8px;
+        border-top: 1px solid #444;
+        color: #2287ec;
+        font-weight: 600;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="h-auto" class="hint hidden" style="margin-left:0">
+      Panel MDT. Abajo siempre: <b>VOLVER</b> (a tu perfil) y las pestañas <b>CARRERA</b>, <b>BOXES</b>, <b>GOMAS</b> y
+      <b>COCHE</b> (púlsala otra vez para <b>SETUP</b>). Arriba, la página: cambia sola según el momento (garaje, pit lane,
+      en pista) y con las pestañas eliges otra hasta el siguiente cambio. En carrera, la fila de arriba es la barra de
+      delta con las luces de RPM en el fondo.
+    </div>
+
+    <div id="h-abrir" class="hint hidden" style="margin-left:0">
+      Pon esta tecla en tu perfil de siempre. Al pulsarla entras en el panel <b>MDT HUD</b>; dentro, <b>VOLVER</b> te
+      devuelve aquí. Con una bandera en pista se ilumina de su color.
+    </div>
+
+    <div id="f-metric" class="row hidden"><label>Dato</label><select data-key="metric" data-list="metrics"></select></div>
+
+    <div id="f-question" class="row hidden"><label>Pregunta</label><select data-key="question" data-list="questions"></select></div>
+    <div id="f-text" class="row hidden"><label>O escribe</label><input data-key="text" placeholder="Tu pregunta (opcional)" /></div>
+    <div id="h-text" class="hint hidden">Si escribes una pregunta, se usa en lugar de la de la lista. Escríbela como se la dirías por radio.</div>
+
+    <div id="f-feeling" class="row hidden"><label>Lo que notas</label><select data-key="feeling" data-list="feelings"></select></div>
+    <div id="h-feeling" class="hint hidden">El ingeniero te dice qué cambiar del setup. Necesita el archivo de setup del coche y, para ser más fino, un par de vueltas limpias.</div>
+
+    <div id="f-row" class="row hidden"><label>Fila de boxes</label><select data-key="row" data-list="pitRows"></select></div>
+    <div id="f-step" class="row hidden"><label>Cada pulsación</label><select data-key="step" data-list="pitSteps"></select></div>
+    <div id="h-pit" class="hint hidden">La tecla muestra lo que hay ahora en el menú de boxes. El ingeniero te confirma el cambio por radio.</div>
+
+    <div id="f-elec" class="row hidden"><label>Ajuste</label><select data-key="elec" data-list="elec"></select></div>
+    <div id="f-delta" class="row hidden">
+      <label>Dirección</label>
+      <select data-key="delta">
+        <option value="1">Subir</option>
+        <option value="-1">Bajar</option>
+      </select>
+    </div>
+
+    <div id="f-app" class="row hidden"><label>Acción</label><select data-key="app" data-list="app"></select></div>
+
+    <div id="f-title" class="row hidden"><label>Texto tecla</label><input data-key="title" placeholder="Opcional · | para 2 líneas" /></div>
+
+    <div id="f-flags" class="row">
+      <label>Banderas</label>
+      <select data-key="flags">
+        <option value="1">Iluminar la tecla con las banderas</option>
+        <option value="0">No iluminar esta tecla</option>
+      </select>
+    </div>
+
+    <div class="section">Para todo el Stream Deck</div>
+    <div class="row">
+      <label>Inicio</label>
+      <select data-global="intro" data-list="intros"></select>
+    </div>
+    <div class="row">
+      <label>Ver efecto</label>
+      <div class="btns">
+        <button data-preview="boot">Inicio</button>
+        <button data-preview="lights">Semáforo</button>
+        <button data-preview="flag">Bandera</button>
+      </div>
+    </div>
+
+    <div id="h-offline" class="hint">Necesita MDT HUD abierto en este PC. Las banderas y el semáforo salen solos en pista; estos botones solo los enseñan.</div>
+
+    <script>
+      // Fields each action uses (the action ids are in manifest.json).
+      const FIELDS = {
+        "com.mdt.hud.dato": ["f-metric"],
+        "com.mdt.hud.hablar": ["f-title"],
+        "com.mdt.hud.pregunta": ["f-question", "f-text", "h-text", "f-title"],
+        "com.mdt.hud.sensacion": ["f-feeling", "h-feeling", "f-title"],
+        "com.mdt.hud.parada": ["f-row", "f-step", "h-pit"],
+        "com.mdt.hud.electronica": ["f-elec", "f-delta"],
+        "com.mdt.hud.app": ["f-app", "f-title"],
+        "com.mdt.hud.auto": ["h-auto"],
+        "com.mdt.hud.abrir": ["h-abrir"],
+      };
+      const DEFAULTS = { flags: "1", metric: "fuel_laps", question: "summary", feeling: "under_entry_slow", row: "1", step: "1", elec: "tc", delta: "1", app: "report" };
+
+      let socket = null;
+      let actionId = "";
+      document.querySelectorAll("[data-preview]").forEach((b) =>
+        b.addEventListener("click", () => {
+          if (socket && socket.readyState === 1)
+            socket.send(JSON.stringify({ event: "sendToPlugin", action: actionId, context: uuid, payload: { preview: b.dataset.preview, intro: globals.intro } }));
+        }),
+      );
+      let uuid = "";
+      let settings = {};
+      let globals = {};
+
+      function sendPlugin(payload) {
+        if (socket && socket.readyState === 1) socket.send(JSON.stringify({ event: "sendToPlugin", action: actionId, context: uuid, payload }));
+      }
+      document.querySelectorAll("[data-global]").forEach((el) =>
+        el.addEventListener("change", () => {
+          globals[el.dataset.global] = el.value;
+          sendPlugin({ globals: { [el.dataset.global]: el.value } });
+          // Choosing a start sequence shows it at once.
+          if (el.dataset.global === "intro") sendPlugin({ preview: "boot", intro: el.value });
+        }),
+      );
+
+      function save() {
+        if (socket && socket.readyState === 1) socket.send(JSON.stringify({ event: "setSettings", context: uuid, payload: settings }));
+      }
+
+      function fill(lists) {
+        document.querySelectorAll("select[data-list]").forEach((sel) => {
+          const items = lists[sel.dataset.list] || [];
+          sel.innerHTML = "";
+          for (const [value, name] of items) {
+            const o = document.createElement("option");
+            o.value = value;
+            o.textContent = name;
+            sel.appendChild(o);
+          }
+        });
+        show();
+      }
+
+      function show() {
+        document.querySelectorAll("[data-key]").forEach((el) => {
+          const k = el.dataset.key;
+          const v = settings[k] ?? DEFAULTS[k] ?? "";
+          el.value = String(v);
+        });
+        document.querySelectorAll("[data-global]").forEach((el) => {
+          if (globals[el.dataset.global] != null) el.value = String(globals[el.dataset.global]);
+        });
+      }
+
+      document.querySelectorAll("[data-key]").forEach((el) => {
+        const ev = el.tagName === "INPUT" ? "input" : "change";
+        el.addEventListener(ev, () => {
+          settings[el.dataset.key] = el.value;
+          save();
+        });
+      });
+
+      // Called by Stream Deck when the inspector opens.
+      window.connectElgatoStreamDeckSocket = function (port, piUUID, registerEvent, info, actionInfo) {
+        uuid = piUUID;
+        const act = JSON.parse(actionInfo);
+        actionId = act.action;
+        settings = (act.payload && act.payload.settings) || {};
+        for (const id of FIELDS[act.action] || []) document.getElementById(id).classList.remove("hidden");
+        // The first time, the defaults become the key's settings, so plugin and inspector agree.
+        let changed = false;
+        for (const id of FIELDS[act.action] || []) {
+          const el = document.querySelector(`#${id} [data-key]`);
+          if (el && settings[el.dataset.key] == null && DEFAULTS[el.dataset.key] != null) {
+            settings[el.dataset.key] = DEFAULTS[el.dataset.key];
+            changed = true;
+          }
+        }
+        show();
+        socket = new WebSocket(`ws://127.0.0.1:${port}`);
+        socket.onopen = () => {
+          socket.send(JSON.stringify({ event: registerEvent, uuid }));
+          if (changed) save();
+        };
+        socket.onmessage = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.event === "sendToPropertyInspector" && msg.payload && msg.payload.globals) globals = msg.payload.globals;
+          if (msg.event === "sendToPropertyInspector" && msg.payload && msg.payload.lists) fill(msg.payload.lists);
+          if (msg.event === "didReceiveSettings" && msg.payload) {
+            settings = msg.payload.settings || {};
+            show();
+          }
+        };
+      };
+    </script>
+  </body>
+</html>

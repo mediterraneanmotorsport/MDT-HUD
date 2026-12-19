@@ -4,6 +4,7 @@
   import { isNativeTauri } from "../lib/api";
   import {
     CLEAN_FX_SLIDERS,
+    applyFxLook,
     config,
     DEFAULT_ONBOARD_FX,
     ONBOARD_FX_PRESETS,
@@ -71,6 +72,8 @@
     const copy = { ...src } as Record<string, unknown>;
     delete copy.enabled;
     delete copy.onlyOnTrack;
+    delete copy.recordingCapture;
+    delete copy.outsideGame;
     delete copy.preset;
     delete copy.toggleKey;
     delete copy.userPresets;
@@ -99,7 +102,7 @@
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack.slice(-29), cur];
     const target = ensureFx();
-    Object.assign(target, CLEAN_FX_SLIDERS, prev);
+    applyFxLook(target, prev);
     target.preset = "custom";
     saveConfig();
     toast("↶ Deshecho");
@@ -112,7 +115,7 @@
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack.slice(-29), cur];
     const target = ensureFx();
-    Object.assign(target, CLEAN_FX_SLIDERS, next);
+    applyFxLook(target, next);
     target.preset = "custom";
     saveConfig();
     toast("↷ Rehecho");
@@ -130,7 +133,7 @@
       return;
     }
     pushUndoSnapshot(true);
-    Object.assign(target, CLEAN_FX_SLIDERS, stored);
+    applyFxLook(target, stored);
     target.preset = "custom";
     target.enabled = true;
     activeSlot = slot;
@@ -198,7 +201,7 @@
   function applyUserPreset(preset: UserFxPreset) {
     pushUndoSnapshot(true);
     const target = ensureFx();
-    Object.assign(target, CLEAN_FX_SLIDERS, preset.values);
+    applyFxLook(target, preset.values);
     target.preset = "custom";
     target.enabled = true;
     saveConfig();
@@ -271,7 +274,7 @@
       }
       pushUndoSnapshot(true);
       const target = ensureFx();
-      Object.assign(target, CLEAN_FX_SLIDERS, parsed.values);
+      applyFxLook(target, parsed.values);
       target.preset = "custom";
       target.enabled = true;
       saveConfig();
@@ -335,6 +338,8 @@
     const metaKeys = new Set([
       "enabled",
       "onlyOnTrack",
+      "recordingCapture",
+      "outsideGame",
       "preset",
       "toggleKey",
       "editorDocked",
@@ -365,7 +370,7 @@
   function applyPreset(id: Exclude<OnboardFxPresetId, "custom">) {
     pushUndoSnapshot(true);
     const target = ensureFx();
-    Object.assign(target, CLEAN_FX_SLIDERS, ONBOARD_FX_PRESETS[id].values);
+    applyFxLook(target, ONBOARD_FX_PRESETS[id].values);
     target.preset = id;
     target.enabled = true;
     saveConfig();

@@ -36,3 +36,5 @@
 
 ## Próximo paso
 - Esperar resultado de la prueba de la beta.7 y la subida del usuario.
+- 2026-12-16 claude: la ronda 5 queda superada por la **ronda 6** (`D:/MDT-cache/llm/release/mdt-ia-intents-3.gguf`, 444.414.816 bytes, SHA256 3ec19c7192ba6342a30af8fa028559adf0dd8f64c03afa55296cc3f573dea3a0; lee la ficha de la conversación). `llm_local.rs` ya apunta a `mdt-ia-3/mdt-ia-intents-3.gguf`. Falta que el usuario suba ese archivo a una release `mdt-ia-3` (sin marcar latest), junto con LICENSE-Qwen3-Apache-2.0.txt.
+- 2026-12-16 claude: superada por la **ronda 7** (`D:/MDT-cache/llm/release/mdt-ia-intents-4.gguf`, 444.414.816 bytes, SHA256 453e8e6f710d14bb328fd4218996f580eeffca5c0f23d1408b9a09a8d7ab29de). `llm_local.rs` apunta a `mdt-ia-4/mdt-ia-intents-4.gguf`. Hay que subir solo ese archivo a una release `mdt-ia-4` (sin marcar latest) con LICENSE-Qwen3-Apache-2.0.txt; `mdt-ia-2` y `mdt-ia-3` ya no hacen falta.

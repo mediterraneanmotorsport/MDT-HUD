@@ -2458,7 +2458,7 @@
             />
           </label>
           <label class="flex items-center justify-between cursor-pointer">
-            <span class="text-[11px] text-fg">LEDs laterales de alerta (Spotter / Banderas / Corte)</span>
+            <span class="text-[11px] text-fg">LEDs laterales de alerta (Coche al lado / Banderas / Corte)</span>
             <input
               type="checkbox"
               checked={activeDash.sideLedsEnabled ?? false}

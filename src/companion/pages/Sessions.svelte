@@ -6,7 +6,6 @@
   import { dateTime, lapTime } from "../../lib/format";
   import type { Filters, LapRecord, SessionSummary } from "../../lib/types";
   import { config } from "../../lib/config.svelte";
-  import { uploadable, uploads } from "../../lib/uploads.svelte";
   import CarRender from "../../lib/CarRender.svelte";
   import TrackHero from "../../lib/TrackHero.svelte";
   import LapTable from "../components/LapTable.svelte";
@@ -53,18 +52,6 @@
   }
 
   const fromGame = $derived(current?.source === "lmu");
-  const toUpload = $derived(fromGame ? laps.filter((l) => uploadable(l) && !uploads.byLap[l.id]) : []);
-  let uploadNote = $state("");
-
-  async function uploadSession() {
-    uploadNote = "";
-    try {
-      const queued = await api.uploadLaps(toUpload.map((l) => l.id));
-      if (queued === 0) uploadNote = "Ninguna vuelta de esta sesión se puede subir.";
-    } catch (e) {
-      uploadNote = String(e);
-    }
-  }
 
   async function deleteLap(l: LapRecord) {
     if (!confirm(`¿Eliminar vuelta ${l.lapNumber} (${lapTime(l.lapTime)})?`)) return;
@@ -206,7 +193,6 @@
           </div>
         </TrackHero>
       </div>
-      {#if uploadNote}<p class="mb-2 text-xs text-bad">{uploadNote}</p>{/if}
       {#if exportMsg}<p class="mb-2 text-xs font-semibold text-accent">{exportMsg}</p>{/if}
       <div class="mb-2 flex flex-wrap items-center justify-between gap-4">
         <p class="text-xs text-muted">Haz clic en las vueltas para seleccionarlas (A, luego B) y compararlas.</p>

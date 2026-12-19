@@ -9,6 +9,7 @@ import { styleReply } from "./personalityVoice";
 import type { PitMenuEntry } from "./pitMenu.svelte";
 import { normalizePitText, parsePitCommand, type PitPlan } from "./pitVoice";
 import type { Snapshot } from "./types";
+import { fixCompoundWords } from "./sttHints";
 
 export type PitPrepStep = "tyres" | "pressures" | "damage" | "fuel" | "extras";
 
@@ -68,9 +69,19 @@ export function isPitPrepStart(raw: string): boolean {
   // Exclude "prepara tú la parada" (automatic offerStop) and readback questions ("qué tengo en la parada")
   if (/\btu\b/.test(q) || /^(que|como|dime|repasa|resumen)\b/.test(q)) return false;
   return (
-    /\b(prepara\w*|configura\w*|organiza\w*|monta\w*|hacemos|vamos a preparar|ayudame a preparar)\b.*\b(parada|boxes|pit)\b/.test(q) ||
+    // "varada", "barada", "el aparado": how the recognizer hears "parada" (real RadioLog phrases).
+    /\b(prepara\w*|configura\w*|organiza\w*|monta\w*|hacemos|vamos a preparar|ayudame a preparar)\b.*\b(parada|varada|barada|aparado|boxes|pit)\b/.test(q) ||
     /^(prepara la parada|preparamos la parada|preparar parada|vamos a boxes)$/.test(q)
   );
+}
+
+/**
+ * Only "prepara la parada" and nothing else (a name before it is fine): said while the assistant is
+ * open, it starts over. "Monta medios para la parada" stays an answer to the current step.
+ */
+export function isPitPrepRestart(raw: string): boolean {
+  const q = normalizePitText(raw).replace(/[;,.]/g, " ").replace(/\s+/g, " ").trim();
+  return /^(?:\w+ )?(?:oye |venga |vale )?(?:prepar\w*|vamos a preparar|empieza\w*|empezamos)(?: de nuevo| otra vez)? (?:la |el |a )?(?:parada|varada|barada|aparado)(?: de nuevo| otra vez)?$/.test(q);
 }
 
 const YES_RE = /^(si|vale|claro|venga|dale|ok|okay|perfecto|por supuesto|afirmativo|eso es|cambialos|cambialas|repara|reparalos|ajusta|ajustalas)\b/;
@@ -164,6 +175,8 @@ function applyTyreAnswer(
   snap: Snapshot | null,
   summary: PitPrepSummary,
 ): { changes: [number, number][]; ack: string } | null {
+  // A compound is expected here: "amor a mi dios" was "pon medios" misheard.
+  q = fixCompoundWords(q);
   if (NO_RE.test(q) || /\bno cambies?\b|\bsin cambiar\b|\bdeja\w* (las )?(gomas|ruedas|neumaticos)\b/.test(q)) {
     const plan = tryParse("no cambies ruedas", menu, snap);
     summary.tyres = "sin cambio de neumáticos";
@@ -243,7 +256,7 @@ function applyFuelAnswer(
     summary.fuel = `sin añadir ${kind === "energia" ? "energía" : "combustible"}`;
     return { changes: [], ack: `Vale, sin añadir ${kind === "energia" ? "energía" : "combustible"}.` };
   }
-  if (/\b(hasta el final|para acabar|para terminar|llegar al final|lo que falte)\b/.test(q)) {
+  if (/\b(hasta el final|para acabar|para terminar|llegar al final|lo que falte|(?:el|al) final)\b/.test(q)) {
     summary.fuel = `${kind === "energia" ? "energía" : "combustible"} hasta el final`;
     return {
       changes: [],

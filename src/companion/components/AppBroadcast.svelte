@@ -14,6 +14,7 @@
   import { isNativeTauri } from "../../lib/api";
   import { appFx } from "../../lib/appFx.svelte";
   import { config } from "../../lib/config.svelte";
+  import { radio } from "../../lib/radioPolicy.svelte";
   import { live } from "../../lib/live.svelte";
   import { wheelControl } from "../../lib/wheelControl.svelte";
 
@@ -54,14 +55,13 @@
   function systems(): { k: string; v: string; ok: boolean }[] {
     const pads = wheelControl.connectedGamepads.length;
     const ai = config.value.aiEngineer;
-    const sp = config.value.spotter;
     const lmu = !!live.snap?.connected && live.snap.source === "lmu";
     return [
       { k: "Telemetría LMU", v: lmu ? "conectada" : live.status.demo ? "modo demo" : "esperando juego", ok: lmu || live.status.demo },
       { k: "Overlay", v: live.status.overlayVisible ? "visible" : "oculto", ok: live.status.overlayVisible },
       { k: "Volante", v: pads ? `${pads} USB` : "no detectado", ok: pads > 0 },
       { k: "Radio e ingeniero", v: ai?.enabled ? "en línea" : "desactivado", ok: !!ai?.enabled },
-      { k: "Spotter", v: sp?.enabled ? sp.profile || "activo" : "silenciado", ok: !!sp?.enabled },
+      { k: "Radio", v: ai?.enabled && !radio.muted ? "activa" : "en silencio", ok: !!ai?.enabled && !radio.muted },
     ];
   }
 

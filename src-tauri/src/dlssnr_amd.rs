@@ -111,6 +111,9 @@ pub struct DlssNrConfig {
     /// Static Cockpit/HUD native-res protection for AMD AMF FRC (0.0..=1.0, default 0.55)
     #[serde(default = "default_amf_hud_protect")]
     pub amf_hud_protect: f32,
+    /// Intel XeSS-FG: present with V-Sync (Present(1,0)) instead of FreeSync + tearing. Off by default.
+    #[serde(default)]
+    pub xess_vsync: bool,
     /// Super Resolution mode: 0 = OFF, 1 = AMD VideoSR 1.1 (AMF), 2 = AMD FSR 1.0 (AMF), 3 = NVIDIA NIS / CAS
     #[serde(default)]
     pub sr_mode: u8,
@@ -214,6 +217,7 @@ impl Default for DlssNrConfig {
             amf_profile: 2,
             amf_perf_search: false,
             amf_hud_protect: 0.55,
+            xess_vsync: false,
             sr_mode: 0,
             sr_sharpness: 0.50,
             nvidia_dll_path: String::new(),

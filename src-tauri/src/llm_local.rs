@@ -19,10 +19,17 @@ use crate::AppState;
 
 const LLAMA_ZIP_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b13098/llama-b13098-bin-win-vulkan-x64.zip";
 const LLAMA_ZIP_SHA256: &str = "5db8455b6047fc7a17524b5244c9e1f5a3855bfeff9e889a4c4b7eeb37ea4a95";
-/// Published as an asset of the app's own GitHub release "mdt-ia-2" (round 5: 99.4 % val, 81/81 holdout).
-const MODEL_URL: &str = "https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/mdt-ia-2/mdt-ia-intents-2.gguf";
-const MODEL_SHA256: &str = "b3bcc333b52b44060091e30c6818d3de9a989d7e558631ba803ad5ad8719fd86";
-const MODEL_FILE: &str = "mdt-ia-intents-2.gguf";
+/// Published as an asset of the app's own GitHub release "mdt-ia-4" (round 7: round 6 + setup advice,
+/// what the driver feels and before/after a change; real radio phrases 32/34 with 0 wrong).
+/// Round 6 was mdt-ia-3/mdt-ia-intents-3.gguf, SHA 3ec19c71… (conversation card,
+/// practice and qualifying; 99.5 % val, 110/117 holdout, real radio phrases 32/34 with 0 wrong).
+/// Round 5 was mdt-ia-2/mdt-ia-intents-2.gguf, SHA b3bcc333…, without the card.
+const MODEL_URL: &str = "https://github.com/mediterraneanmotorsport/MDT-HUD/releases/download/mdt-ia-4/mdt-ia-intents-4.gguf";
+const MODEL_SHA256: &str = "453e8e6f710d14bb328fd4218996f580eeffca5c0f23d1408b9a09a8d7ab29de";
+const MODEL_FILE: &str = "mdt-ia-intents-4.gguf";
+/// Round 6 on reads the conversation card (src/lib/convContext.ts) before the question. Goes
+/// together with MODEL_URL/SHA/FILE of a model trained with it: an older model only knows the question.
+const MODEL_READS_CONTEXT: bool = true;
 
 /// Intent ids the model may answer (training/intents/catalog.py; test `intents_match_catalog`).
 pub const INTENTS: &[&str] = &[
@@ -31,7 +38,7 @@ pub const INTENTS: &[&str] = &[
     "save_target", "stint_left", "race_left", "pit_rejoin", "pit_when", "pit_cost", "pit_plan", "stops_pending",
     "tyre_wear", "tyre_temps", "tyre_pressures", "tyre_life", "brakes", "damage", "electronics", "engine", "weather",
     "flags", "penalties", "track_limits", "place_car", "tyre_compound", "positions_gained", "fastest_now", "traffic",
-    "pace_trend", "summary", "repeat", "thanks", "unknown",
+    "pace_trend", "lap_chance", "setup_advice", "setup_feel", "setup_compare", "summary", "repeat", "thanks", "unknown",
 ];
 /// Prompt the model was trained with (training/intents/train_intent.py).
 const PROMPT: &str = "<|im_start|>user
@@ -376,10 +383,20 @@ pub struct IntentResult {
 
 /// The question (already lower case, no accents) as intent label(s).
 #[tauri::command]
-pub async fn intent_classify(state: State<'_, AppState>, question: String, device: Option<String>) -> crate::commands::CmdResult<IntentResult> {
+pub async fn intent_classify(
+    state: State<'_, AppState>,
+    question: String,
+    device: Option<String>,
+    context: Option<String>,
+) -> crate::commands::CmdResult<IntentResult> {
     let want_gpu = matches!(device.as_deref(), Some("gpu"));
     let endpoint = ensure(&state.data_dir, want_gpu).await?;
-    classify_at(&endpoint, &question).await
+    // The card already ends with "pregunta: <question>".
+    let text = match context {
+        Some(c) if MODEL_READS_CONTEXT && !c.trim().is_empty() => c.chars().take(600).collect::<String>(),
+        _ => question.chars().take(200).collect::<String>(),
+    };
+    classify_at(&endpoint, &text).await
 }
 
 async fn classify_at(endpoint: &str, question: &str) -> Result<IntentResult, String> {
@@ -388,7 +405,7 @@ async fn classify_at(endpoint: &str, question: &str) -> Result<IntentResult, Str
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let q: String = question.chars().take(200).collect::<String>().replace(['<', '>', '|'], " ");
+    let q: String = question.chars().take(600).collect::<String>().replace(['<', '>', '|'], " ");
     let body = serde_json::json!({
         "prompt": PROMPT.replace("{q}", q.trim()),
         "n_predict": 24,
@@ -439,7 +456,7 @@ pub fn stop() {
 /// Puts the server in a job object that kills it when the app's last handle closes, so it never
 /// outlives MDT-HUD (even if the app is killed or crashes).
 #[cfg(windows)]
-fn kill_with_app(child: &std::process::Child) {
+pub(crate) fn kill_with_app(child: &std::process::Child) {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
@@ -464,6 +481,33 @@ fn kill_with_app(child: &std::process::Child) {
         unsafe {
             let _ = AssignProcessToJobObject(HANDLE(job as *mut _), HANDLE(child.as_raw_handle()));
         }
+    }
+}
+
+/// Resumes every thread of a process started with `CREATE_SUSPENDED`. Starting suspended and
+/// joining the job first means the processes it launches (the venv's `python.exe` starts the real
+/// interpreter) are in the job too, with no window in which they could escape it.
+#[cfg(windows)]
+pub(crate) fn resume_suspended(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else { return };
+        let mut te = THREADENTRY32 { dwSize: std::mem::size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut ok = Thread32First(snap, &mut te).is_ok();
+        while ok {
+            if te.th32OwnerProcessID == pid {
+                if let Ok(th) = OpenThread(THREAD_SUSPEND_RESUME, false, te.th32ThreadID) {
+                    let _ = ResumeThread(th);
+                    let _ = CloseHandle(th);
+                }
+            }
+            ok = Thread32Next(snap, &mut te).is_ok();
+        }
+        let _ = CloseHandle(snap);
     }
 }
 
@@ -527,5 +571,29 @@ mod tests {
         assert!(!status_of(&data).running);
         let _ = std::fs::remove_dir_all(&data);
         assert!(ok >= 4, "{ok}/5");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod job_probe {
+    /// Manual: starts the voice venv's python tied to this test process and prints its pids;
+    /// after the test exits both pythons must be gone.
+    #[test]
+    #[ignore]
+    fn voice_python_dies_with_parent() {
+        use std::os::windows::process::CommandExt;
+        let py = std::env::var("MDT_PROBE_PY").expect("MDT_PROBE_PY");
+        let child = std::process::Command::new(py)
+            .args(["-c", "import time; time.sleep(120)"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000 | 0x0000_0004)
+            .spawn()
+            .unwrap();
+        if std::env::var("MDT_PROBE_NOJOB").is_err() { super::kill_with_app(&child); }
+        super::resume_suspended(child.id());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        println!("PROBE_PID {}", child.id());
     }
 }

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { isHybrid } from "../lib/hybrid";
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api, isNativeTauri } from "../lib/api";
   import {
-    CLEAN_FX_SLIDERS,
+    applyFxLook,
     config,
     DEFAULT_ONBOARD_FX,
     loadConfig,
@@ -20,6 +21,7 @@
   import { playTrackEntrySound } from "../lib/ignitionSound";
   import { live, startLive } from "../lib/live.svelte";
   import { overlayLayout } from "../lib/overlayLayout.svelte";
+  import { radio } from "../lib/radioPolicy.svelte";
   import { smartGuides } from "../lib/smartGuides.svelte";
   import { soundFx } from "../lib/soundFx.svelte";
   import { spotter } from "../lib/spotter.svelte";
@@ -37,6 +39,12 @@
   import { COMPONENTS } from "./widgets";
 
   let saveMessage = $state("");
+
+  // The quick menu's radio level edits the settings of the session being driven.
+  $effect(() => {
+    const s = live.snap;
+    radio.setSessionKind(s?.connected ? s.session?.kind : null);
+  });
 
   $effect(() => {
     if (edit) {
@@ -354,22 +362,25 @@
       const uid = targetId.slice(5);
       const up = (fx.userPresets ?? []).find((p) => p.id === uid);
       if (up) {
-        Object.assign(fx, CLEAN_FX_SLIDERS, up.values);
+        applyFxLook(fx, up.values);
         fx.preset = "custom";
         saveConfig();
       }
     } else if (targetId in ONBOARD_FX_PRESETS) {
       const id = targetId as Exclude<OnboardFxPresetId, "custom">;
-      Object.assign(fx, CLEAN_FX_SLIDERS, ONBOARD_FX_PRESETS[id].values);
+      applyFxLook(fx, ONBOARD_FX_PRESETS[id].values);
       fx.preset = id;
       saveConfig();
     }
   });
 
+  // Full-screen warnings, each one can be switched off (Ajustes › Animaciones).
+  const anim = $derived(config.value.general.animations);
   const batteryFull = $derived(
-    !!live.snap?.player && live.snap.player.electricMotorState > 0 && live.snap.player.battery >= 0.975,
+    (anim?.screenBatteryFlash ?? true) && isHybrid(live.snap?.player) && (live.snap?.player?.battery ?? 0) >= 0.975,
   );
-  const pitLimiterActive = $derived(Boolean(live.snap?.player?.speedLimiter) && !edit);
+  const pitLimiterActive = $derived((anim?.screenPitLimiter ?? true) && Boolean(live.snap?.player?.speedLimiter) && !edit);
+  const flagGlow = $derived(anim?.screenFlagGlow ?? true);
   const qualyModeActive = $derived(
     Boolean(config.value.general.autoQualyMode) && !edit && live.snap?.session?.kind === "qualifying",
   );
@@ -456,16 +467,16 @@
   <div
     class="pointer-events-none fixed inset-0 z-10 border-[3px] border-[#00ff66] hud-battery-full"
   ></div>
-{:else if show && ambient.yellow}
+{:else if show && flagGlow && ambient.yellow}
   <div class="pointer-events-none fixed inset-0 z-10 mdt-ambient-yellow animate-pulse"></div>
-{:else if show && ambient.blue}
+{:else if show && flagGlow && ambient.blue}
   <div class="pointer-events-none fixed inset-0 z-10 mdt-ambient-blue animate-pulse"></div>
 {/if}
 
-{#if show && ambient.left}
+{#if show && flagGlow && ambient.left}
   <div class="pointer-events-none fixed inset-y-0 left-0 z-10 w-20 mdt-ambient-left animate-pulse"></div>
 {/if}
-{#if show && ambient.right}
+{#if show && flagGlow && ambient.right}
   <div class="pointer-events-none fixed inset-y-0 right-0 z-10 w-20 mdt-ambient-right animate-pulse"></div>
 {/if}
 {#if show && ambient.shift}
@@ -661,6 +672,7 @@
           : "day"}
   <div
     class="pointer-events-none fixed inset-0 z-10"
+    class:mdt-live-widgets={!edit}
     data-pit-limiter={pitLimiterActive ? "true" : undefined}
     data-day-phase={dayPhase}
   >

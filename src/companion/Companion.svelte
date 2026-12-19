@@ -1,16 +1,15 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { pushHaptics } from "../lib/haptics";
   import { isNativeTauri } from "../lib/api";
+  import { applyUiZoom, startUiZoom } from "../lib/uiZoom";
   import { aiEngineer } from "../lib/aiEngineer.svelte";
+  import { powerStep } from "../lib/engineerPower";
   import {
-    applyCompleteOverlayTheme,
     config,
-    HUD_THEMES,
     loadConfig,
-    type PresetThemeId,
   } from "../lib/config.svelte";
   import { watchUploads } from "../lib/uploads.svelte";
   import { live, startLive } from "../lib/live.svelte";
@@ -22,7 +21,7 @@
     installUpdate,
     updater,
   } from "../lib/updater.svelte";
-  import { wheelControl } from "../lib/wheelControl.svelte";
+  import "../lib/wheelControl.svelte";
   import { nav, type Page } from "./nav.svelte";
   import ChangelogDialog from "./components/ChangelogDialog.svelte";
   import UpdateBroadcast from "./components/UpdateBroadcast.svelte";
@@ -30,6 +29,8 @@
   import { appFx } from "../lib/appFx.svelte";
   import QwenActivity from "./components/QwenActivity.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import PerfPanel from "./components/PerfPanel.svelte";
+  import { perfMonitor } from "../lib/perfMode.svelte";
   import OnboardingWizard from "./components/OnboardingWizard.svelte";
   import StarPrompt from "./components/StarPrompt.svelte";
   import ToastHost from "./components/ToastHost.svelte";
@@ -45,12 +46,10 @@
   import Sessions from "./pages/Sessions.svelte";
   import Settings from "./pages/Settings.svelte";
   import { remoteStream } from "../lib/remoteStream.svelte";
-  import { toasts } from "../lib/toasts.svelte";
 
   let maximized = $state(false);
-  let reportIssueError = $state(false);
-  let sidebarCollapsed = $state(false);
   let showCommandPalette = $state(false);
+  let showPerfPanel = $state(false);
   let showOnboarding = $state(false);
   let onboardingStart = $state(0);
   /** Step to open the assistant at once nothing else is on screen; null = not pending. */
@@ -65,6 +64,23 @@
       showOnboarding = true;
     }, 700);
   });
+  /**
+   * The engineer's main switch, wherever it is flipped (Ajustes, the quick menu on the overlay,
+   * Stream Deck): on starts its voice and brain, off closes them. Opening MDT-HUD with it on
+   * counts as switching it on. Before the config loads nothing is decided.
+   */
+  let engineerWatch = $state(false);
+  let engineerWas: boolean | null = null;
+  $effect(() => {
+    if (!engineerWatch) return;
+    const on = Boolean(config.value.aiEngineer?.enabled);
+    const step = powerStep(engineerWas, on);
+    engineerWas = on;
+    untrack(() => {
+      if (step === "up") void aiEngineer.powerUp();
+      else if (step === "down") void aiEngineer.powerDown();
+    });
+  });
   let telemetryHz = $state(0);
   const ISSUE_URL =
     "https://github.com/mediterraneanmotorsport/MDT-HUD/issues/new/choose";
@@ -72,36 +88,25 @@
   async function reportIssue(event: MouseEvent) {
     if (!isNativeTauri()) return;
     event.preventDefault();
-    reportIssueError = false;
-    try {
-      await openUrl(ISSUE_URL);
-    } catch {
-      reportIssueError = true;
-    }
+    // If the browser does not open, the click just does nothing.
+    await openUrl(ISSUE_URL).catch(() => {});
   }
 
   onMount(() => {
     startLive();
+    startUiZoom();
     void loadConfig()
       .then(() => {
         pushHaptics();
-        const ai = config.value.aiEngineer;
-        if (
-          ai?.enabled &&
-          ai.voiceEngine === "qwen3" &&
-          ai.qwen3AutoStart &&
-          isNativeTauri()
-        ) {
-          void aiEngineer.startQwen3Server();
-        }
+        applyUiZoom();
+        // From here on the engineer's switch drives its voice and brain (see the effect below).
+        engineerWatch = true;
       })
       .then(initUpdater)
       .then(initStarPrompt);
     watchUploads();
 
     try {
-      sidebarCollapsed =
-        localStorage.getItem("mdt_sidebar_collapsed") === "true";
       // New users get the whole assistant; those who did the old 4-step one, only the new steps
       // (wheel, voice, radio, electronics) once. Opened after the update animation and notes.
       if (localStorage.getItem("mdt_onboarding_done_v1") !== "true") onboardingPending = 0;
@@ -155,13 +160,6 @@
     };
   });
 
-  function toggleSidebar() {
-    sidebarCollapsed = !sidebarCollapsed;
-    try {
-      localStorage.setItem("mdt_sidebar_collapsed", String(sidebarCollapsed));
-    } catch {}
-  }
-
   function startDragging(event: MouseEvent) {
     if (event.button === 0 && isNativeTauri()) {
       void getCurrentWindow().startDragging();
@@ -173,11 +171,6 @@
     const appWindow = getCurrentWindow();
     await appWindow.toggleMaximize();
     maximized = await appWindow.isMaximized();
-  }
-
-  function quickSelectTheme(id: PresetThemeId) {
-    applyCompleteOverlayTheme(id, true);
-    wheelControl.setMobileTheme(id);
   }
 
   const NAV_GROUPS: {
@@ -337,7 +330,7 @@
 
   <!-- Top Race Control Telemetry Header (solid background, zero blur for 0% GPU overhead) -->
   <header
-    class="flex h-11 shrink-0 items-stretch border-b border-white/[0.09] bg-[#0b0d12]"
+    class="app-header flex h-11 shrink-0 items-stretch border-b border-white/[0.09] bg-[#0b0d12]"
   >
     <div
       class="flex min-w-0 flex-1 cursor-default items-center gap-3 px-4"
@@ -471,17 +464,17 @@
           type="button"
           class={[
             "flex items-center gap-1.5 px-2.5 py-1 transition cursor-pointer",
-            config.value.aiEngineer?.enabled || config.value.spotter.enabled
+            config.value.aiEngineer?.enabled
               ? "bg-emerald-500/20 text-white"
               : "text-muted hover:bg-white/[0.04] hover:text-fg",
           ]}
           onclick={() => (nav.page = "settings")}
-          title="Spotter & Ingeniero IA"
+          title="Ingeniero IA"
         >
           <span
             class={[
               "h-1.5 w-1.5 rounded-[1px]",
-              config.value.aiEngineer?.enabled || config.value.spotter.enabled
+              config.value.aiEngineer?.enabled
                 ? "bg-emerald-400"
                 : "bg-faint",
             ]}
@@ -489,6 +482,21 @@
           RADIO
         </button>
       </div>
+
+      <button
+        type="button"
+        class={[
+          "btn flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold tracking-wide cursor-pointer",
+          perfMonitor.active ? "btn-primary" : "",
+        ]}
+        onclick={() => (showPerfPanel = true)}
+        title="Consumo de CPU, RAM y GPU de MDT-HUD y modo de máximo rendimiento"
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+          ><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg
+        >
+        MÁXIMO RENDIMIENTO
+      </button>
 
       <button
         type="button"
@@ -615,7 +623,7 @@
   <nav
     bind:this={navEl}
     aria-label="Navegación principal"
-    class="relative flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.09] bg-[#0e1017] px-4"
+    class="app-nav relative flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.09] bg-[#0e1017] px-4"
     onmouseleave={onNavLeave}
   >
     <!-- Magnetic hover ghost background -->
@@ -647,7 +655,7 @@
             bind:this={tabRefs[p.id]}
             type="button"
             class={[
-              "group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2.5 font-display text-[13px] font-bold tracking-[0.07em] uppercase transition-colors cursor-pointer active:scale-[0.97]",
+              "app-nav-tab group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2.5 font-display text-[13px] font-bold tracking-[0.07em] uppercase transition-colors cursor-pointer active:scale-[0.97]",
               nav.page === p.id
                 ? "text-white"
                 : "text-muted hover:text-fg",
@@ -749,6 +757,9 @@
 <UpdateBroadcast />
 <AppBroadcast />
 <StarPrompt />
+{#if showPerfPanel}
+  <PerfPanel onClose={() => (showPerfPanel = false)} />
+{/if}
 <CommandPalette
   bind:open={showCommandPalette}
   onOpenOnboarding={() => {

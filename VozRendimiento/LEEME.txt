@@ -1,0 +1,10 @@
+Voz «Rendimiento» de MDT-HUD: voz del ingeniero que funciona solo con el procesador (sin tarjeta gráfica).
+
+- onnxruntime.dll: ONNX Runtime 1.31.1 de Microsoft (licencia MIT, LICENSE-onnxruntime.txt), sin cambios.
+  Descargado de https://github.com/microsoft/onnxruntime/releases/tag/v1.31.1 (onnxruntime-win-x64-1.31.1.zip).
+- Las voces NO van en el repositorio (cada una pesa unos 110 MB y GitHub no admite más de 100 MB). Cada
+  personaje es una carpeta en %APPDATA%\MDT-HUD\VozRendimiento\voces\<nombre>\ con voz.onnx (el modelo con la
+  voz dentro: input_ids + speed -> waveform) y foto.jpg opcional. Se añaden con «Crear personaje» en
+  Ajustes › Ingeniero › Voz › Rendimiento. Son Kokoro-82M (Apache-2.0) reentrenados por nosotros en castellano
+  (TASK_LOG 2026-12-18, D-019).
+  En modo desarrollo (npm run tauri dev) la carpeta es %APPDATA%\MDT-HUD\dev\VozRendimiento.

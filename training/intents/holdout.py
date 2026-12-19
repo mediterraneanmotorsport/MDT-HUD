@@ -88,3 +88,55 @@ HOLDOUT: list[tuple[str, str]] = [
     ("como van los neumaticos de desgaste", "tyre_wear"),
     ("cuantos avisos de pista me quedan", "track_limits"),
 ]
+
+# Round 6: with the conversation card (ficha.py). Written apart from context_catalog.py, in other
+# words. (session, [(topic, source, age s)], rival, phrase, label)
+HOLDOUT_CONTEXT: list[tuple[str, list[tuple[str, str, float]], str | None, str, str]] = [
+    # follow-ups on the newest topic
+    ("carrera", [("penalties", "radio", 8)], None, "y eso a que viene", "penalties"),
+    ("carrera", [("penalties", "piloto", 15)], None, "pero por que motivo", "penalties"),
+    ("carrera", [("damage", "radio", 10)], None, "pinta mal o que", "damage"),
+    ("carrera", [("tyre_life", "piloto", 20)], None, "y para cuando lo vas a saber", "tyre_life"),
+    ("carrera", [("fuel", "piloto", 12), ("race_left", "piloto", 70)], None, "eso me da para acabar", "reach_end"),
+    ("carrera", [("gap_ahead", "piloto", 6)], "moreau", "y cuanto me recorta por vuelta", "gap_ahead"),
+    ("carrera", [("gap_behind", "radio", 9)], "silva", "y viene mas rapido", "gap_behind"),
+    ("carrera", [("flags", "radio", 4)], None, "en que parte del circuito", "flags"),
+    ("carrera", [("weather", "radio", 25)], None, "y cuando empieza a llover", "weather"),
+    ("carrera", [("tyre_wear", "piloto", 10)], None, "y la de atras derecha", "tyre_wear"),
+    ("carrera", [("energy", "piloto", 5)], None, "y de combustible como voy", "fuel"),
+    ("carrera", [("gap_ahead", "piloto", 7)], "rossi", "y por detras que tal", "gap_behind"),
+    ("carrera", [("pit_when", "piloto", 10)], None, "y en que posicion saldria", "pit_rejoin"),
+    ("carrera", [("track_limits", "radio", 14)], None, "cuantos me quedan antes de la sancion", "track_limits"),
+    # about the car on the card
+    ("carrera", [("place_car", "piloto", 10)], "kowalski", "y que tal su ritmo", "rival|kowalski"),
+    ("carrera", [("gap_ahead", "piloto", 18)], "dubois", "y ese ha parado", "rival|dubois"),
+    ("carrera", [("leader", "piloto", 9)], "tanaka", "cuantas veces ha entrado a boxes", "rival|tanaka"),
+    # complete questions: the card must not change them
+    ("carrera", [("penalties", "radio", 5)], None, "cuanta gasolina me queda", "fuel"),
+    ("carrera", [("tyre_wear", "piloto", 8)], None, "quien va primero", "leader"),
+    ("carrera", [("fuel", "piloto", 10)], "garcia", "como estan los frenos", "brakes"),
+    ("clasificacion", [("delta", "piloto", 6)], None, "a cuanto estoy del de delante", "gap_ahead"),
+    # not for the engineer, with or without a card
+    ("carrera", [("fuel", "piloto", 10)], None, "pero que hace este tio", "unknown"),
+    ("carrera", [], None, "y eso por que", "unknown"),
+    ("carrera", [("gap_behind", "radio", 5)], None, "venga venga venga", "unknown"),
+    ("practica", [], None, "oye me escuchas", "unknown"),
+    # practice and qualifying
+    ("clasificacion", [], None, "cuanto me separa de la pole", "gap_leader"),
+    ("clasificacion", [], None, "con este crono en que puesto salgo", "position"),
+    ("clasificacion", [], None, "llego a empezar otra vuelta antes del final", "lap_chance"),
+    ("clasificacion", [], None, "me la han anulado por pisar fuera", "track_limits"),
+    ("clasificacion", [], None, "tengo hueco o hay alguien delante", "traffic"),
+    ("clasificacion", [], None, "las ruedas ya estan para apretar", "tyre_temps"),
+    ("clasificacion", [], None, "cuanto le queda a la qualy", "race_left"),
+    ("practica", [], None, "que tal voy de ritmo en esta tanda larga", "my_pace"),
+    ("practica", [], None, "cuanto estoy gastando por vuelta en esta tanda", "consumption"),
+    ("practica", [], None, "cuantos minutos le quedan a los libres", "race_left"),
+    ("practica", [], None, "a cuanto estoy del mas rapido", "gap_leader"),
+    # setup (round 7)
+    ("practica", [], None, "que le harias al coche para ir mas rapido", "setup_advice"),
+    ("carrera", [], None, "el coche no entra nada en las curvas lentas", "setup_feel"),
+    ("practica", [], None, "en las rapidas la trasera baila mucho", "setup_feel"),
+    ("practica", [("setup_feel", "piloto", 8)], None, "sobre todo cuando acelero", "setup_feel"),
+    ("practica", [], None, "he ido mejor o peor desde que cambiamos el coche", "setup_compare"),
+]

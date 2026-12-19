@@ -5,6 +5,7 @@
   import { pressure, pressureUnit, temp } from "../../lib/format";
   import { useLive } from "../../lib/live.svelte";
   import type { Wheel } from "../../lib/types";
+  import { tyreHue, tyreState } from "../../lib/tyreWindow";
 
   const live = useLive();
 
@@ -13,14 +14,17 @@
   const p = $derived(live.snap?.player);
   const st = $derived(live.snap?.strategy);
   const me = $derived(live.snap?.vehicles.find((v) => v.isPlayer));
-  const layer = $derived<"surface" | "core" | "both">(opts.tempLayer ?? "surface");
+  const layer = $derived<"surface" | "core" | "carcass" | "both">(opts.tempLayer ?? "surface");
+  /** Left / centre / right temperatures of the chosen layer (the carcass is one value for the whole tyre). */
+  function zonesOf(w: Wheel): number[] {
+    if (layer === "core") return w.innerTemp;
+    if (layer === "carcass") return [w.carcassTemp, w.carcassTemp, w.carcassTemp];
+    return w.surfaceTemp;
+  }
 
-  /** Blue (cold) → green (optimal) → red (hot). */
-  function tempColor(t: number, optimal: number) {
-    const opt = optimal > 30 ? optimal : 90;
-    const d = Math.max(-30, Math.min(30, t - opt));
-    const hue = d < 0 ? 140 + (-d / 30) * 75 : 140 - (d / 30) * 140;
-    return `hsl(${hue} 65% 42%)`;
+  /** Blue below 60 °C, green in temperature (60-95, best at 75-80), red from 95 (lib/tyreWindow.ts). */
+  function tempColor(t: number, _optimal?: number) {
+    return `hsl(${tyreHue(t)} 65% 42%)`;
   }
 
   /** Cold blue → green in the working range → orange → red when overheating. */
@@ -54,13 +58,10 @@
   const compound = $derived(compoundStyle(compounds[0] ?? ""));
 
   function windowBadge(w: Wheel): { label: string; cls: string } {
-    const isWet = /wet|rain|inter/i.test(w.compound || "");
-    const opt = w.optimalTemp > 30 ? w.optimalTemp : isWet ? 62 : 88;
-    const zones = layer === "core" ? w.innerTemp : w.surfaceTemp;
-    const avg = (zones[0] + zones[1] + zones[2]) / 3;
-    const diff = avg - opt;
-    if (diff < -10) return { label: "FRÍO", cls: "bg-sky-500/25 text-sky-300 border-sky-400/50" };
-    if (diff > 11) return { label: "CAL", cls: "bg-bad/25 text-bad border-bad/50" };
+    const zones = zonesOf(w);
+    const state = tyreState((zones[0] + zones[1] + zones[2]) / 3);
+    if (state === "cold") return { label: "FRÍO", cls: "bg-sky-500/25 text-sky-300 border-sky-400/50" };
+    if (state === "hot") return { label: "CAL", cls: "bg-bad/25 text-bad border-bad/50" };
     return { label: "ÓPT", cls: "bg-good/25 text-good border-good/50" };
   }
 
@@ -75,7 +76,7 @@
   const CORNERS = ["DI", "DD", "TI", "TD"];
   /** Everything the APEX / QUANTUM / AURA layouts show for one corner. */
   function corner(w: Wheel, i: number) {
-    const zones = layer === "core" ? w.innerTemp : w.surfaceTemp;
+    const zones = zonesOf(w);
     const avg = (zones[0] + zones[1] + zones[2]) / 3;
     const rate = st?.tyreSamples ? st.tyreWearPerLap[i] : 0;
     const limitFrac = (opts.wearLimit ?? 30) / 100;
@@ -119,7 +120,7 @@
 
 <!-- Tyre seen from above: stripes coloured by the left / centre / right temperature, with their average on top. -->
 {#snippet tyre(w: Wheel, idx: number)}
-  {@const zones = layer === "core" ? w.innerTemp : w.surfaceTemp}
+  {@const zones = zonesOf(w)}
   {@const avg = (zones[0] + zones[1] + zones[2]) / 3}
   {@const core = (w.innerTemp[0] + w.innerTemp[1] + w.innerTemp[2]) / 3}
   <div class={["relative flex h-[58px] w-[42px] overflow-hidden rounded-[8px] bg-black transition-shadow", wheelPulseClass(idx)]} class:opacity-40={w.detached}>

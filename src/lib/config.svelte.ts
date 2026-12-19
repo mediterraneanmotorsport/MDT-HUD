@@ -3,7 +3,24 @@ import { api, isNativeTauri } from "./api";
 import { createTemplateDashboard, type CustomDashboard } from "./dashStudio.svelte";
 
 export type Units = "metric" | "imperial";
-export type HudTheme = "mdt-aura" | "mdt-f1" | "mdt-hy" | "mdt-gt3" | "mdt-lmp2" | "apex" | "quantum" | "aura" | "custom";
+export type HudTheme =
+  | "mdt-aura"
+  | "mdt-f1"
+  | "mdt-hy"
+  | "mdt-gt3"
+  | "mdt-lmp2"
+  | "apex"
+  | "quantum"
+  | "aura"
+  | "minimal"
+  | "tricolor"
+  | "rosso"
+  | "nimbus"
+  | "aurum"
+  | "custom";
+/** Themes that also bring their own companion-app design (app.css, html[data-app-design]). */
+export const APP_DESIGNS = ["minimal", "tricolor", "rosso", "nimbus", "aurum"] as const;
+export type AppDesignId = (typeof APP_DESIGNS)[number];
 export type PresetThemeId = Exclude<HudTheme, "custom">;
 
 export type OptionDef =
@@ -93,6 +110,12 @@ export interface HudAnimationsConfig {
   lapInvalidShake: boolean;
   /** Pop-up animado estilo volante F1/GT3 al cambiar electrónica */
   electronicsPopupAnim: boolean;
+  /** Borde verde parpadeante en toda la pantalla con la batería híbrida llena */
+  screenBatteryFlash?: boolean;
+  /** Pantalla tintada mientras va puesto el limitador de boxes */
+  screenPitLimiter?: boolean;
+  /** Brillo parpadeante en los bordes con bandera amarilla o azul, y de coche al lado */
+  screenFlagGlow?: boolean;
 }
 
 export const DEFAULT_ANIMATIONS: HudAnimationsConfig = {
@@ -111,6 +134,9 @@ export const DEFAULT_ANIMATIONS: HudAnimationsConfig = {
   ersFlowAnim: true,
   lapInvalidShake: true,
   electronicsPopupAnim: true,
+  screenBatteryFlash: true,
+  screenPitLimiter: true,
+  screenFlagGlow: true,
 };
 
 export type OnboardFxPresetId =
@@ -130,6 +156,10 @@ export interface OnboardFxConfig {
   enabled: boolean;
   preset: OnboardFxPresetId;
   onlyOnTrack: boolean;
+  /** Capture with WGC so the FX image and the HUD show in recordings/streams (default off: DXGI, cheaper). */
+  recordingCapture?: boolean;
+  /** «Aplicar fuera de LMU (monitor entero)»: the FX (DLSS 5 included) also runs with no LMU session and stays over any app. */
+  outsideGame?: boolean;
   contrast: number;
   saturation: number;
   vibrance: number;
@@ -387,6 +417,17 @@ export const CLEAN_FX_SLIDERS: Partial<Omit<OnboardFxConfig, "enabled" | "onlyOn
   lrAquaHue: 0,
   lrBlackLevel: 0,
 };
+
+/**
+ * Applies a whole FX look (preset, A/B slot, undo, import, automatic day/night/rain preset): the
+ * neutral baseline plus `values`. It also clears the FX page's per-section OFF switches: their
+ * stored values belong to the previous look, and keeping them made the page show sections as OFF
+ * while the engine ran this look's effects.
+ */
+export function applyFxLook(target: OnboardFxConfig, values: object) {
+  Object.assign(target, CLEAN_FX_SLIDERS, values);
+  target.sectionOff = {};
+}
 
 export const DEFAULT_ONBOARD_FX: OnboardFxConfig = {
   enabled: false,
@@ -1002,6 +1043,8 @@ export interface DlssNrConfig {
   amfProfile: number;
   amfPerfSearch: boolean;
   amfHudProtect: number;
+  /** Intel XeSS-FG: present with V-Sync instead of FreeSync + tearing (off by default). */
+  xessVsync?: boolean;
   srMode: number;
   srSharpness: number;
   /** NVIDIA: path of the user's nvngx_dlssnr.dll (DLSS 5 on RTX). */
@@ -1308,6 +1351,8 @@ export interface AppConfig {
     trackEntryAnim?: TrackEntryAnim;
     /** Reproducir efecto sonoro de encendido sincronizado con la animación de arranque */
     trackEntrySound?: boolean;
+    /** Tamaño de la interfaz de la ventana principal: "auto" (crece con la ventana) o un zoom fijo (1 = 100 %). */
+    uiScale?: "auto" | number;
     /** Cambiar automáticamente de perfil de HUD según la categoría del coche (Hypercar / LMP2 / LMGT3) */
     autoProfileByClass?: boolean;
     /** Mapeo de categoría -> ID de perfil */
@@ -1337,6 +1382,20 @@ export interface AppConfig {
     hudBorderWidth?: number;
     hudBlur?: number;
     hudTexture?: "default" | "glass" | "carbon" | "neon";
+    /** Look of the companion app (not the HUD): "mdt" = follow the HUD theme (the five design
+     *  themes bring their own app look, the others keep the classic MDT one), or one of
+     *  APP_DESIGNS to force it whatever the HUD theme is. */
+    appDesign?: "mdt" | AppDesignId;
+    /** «Máximo rendimiento» (lib/perfMode.svelte.ts): profile and the values to restore. */
+    perfMode?: {
+      active: boolean;
+      /** Feature id -> switched off by the profile. */
+      profile: Record<string, boolean>;
+      /** Feature id -> its settings before this panel switched it off. */
+      saved: Record<string, unknown>;
+      /** Features the active profile switched off (restored when it is deactivated). */
+      applied: string[];
+    };
     /** Guías magnéticas de alineación al arrastrar widgets en modo edición */
     smartGuides?: boolean;
     /** Atenuar automáticamente la opacidad del HUD durante la noche en pista */
@@ -1418,6 +1477,19 @@ export interface AppConfig {
     minGapSec?: number;
     /** Level to go back to after "silencio". */
     beforeSilence?: "silent" | "essential" | "normal" | "full";
+    /** How long a non-urgent message may wait for the radio before it is dropped (default normal). */
+    waitMode?: "short" | "normal" | "long";
+    /** Messages waiting at the same time go out together in one transmission (default true). */
+    joinCalls?: boolean;
+    /** Everything the radio says, cuts or drops goes to RadioLog with the questions (default true). */
+    logAll?: boolean;
+    /** A session's own level and topics (absent = the general ones above). */
+    bySession?: Partial<
+      Record<
+        "practice" | "qualifying" | "race",
+        { level?: "silent" | "essential" | "normal" | "full"; topics?: Partial<Record<string, boolean>> }
+      >
+    >;
   };
   aiEngineer?: {
     enabled: boolean;
@@ -1428,7 +1500,24 @@ export interface AppConfig {
     endpoint: string;
     model: string;
     personality: string;
-    voiceEngine: "onnx" | "qwen3";
+    /** "perf": the «Rendimiento» voice (own model on the CPU, src-tauri/src/perf_voice.rs). */
+    voiceEngine: "onnx" | "qwen3" | "elevenlabs" | "perf";
+    /** «Rendimiento» voice: its voice (VozRendimiento/voces/<name>.bin) and speed (0.7–1.4). */
+    perfVoice?: string;
+    perfSpeed?: number;
+    /** ElevenLabs (cloud): the driver's API key (kept only in this config file), voice and model. */
+    elevenApiKey?: string;
+    elevenVoiceId?: string;
+    elevenVoiceName?: string;
+    /** eleven_v4_turbo (default: fast, reads expression tags), eleven_v4, eleven_flash_v2_5, eleven_multilingual_v2. */
+    elevenModel?: string;
+    elevenStability?: number;
+    elevenSimilarity?: number;
+    elevenSpeed?: number;
+    /** Expression tags by situation (laughs, sighs, excitement…): off, subtle (tone) or full. */
+    elevenExpressions?: "off" | "subtle" | "full";
+    /** Imported ElevenLabs phrase pack (its folder id): its fixed calls play with that voice, whatever the engine. */
+    elevenPack?: string;
     onnxModelPath: string;
     onnxSpeed: number;
     onnxNoiseScale?: number;
@@ -1441,8 +1530,6 @@ export interface AppConfig {
     qwen3Streaming?: boolean;
     qwen3PythonPath?: string;
     qwen3Endpoint?: string;
-    /** Auto-start MDT-QWEN GPU server silently when opening MDT-HUD */
-    qwen3AutoStart?: boolean;
     /** User-created custom personalities & phrase banks (exportable/importable) */
     customPersonalities?: Record<string, CustomPersonalityDef>;
     /** Usar la voz IA (.onnx o MDT-QWEN) también para todos los avisos en vivo del Spotter */
@@ -1584,6 +1671,61 @@ export const HUD_THEMES: Record<PresetThemeId, HudThemeMeta> = {
     dashboardStyle: "wec",
     rpmStyle: "center",
   },
+  minimal: {
+    label: "MINIMAL",
+    subtitle: "Galería Negra · Tarjetas Lisas sin Sombras · Tipografía del Sistema y un Solo Azul",
+    fontName: "Segoe UI Variable",
+    accent: "#2997ff",
+    secondary: "#f5f5f7",
+    bg: "#1d1d1f",
+    borderOpacity: 0.14,
+    dashboardStyle: "classic",
+    rpmStyle: "bar",
+  },
+  tricolor: {
+    label: "TRICOLOR",
+    subtitle: "Negro de Ingeniería · Franja Azul-Azul-Rojo · Esquinas Rectas y Mayúsculas Espaciadas",
+    fontName: "Bahnschrift",
+    accent: "#1c69d4",
+    secondary: "#e22718",
+    bg: "#000000",
+    borderOpacity: 0.3,
+    dashboardStyle: "ddu",
+    rpmStyle: "leds",
+  },
+  rosso: {
+    label: "ROSSO",
+    subtitle: "Carbón Cinematográfico · Rojo de Carreras Escaso · Cortes Rectos y Peso Medio",
+    fontName: "Segoe UI Variable",
+    accent: "#da291c",
+    secondary: "#ffffff",
+    bg: "#181818",
+    borderOpacity: 0.28,
+    dashboardStyle: "wec",
+    rpmStyle: "center",
+  },
+  nimbus: {
+    label: "NIMBUS",
+    subtitle: "Píldoras Redondas · Halo Azul Cielo · Letra Ligera sobre Grafito Suave",
+    fontName: "Segoe UI Variable Display Light",
+    accent: "#9dd2ff",
+    secondary: "#c2e2fd",
+    bg: "#1e1f20",
+    borderOpacity: 0.16,
+    dashboardStyle: "wec",
+    rpmStyle: "bar",
+  },
+  aurum: {
+    label: "AURUM",
+    subtitle: "Negro Absoluto · Oro como Único Color · Mayúsculas Grandes y Ángulos Rectos",
+    fontName: "Bahnschrift SemiCondensed",
+    accent: "#ffc000",
+    secondary: "#ffffff",
+    bg: "#000000",
+    borderOpacity: 0.3,
+    dashboardStyle: "compact",
+    rpmStyle: "bar",
+  },
 };
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -1636,6 +1778,19 @@ export function applyTheme(g: AppConfig["general"]) {
     document.documentElement.setAttribute("data-hud-texture", g.hudTexture);
   } else {
     document.documentElement.removeAttribute("data-hud-texture");
+  }
+  // App design: only styles body.companion (app.css), so the overlay HUD keeps its theme.
+  // "mdt"/unset follows the HUD theme when that theme has its own app design.
+  const design =
+    g.appDesign && g.appDesign !== "mdt"
+      ? g.appDesign
+      : (APP_DESIGNS as readonly string[]).includes(g.theme)
+        ? g.theme
+        : null;
+  if (design) {
+    document.documentElement.setAttribute("data-app-design", design);
+  } else {
+    document.documentElement.removeAttribute("data-app-design");
   }
 }
 
@@ -1887,7 +2042,7 @@ export const WIDGETS: WidgetMeta[] = [
   },
   {
     id: "radar",
-    name: "Radar de proximidad (Spotter)",
+    name: "Radar de proximidad",
     description: "Radar cenital con barras laterales de aviso cuando tienes coches en paralelo.",
     defaults: { enabled: true, x: 850, y: 500 },
     options: [
@@ -1933,7 +2088,8 @@ export const WIDGETS: WidgetMeta[] = [
         type: "select",
         choices: [
           { value: "surface", label: "Superficie" },
-          { value: "core", label: "Interior (Core)" },
+          { value: "core", label: "Capa interior" },
+          { value: "carcass", label: "Carcasa" },
           { value: "both", label: "Superficie e interior" },
         ],
       },
@@ -2159,8 +2315,8 @@ export const WIDGETS: WidgetMeta[] = [
   },
   {
     id: "spotter",
-    name: "Radio de Spotter (Team Radio)",
-    description: "Widget animado estilo Team Radio / WEC que aparece en pantalla cuando el spotter o ingeniero transmite un mensaje de voz o aviso.",
+    name: "Team Radio del ingeniero",
+    description: "Widget animado estilo Team Radio / WEC que aparece en pantalla cuando el ingeniero transmite un mensaje o un aviso de pista.",
     defaults: { enabled: true, x: 740, y: 70 },
     options: [
       {
@@ -2176,7 +2332,7 @@ export const WIDGETS: WidgetMeta[] = [
       },
       { key: "showText", label: "Mostrar texto y subtítulo de la radio", type: "boolean" },
       { key: "showEqualizer", label: "Mostrar ondas animadas de transmisión", type: "boolean" },
-      { key: "showProfile", label: "Mostrar nombre del ingeniero (Sara / Antonio)", type: "boolean" },
+      { key: "showProfile", label: "Mostrar nombre del ingeniero", type: "boolean" },
       { key: "showCategoryBadge", label: "Mostrar insignia de evento (Banderas, PB, Tráfico)", type: "boolean" },
       { key: "animateTransitions", label: "Animación de entrada/salida y barrido de luz al transmitir", type: "boolean" },
     ],
@@ -2486,17 +2642,18 @@ function defaults(): AppConfig {
       endpoint: "http://127.0.0.1:11434",
       model: "gemma3:4b",
       personality: "wec_pro",
-      voiceEngine: "onnx",
+      voiceEngine: "perf",
       onnxModelPath: "",
+      perfVoice: "Clara",
+      perfSpeed: 1,
       onnxSpeed: 0.96,
       onnxNoiseScale: 0.62,
       onnxNoiseW: 0.78,
-      qwen3Profile: "Antonio",
+      qwen3Profile: "Sara",
       qwen3Device: "auto",
       qwen3Dtype: "fp16",
       qwen3PythonPath: "",
       qwen3Endpoint: "http://127.0.0.1:18421",
-      qwen3AutoStart: false,
       customPersonalities: {},
       useForSpotterEvents: true,
       radioFilter: true,
@@ -2561,12 +2718,15 @@ function merge(stored: any): AppConfig {
   const broadcast = { ...base.broadcast, ...(stored.broadcast ?? {}) };
   if (broadcast.enabled === undefined) broadcast.enabled = true;
   const aiEngineer = { ...base.aiEngineer!, ...(stored.aiEngineer ?? {}) };
-  // The Windows system voice is no longer offered: anything else falls back to the .onnx voice.
-  if (aiEngineer.voiceEngine !== "onnx" && aiEngineer.voiceEngine !== "qwen3") {
-    aiEngineer.voiceEngine = "onnx";
-  }
   if (aiEngineer.onnxModelPath && aiEngineer.onnxModelPath.includes("es_ES-davefx-medium")) {
     aiEngineer.onnxModelPath = aiEngineer.onnxModelPath.replace("es_ES-davefx-medium", "Carlos_MDT");
+  }
+  // The «Ligero» engine (piper.exe) is gone: its .onnx voices are «Rendimiento» voices now
+  // (src-tauri/src/perf_voice.rs reads VocesONNX), with the same voice. The Windows system voice and
+  // anything unknown also land there.
+  if (aiEngineer.voiceEngine !== "qwen3" && aiEngineer.voiceEngine !== "elevenlabs" && aiEngineer.voiceEngine !== "perf") {
+    if (aiEngineer.voiceEngine === "onnx" && aiEngineer.onnxModelPath) aiEngineer.perfVoice = perfNameOfOnnx(aiEngineer.onnxModelPath);
+    aiEngineer.voiceEngine = "perf";
   }
   if (!broadcast.brokerUrl) broadcast.brokerUrl = base.broadcast.brokerUrl;
   if (!broadcast.rateHz) broadcast.rateHz = 15;
@@ -2597,7 +2757,35 @@ function merge(stored: any): AppConfig {
     Array.isArray(stored.customDashboards) && stored.customDashboards.length > 0
       ? stored.customDashboards
       : base.customDashboards ?? [createTemplateDashboard("gt3-pro")];
-  return { ...base, general, online, spotter, discord, broadcast, aiEngineer, widgets, activeProfile, profiles, customDashboards };
+  // Radio level and per-session settings (practice / qualifying / race). Left out of this list, they
+  // were dropped on every load: the sessions' own settings vanished when the app restarted.
+  let radio = stored.radio && typeof stored.radio === "object" ? JSON.parse(JSON.stringify(stored.radio)) : base.radio;
+  // The old spotter categories (traffic, flags…) duplicated the radio topics. They are no longer
+  // shown: a category switched off becomes its radio topics switched off (unless the topic was
+  // already set by hand), then the category goes back to on so this runs only once.
+  const CATEGORY_TOPICS: ["traffic" | "flags" | "strategy" | "carStatus" | "session" | "encouragement", string[]][] = [
+    ["traffic", ["traffic", "trafficInfo"]],
+    ["flags", ["flags"]],
+    ["strategy", ["strategy"]],
+    ["carStatus", ["car"]],
+    ["session", ["session"]],
+    ["encouragement", ["encouragement"]],
+  ];
+  for (const [key, topics] of CATEGORY_TOPICS) {
+    if (spotter[key] !== false) continue;
+    radio = radio ? JSON.parse(JSON.stringify(radio)) : { level: "normal" };
+    radio.topics ??= {};
+    for (const t of topics) if (radio.topics[t] == null) radio.topics[t] = false;
+    spotter[key] = true;
+  }
+  // The old «avisos de pista» on/off switch is now the radio's «Silencio» (one mute for everything).
+  if (spotter.enabled === false) {
+    radio = radio ? JSON.parse(JSON.stringify(radio)) : { level: "normal" };
+    if (radio.level !== "silent") radio.beforeSilence = radio.level ?? "normal";
+    radio.level = "silent";
+    spotter.enabled = true;
+  }
+  return { ...base, general, online, spotter, discord, broadcast, radio, aiEngineer, widgets, activeProfile, profiles, customDashboards };
 }
 
 class ConfigStore {
@@ -2619,7 +2807,11 @@ function applyMergedInPlace(next: AppConfig) {
   Object.assign(config.value.spotter, next.spotter);
   if (next.discord) Object.assign(config.value.discord, next.discord);
   if (next.broadcast) Object.assign(config.value.broadcast, next.broadcast);
-  if (next.aiEngineer) Object.assign(config.value.aiEngineer, next.aiEngineer);
+  if (next.aiEngineer) {
+    // A window that had no engineer section yet takes the whole one (Object.assign on undefined throws).
+    if (config.value.aiEngineer) Object.assign(config.value.aiEngineer, next.aiEngineer);
+    else config.value.aiEngineer = next.aiEngineer;
+  }
   for (const [id, wNext] of Object.entries(next.widgets)) {
     if (config.value.widgets[id]) {
       config.value.widgets[id].enabled = wNext.enabled;
@@ -2638,6 +2830,7 @@ function applyMergedInPlace(next: AppConfig) {
   }
   config.value.activeProfile = next.activeProfile;
   config.value.profiles = next.profiles;
+  config.value.radio = next.radio;
   if (Array.isArray(next.customDashboards) && next.customDashboards.length > 0) {
     config.value.customDashboards = next.customDashboards;
   }
@@ -3254,12 +3447,24 @@ export function importFullProfileJson(raw: string): { ok: boolean; message: stri
     if (!incoming || typeof incoming !== "object" || !incoming.widgets || !incoming.general) {
       return { ok: false, message: "El archivo no es un perfil .mdtprofile válido." };
     }
-    const merged = mergeWithDefaults(incoming);
+    // merge() fills whatever the file lacks with the current defaults (older .mdtprofile files).
+    const merged = merge(incoming);
     config.value = merged;
-    applyThemeToDom(merged.general);
+    config.revision += 1;
+    applyTheme(merged.general);
     saveConfig();
     return { ok: true, message: "✓ Perfil completo importado y aplicado correctamente." };
   } catch {
     return { ok: false, message: "Error al leer el archivo .mdtprofile (JSON inválido)." };
   }
+}
+
+/**
+ * The «Rendimiento» name of a VocesONNX voice: the file name without «_MDT» and with a capital
+ * («…/sara_MDT.onnx» → «Sara»). Same rule as src-tauri/src/perf_voice.rs piper_display_name.
+ */
+export function perfNameOfOnnx(path: string): string {
+  const stem = (path.split(/[\\/]/).pop() ?? "").replace(/\.onnx$/i, "");
+  const base = stem.replace(/_MDT$|_mdt$/, "");
+  return base ? base[0].toUpperCase() + base.slice(1) : "";
 }

@@ -103,7 +103,7 @@
     { key: "impact", label: "Golpes", hint: "Todos los motores en un impacto" },
     { key: "gForce", label: "Fuerza en curva", hint: "Presión suave en el lado de fuera" },
     { key: "limiter", label: "Limitador de boxes", hint: "Recordatorio lento en el pit lane" },
-    { key: "spotter", label: "Spotter (coche al lado)", hint: "Toque en el hombro del lado del coche" },
+    { key: "spotter", label: "Coche al lado", hint: "Toque en el hombro del lado del coche" },
   ];
   const ZONES = ["Muslos", "Glúteos", "Espalda", "Hombros"];
   // Seat layout (x, y in a 120×170 box), motor order: R/L thigh, R/L buttock, R/L back, R/L shoulder.
@@ -120,7 +120,7 @@
         <div class="text-sm font-bold text-fg">🪑 Vibración en el asiento · Next Level Racing HF8 / HF8 Pro</div>
         <div class="mt-0.5 text-[11px] leading-snug text-muted">
           MDT-HUD mueve los 8 motores del pad por USB con la telemetría de Le Mans Ultimate: motor, cambios, ABS, TC,
-          pianos, baches, bloqueos, derrapes, golpes y el spotter. Cierra HFS o SimHub mientras: solo un programa puede
+          pianos, baches, bloqueos, derrapes, golpes y los coches al lado. Cierra HFS o SimHub mientras: solo un programa puede
           usar el pad a la vez.
         </div>
       </div>

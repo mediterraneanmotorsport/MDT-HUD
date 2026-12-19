@@ -424,6 +424,11 @@ fn handle_client(
         body_bytes.extend_from_slice(&chunk[..n]);
     }
 
+    // Stream Deck plugin: before the permissive OPTIONS reply, so a web page can never call it.
+    if clean_path.starts_with("/__deck/") {
+        return handle_deck(&mut stream, app, method, clean_path, &header_str, &body_bytes);
+    }
+
     if method.eq_ignore_ascii_case("OPTIONS") {
         let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Accept, *\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         stream.write_all(resp.as_bytes())?;
@@ -891,8 +896,10 @@ fn handle_client(
             return send_response(&mut stream, "200 OK", "application/json", &body);
         }
 
-        // GET /__mobile_state
-        let live_snap = state.shared.latest.read().ok().map(|s| s.clone());
+        // GET /__mobile_state. `?lite=1` (the PC app's own poll) skips the snapshot and the whole
+        // config (~400 KB together): it only reads the page, theme and sequence numbers.
+        let lite = query_str.split('&').any(|kv| kv == "lite=1");
+        let live_snap = if lite { None } else { state.shared.latest.read().ok().map(|s| s.clone()) };
         let demo_on = state.shared.demo.load(std::sync::atomic::Ordering::Acquire);
 
         let mut st = relay.lock().unwrap_or_else(|e| e.into_inner());
@@ -930,17 +937,19 @@ fn handle_client(
         };
 
         let is_pushed_fresh = st.pushed_at.map_or(false, |t| t.elapsed() < Duration::from_millis(2000));
-        let pushed = if is_pushed_fresh { st.pushed_snap.clone() } else { None };
+        let pushed = if is_pushed_fresh && !lite { st.pushed_snap.clone() } else { None };
         let page = st.page;
         let page_seq = st.page_seq;
         let pages = st.pages.clone();
         let mobile_theme = st.mobile_theme.clone();
         let auto_popups = st.auto_popups;
         let config_seq = st.config_seq;
-        let app_config = st.app_config.clone();
+        let app_config = if lite { None } else { st.app_config.clone() };
         drop(st);
 
-        let final_snap = if snap_val.is_some() {
+        let final_snap = if lite {
+            None
+        } else if snap_val.is_some() {
             snap_val
         } else if pushed.is_some() {
             pushed
@@ -1160,6 +1169,131 @@ fn handle_remote(stream: &mut TcpStream, app: &AppHandle, path: &str, headers: &
     }
 }
 
+/// The Stream Deck plugin (streamdeck/com.mdt.hud.sdPlugin) on this PC: live data for its keys,
+/// the LMU pit menu, and the engineer and app actions of its buttons (carried out by the main
+/// window, lib/remoteControl). Only from this PC and never from a browser: no CORS, no Origin, and
+/// the plugin's own header (which a page could only send after a preflight this route refuses).
+fn handle_deck(stream: &mut TcpStream, app: &AppHandle, method: &str, path: &str, headers: &str, body: &[u8]) -> std::io::Result<()> {
+    let plain = |stream: &mut TcpStream, status: &str, v: Value| {
+        let body = serde_json::to_vec(&v).unwrap_or_default();
+        let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len());
+        stream.write_all(head.as_bytes())?;
+        stream.write_all(&body)
+    };
+    let local = stream.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false);
+    let header = |name: &str| headers.lines().any(|l| l.split_once(':').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(name)));
+    if !local || method.eq_ignore_ascii_case("OPTIONS") || header("origin") || !header("x-mdt-deck") {
+        return plain(stream, "403 Forbidden", json!({ "ok": false }));
+    }
+    let state = app.state::<AppState>();
+    let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let result: Result<Value, String> = match path {
+        "/__deck/state" => {
+            let demo = state.shared.demo.load(Ordering::Acquire);
+            let live = state.shared.latest.read().ok().map(|s| s.clone()).filter(|s| s.player.is_some());
+            let snap = match live {
+                Some(s) => serde_json::to_value(s).ok(),
+                None if demo => {
+                    let mut guard = state.preview.lock().unwrap_or_else(|e| e.into_inner());
+                    let sim = guard.get_or_insert_with(|| PreviewSim::new(state.db.clone()));
+                    serde_json::to_value(sim.next()).ok()
+                }
+                None => None,
+            };
+            // The player's car and its class rivals one place ahead and behind (the rival keys);
+            // nothing else about the others.
+            let margin = deck_fuel_margin(&state.config_path);
+            let snap = snap.map(|mut s| {
+                if let Some(cars) = s.get_mut("vehicles").and_then(Value::as_array_mut) {
+                    deck_keep_rivals(cars);
+                }
+                if let Some(o) = s.as_object_mut() {
+                    o.remove("raceControl");
+                    o.insert("deckFuelMargin".into(), json!(margin));
+                }
+                s
+            });
+            Ok(json!({
+                "snap": snap,
+                "demo": demo,
+                "overlayVisible": state.overlay_visible.load(Ordering::Acquire),
+                "broadcastMode": state.shared.broadcast_mode.load(Ordering::Acquire),
+            }))
+        }
+        "/__deck/pit" => tauri::async_runtime::block_on(async {
+            let menu = crate::lmu_pit::lmu_pit_menu().await?;
+            Ok(json!({ "menu": menu }))
+        }),
+        "/__deck/pit_set" => {
+            let pmc = body.get("pmc").and_then(Value::as_i64).unwrap_or(-1);
+            let setting = body.get("setting").and_then(Value::as_i64);
+            let step = body.get("step").and_then(Value::as_i64);
+            tauri::async_runtime::block_on(crate::lmu_pit::lmu_pit_menu_set(pmc, setting, step)).map(|menu| {
+                let _ = app.emit_to("main", "deck-pit-changed", pmc);
+                json!({ "menu": menu })
+            })
+        }
+        "/__deck/action" => {
+            let action = body.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+            match action.as_str() {
+                "toggle_overlay" => {
+                    let next = !state.overlay_visible.load(Ordering::Acquire);
+                    let _ = crate::commands::set_overlay_visible(app.clone(), next);
+                }
+                "toggle_fx" => crate::trigger_fx_toggle(app),
+                "next_profile" | "toggle_broadcast" => {
+                    let _ = app.emit("streamer-action", json!({ "action": action, "value": "" }));
+                }
+                _ => {
+                    let _ = app.emit_to("main", "deck-action", body.clone());
+                }
+            }
+            Ok(json!({ "action": action }))
+        }
+        _ => Err("Ruta desconocida".into()),
+    };
+    match result {
+        Ok(mut v) => {
+            v["ok"] = Value::Bool(true);
+            plain(stream, "200 OK", v)
+        }
+        Err(e) => plain(stream, "200 OK", json!({ "ok": false, "error": e })),
+    }
+}
+
+/// Keeps the player's car and the cars of its class one class place ahead and behind.
+fn deck_keep_rivals(cars: &mut Vec<Value>) {
+    let is_me = |v: &Value| v.get("isPlayer").and_then(Value::as_bool).unwrap_or(false);
+    let class_of = |v: &Value| v.get("class").and_then(Value::as_str).unwrap_or("").to_string();
+    let place_of = |v: &Value| v.get("classPlace").and_then(Value::as_i64).unwrap_or(0);
+    let mine = cars.iter().find(|v| is_me(v)).map(|v| (class_of(v), place_of(v)));
+    cars.retain(|v| {
+        is_me(v) || mine.as_ref().is_some_and(|(class, place)| *place > 0 && class_of(v) == *class && (place_of(v) - place).abs() == 1)
+    });
+}
+
+/// The fuel margin in laps of Ajustes (`aiEngineer.fuelMarginLaps`), read again only when the
+/// config file changes: the deck asks several times a second.
+fn deck_fuel_margin(config_path: &std::path::Path) -> f64 {
+    static CACHE: Mutex<Option<(std::time::SystemTime, f64)>> = Mutex::new(None);
+    let modified = std::fs::metadata(config_path).and_then(|m| m.modified()).ok();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let (Some(at), Some((seen, v))) = (modified, *cache) {
+        if at == seen {
+            return v;
+        }
+    }
+    let v = std::fs::read(config_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|c| c.pointer("/aiEngineer/fuelMarginLaps").and_then(Value::as_f64))
+        .unwrap_or(0.5);
+    if let Some(at) = modified {
+        *cache = Some((at, v));
+    }
+    v
+}
+
 fn send_response(
     stream: &mut TcpStream,
     status: &str,
@@ -1173,4 +1307,25 @@ fn send_response(
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod deck_tests {
+    use super::*;
+
+    #[test]
+    fn deck_keeps_only_class_neighbours() {
+        let car = |me: bool, class: &str, place: i64| json!({ "isPlayer": me, "class": class, "classPlace": place });
+        let mut cars = vec![
+            car(false, "Hypercar", 1),
+            car(false, "Hypercar", 2),
+            car(false, "LMGT3", 3),
+            car(true, "Hypercar", 3),
+            car(false, "Hypercar", 4),
+            car(false, "Hypercar", 5),
+        ];
+        deck_keep_rivals(&mut cars);
+        let kept: Vec<(bool, i64)> = cars.iter().map(|v| (v["isPlayer"].as_bool().unwrap(), v["classPlace"].as_i64().unwrap())).collect();
+        assert_eq!(kept, vec![(false, 2), (true, 3), (false, 4)]);
+    }
 }

@@ -8,6 +8,7 @@ import { personalityAck, styleReply } from "./personalityVoice";
 import { FieldTracker, rejoinAfterStop, roadGapBehind } from "./raceStrategy";
 import { lapClock, SessionLog } from "./sessionSheet";
 import { evaluateRainTyreStrategy, isPrivateQualifying } from "./spotterFilters";
+import { TYRE_COLD_BELOW, TYRE_HOT_FROM } from "./tyreWindow";
 import type { Snapshot, Vehicle } from "./types";
 
 /** Short-term conversational memory so follow-up questions ("¿y cuántas paradas lleva?", "¿y si aguanto una vuelta?") know the context. */
@@ -17,6 +18,8 @@ export interface ConversationMemory {
   lastTopic?: "rival" | "pit" | "tyres" | "weather";
   lastTopicAt?: number;
   lastIntent?: string;
+  /** Driver of `lastRivalId`, for the conversation card. */
+  lastRivalName?: string;
 }
 
 export interface AnswerContext {
@@ -51,6 +54,7 @@ function pickReply(key: string, variants: string[]): string {
 function rememberRival(ctx: AnswerContext, v: Vehicle | null | undefined) {
   if (!ctx.memory || !v || v.isPlayer) return;
   ctx.memory.lastRivalId = v.id;
+  ctx.memory.lastRivalName = v.driver;
   ctx.memory.lastRivalAt = Date.now();
   ctx.memory.lastTopic = "rival";
   ctx.memory.lastTopicAt = Date.now();
@@ -109,6 +113,18 @@ function classField(ctx: AnswerContext): Field | null {
   const me = snap?.vehicles.find((v) => v.isPlayer);
   if (!snap || !me) return null;
   const lap = snap.strategy.avgLapTime > 0 ? snap.strategy.avgLapTime : ctx.field.pace(me) || 100;
+  // Practice and qualifying are ranked by best lap: the race gaps LMU sends there are meaningless
+  // (they said "3 minutes ahead" for a car a few tenths quicker). Gap = difference in best laps.
+  if (snap.session?.kind !== "race") {
+    const rivals =
+      me.bestLap > 0
+        ? snap.vehicles
+            .filter((v) => !v.isPlayer && v.class === me.class && v.bestLap > 0)
+            .map((v) => ({ v, gap: v.bestLap - me.bestLap }))
+            .sort((a, b) => a.gap - b.gap)
+        : [];
+    return { me, rivals, lap };
+  }
   const mine = raceTime(me, lap);
   const rivals = snap.vehicles
     .filter((v) => !v.isPlayer && v.class === me.class && v.finishStatus === 0)
@@ -519,7 +535,76 @@ function one_intent(label: string, ctx: AnswerContext): string | null {
   ].filter((x) => x.laps > 0);
   const limit = usage.length ? usage.reduce((a, b) => (b.laps < a.laps ? b : a)) : null;
 
+  // Practice and qualifying go by the best lap and the clock: race answers (gaps on the road,
+  // stops, places since the start) say nonsense there. Gaps here are best-lap differences.
+  if (s.kind !== "race") {
+    const sessionName = s.kind === "qualifying" ? "clasificación" : "práctica";
+    const best = me.bestLap > 0 ? sayLap(me.bestLap) : "";
+    const minutes = s.timeRemaining > 0 ? Math.floor(s.timeRemaining / 60) : -1;
+    switch (intent) {
+      case "position":
+        return pickReply("position:session", [
+          `En ${sessionName} vas P${me.classPlace} de tu clase${best ? `, con ${best}` : ""}.`,
+          `Ahora mismo estás P${me.classPlace} de clase en ${sessionName}${best ? `, con ${best}` : ""}.`,
+        ]);
+      case "gap_ahead":
+        if (!best) return "Aún no tienes vuelta cronometrada para compararte.";
+        if (!ahead) return `Nadie mejor que tú en tu clase: el mejor tiempo es tuyo, ${best}.`;
+        rememberRival(ctx, ahead.v);
+        return `Justo por delante en la tabla va ${ahead.v.driver}, ${one(ahead.gap)} mejor que tu vuelta.`;
+      case "gap_behind":
+        if (!best) return "Aún no tienes vuelta cronometrada para compararte.";
+        if (!behind) return "Nadie de tu clase detrás de ti en la tabla.";
+        rememberRival(ctx, behind.v);
+        return `Justo detrás en la tabla va ${behind.v.driver}, a ${one(behind.gap)} de tu vuelta.`;
+      case "gap_leader":
+        if (!best) return "Aún no tienes vuelta cronometrada para compararte.";
+        if (!leader || leader.v === me) return s.kind === "qualifying" ? "La pole es tuya." : "El mejor tiempo de tu clase es tuyo.";
+        rememberRival(ctx, leader.v);
+        return s.kind === "qualifying"
+          ? `La pole la tiene ${leader.v.driver}, ${one(leader.gap)} mejor que tú.`
+          : `El mejor tiempo es de ${leader.v.driver}, ${one(leader.gap)} mejor que tú.`;
+      case "race_left":
+        return minutes >= 0 ? `Quedan ${minutes} ${minutes === 1 ? "minuto" : "minutos"} de ${sessionName}.` : `No tengo el final de la ${sessionName}.`;
+      case "positions_gained":
+        return `En ${sessionName} no hay remontada que contar: vas P${me.classPlace} de clase.`;
+      case "reach_end":
+      case "stint_left":
+      case "save_target":
+        return limit
+          ? `Te quedan unas ${one(limit.laps)} vueltas de ${limit.what}${minutes >= 0 ? `, y de ${sessionName} ${minutes} minutos` : ""}.`
+          : "Aún no tengo consumo: dame una vuelta lanzada.";
+      case "pit_when":
+      case "pit_rejoin":
+      case "stops_pending":
+        return `En ${sessionName} no hay estrategia de parada: entra cuando acabes la tanda.`;
+      case "summary": {
+        const pole =
+          leader && leader.v !== me
+            ? `, a ${one(leader.gap)} de ${s.kind === "qualifying" ? "la pole" : "el mejor tiempo"}, que es de ${leader.v.driver}`
+            : best
+              ? ", el mejor de tu clase"
+              : "";
+        return `En ${sessionName} vas P${me.classPlace} de clase${best ? `, mejor vuelta ${best}${pole}` : ", sin vuelta cronometrada todavía"}.`;
+      }
+    }
+  }
+
   switch (intent) {
+    // "¿Me da tiempo a otra vuelta?": when the clock ends, the lap being driven still counts.
+    case "lap_chance": {
+      const pace = ctx.field.pace(me) || st.avgLapTime || me.bestLap || me.lastLap;
+      if (!(s.timeRemaining > 0)) {
+        return st.lapsRemaining > 0 ? `Quedan ${Math.ceil(st.lapsRemaining)} vueltas.` : "Se acabó el tiempo: esta es la última, termínala.";
+      }
+      if (!(pace > 0) || !(s.trackLength > 0)) return `Quedan ${Math.floor(s.timeRemaining / 60)} minutos; aún no tengo tu ritmo para contarlo en vueltas.`;
+      const toLine = pace * Math.max(0, 1 - me.lapDist / s.trackLength);
+      const after = s.timeRemaining - toLine;
+      if (after <= 0) return "No: el tiempo se acaba antes de que cruces. Esta es tu última vuelta, aprovéchala.";
+      const more = Math.ceil(after / pace);
+      if (after < 15) return `Justo: cruzas con solo ${Math.round(after)} segundos de margen. No levantes y abres otra.`;
+      return `Sí, te da para ${more} ${more === 1 ? "vuelta" : "vueltas"} más después de esta.`;
+    }
     case "position": {
       if (isPrivateQualifying(snap)) {
         const best = me.bestLap > 0 ? `, con ${sayLap(me.bestLap)}` : "";
@@ -671,7 +756,8 @@ function one_intent(label: string, ctx: AnswerContext): string | null {
     }
     case "fuel": {
       if (!(p.fuel > 0)) return "Este coche no marca gasolina, funciona por energía virtual.";
-      const lapsTxt = st.lapsOfFuel > 0 ? `, unas ${one(st.lapsOfFuel)} vueltas` : "";
+      // No consumption yet: say so, not just the litres ("¿cuántas vueltas me quedan?" got "26 litros").
+      const lapsTxt = st.lapsOfFuel > 0 ? `, unas ${one(st.lapsOfFuel)} vueltas` : "; las vueltas te las digo cuando tenga el consumo de una vuelta lanzada";
       const verdict =
         st.lapsOfFuel > 0 && st.lapsRemaining > 0
           ? st.lapsOfFuel >= st.lapsRemaining + 0.5
@@ -687,7 +773,7 @@ function one_intent(label: string, ctx: AnswerContext): string | null {
     }
     case "energy": {
       if (!(p.virtualEnergy > 0)) return "Este coche no usa energía virtual.";
-      const lapsTxt = st.lapsOfVe > 0 ? `, para unas ${one(st.lapsOfVe)} vueltas` : "";
+      const lapsTxt = st.lapsOfVe > 0 ? `, para unas ${one(st.lapsOfVe)} vueltas` : "; las vueltas te las digo cuando tenga el consumo de una vuelta lanzada";
       const verdict =
         st.lapsOfVe > 0 && st.lapsRemaining > 0
           ? st.lapsOfVe >= st.lapsRemaining + 0.5
@@ -764,7 +850,7 @@ function one_intent(label: string, ctx: AnswerContext): string | null {
       const fAvg = Math.round((t[0] + t[1]) / 2);
       const rAvg = Math.round((t[2] + t[3]) / 2);
       const avg = (fAvg + rAvg) / 2;
-      const verdict = avg < 62 ? ", todavía algo frías" : avg > 105 ? ", pasadas de temperatura" : ", en buena ventana";
+      const verdict = avg < TYRE_COLD_BELOW ? ", todavía algo frías" : avg >= TYRE_HOT_FROM ? ", pasadas de temperatura" : ", en buena ventana";
       return `Gomas a ${fAvg} grados delante y ${rAvg} detrás${verdict}.`;
     }
     case "tyre_pressures":

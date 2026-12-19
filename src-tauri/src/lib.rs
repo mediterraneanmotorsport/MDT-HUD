@@ -1,6 +1,7 @@
 mod car_render;
 mod commands;
 mod damage;
+mod rest_flags;
 mod lmu_pit;
 mod wheel_input;
 mod lmu_keys;
@@ -12,6 +13,8 @@ pub mod audio3d_engine;
 pub mod dlssnr_amd;
 pub mod nr_nvidia;
 pub mod llm_local;
+pub mod perf_monitor;
+pub mod elevenlabs;
 pub mod start_log;
 pub mod haptics;
 pub mod amf_frc;
@@ -27,10 +30,12 @@ pub mod realism_fx;
 mod viewport;
 pub mod lmu;
 mod mobile_server;
+mod streamdeck;
 pub mod model;
 pub mod online;
 pub mod recorder;
 pub mod schedule;
+pub mod perf_voice;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -805,9 +810,13 @@ pub fn run() {
             commands::send_discord_webhook,
             commands::read_active_lmu_setup,
             commands::list_onnx_voices,
-            commands::open_onnx_voices_folder,
             commands::install_piper_tts,
             commands::synthesize_onnx_tts,
+            commands::perf_voice_status,
+            commands::synthesize_perf_tts,
+            commands::perf_voice_add,
+            commands::perf_voice_delete,
+            commands::perf_voice_set_photo,
             commands::ai_engineer_chat,
             commands::listen_voice_command,
             commands::voice_recognition_status,
@@ -815,8 +824,9 @@ pub fn run() {
             commands::install_whisper_small,
             commands::remove_whisper_small,
             commands::list_qwen3_voices,
-            commands::open_qwen3_voices_folder,
             commands::start_qwen3_tts_server,
+            commands::set_qwen3_voice_photo,
+            commands::delete_qwen3_voice,
             commands::stop_qwen3_tts_server,
             commands::clear_qwen3_cache,
             commands::install_mdt_qwen,
@@ -833,16 +843,20 @@ pub fn run() {
             coach::lap_coach,
             mobile_server::set_remote_control,
             mobile_server::remote_control_token,
+            streamdeck::streamdeck_status,
+            streamdeck::streamdeck_install,
             lmu_keys::lmu_add_electronics_keys,
             wheel_input::wheel_input_devices,
             wheel_input::set_watched_keys,
             app_close_finish,
             commands::synthesize_qwen3_tts,
+            commands::qwen3_voice_phrase,
             commands::stream_qwen3_tts,
             commands::cancel_qwen3_stream,
             commands::update_native_fx,
             commands::fx_set_enabled,
             commands::radio_log_append,
+            commands::open_radio_log_folder,
             commands::get_native_fx_status,
             commands::load_native_fx_lut,
             commands::clear_native_fx_lut,
@@ -864,6 +878,16 @@ pub fn run() {
             llm_local::llm_local_remove,
             llm_local::llm_local_ensure,
             llm_local::llm_local_stop,
+            perf_monitor::perf_sample,
+            perf_monitor::perf_stop,
+            elevenlabs::synthesize_elevenlabs_tts,
+            elevenlabs::list_elevenlabs_voices,
+            elevenlabs::clear_elevenlabs_cache,
+            elevenlabs::import_elevenlabs_pack,
+            elevenlabs::list_elevenlabs_packs,
+            elevenlabs::delete_elevenlabs_pack,
+            elevenlabs::elevenlabs_pack_index,
+            elevenlabs::elevenlabs_pack_phrase,
             llm_local::intent_classify,
             haptics::haptics_config,
             haptics::haptics_status,

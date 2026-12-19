@@ -126,7 +126,7 @@
   });
 </script>
 
-{#snippet targetCard(label: string, t: TargetInfo | null, isAhead: boolean)}
+{#snippet targetCard(_label: string, t: TargetInfo | null, isAhead: boolean)}
   <div class="hud-tile flex flex-col gap-1 px-2.5 py-2">
     <div class="flex items-center justify-between text-[10px] font-bold tracking-wider uppercase">
       <span class="flex items-center gap-1 text-accent">

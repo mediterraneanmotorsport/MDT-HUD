@@ -314,6 +314,13 @@ export const VARIETY: Record<string, string[]> = {
     "Pista al {wet} por ciento de humedad y sin lluvia, ventana para slicks.",
     "Ya puedes pasar a secos, humedad al {wet} por ciento.",
   ],
+  "Trafico Lento Delante": [
+    // No seconds: when you reach them depends on the corners in between, the guess was often wrong.
+    "Tráfico lento delante: {classLabel}.",
+    "Ojo, {classLabel} delante. Elige bien por dónde pasar.",
+    "Te acercas a {classLabel}, paciencia y pasa limpio.",
+    "Tráfico de otra categoría delante: {classLabel}.",
+  ],
   "Trafico Rapido Detras": [
     "Ojo atrás, llegan {count} {classLabel} en {eta} segundos. Mantén tu línea.",
     "Se acercan {count} {classLabel} para doblarte en {eta} segundos.",

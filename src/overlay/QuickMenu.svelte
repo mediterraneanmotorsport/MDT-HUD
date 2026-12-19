@@ -6,7 +6,7 @@
   import { api, isNativeTauri } from "../lib/api";
   import {
     applyCompleteOverlayTheme,
-    CLEAN_FX_SLIDERS,
+    applyFxLook,
     config,
     DEFAULT_ANIMATIONS,
     DEFAULT_HAPTICS,
@@ -30,7 +30,7 @@
   } from "../lib/config.svelte";
   import { pushHaptics } from "../lib/haptics";
   import Logo from "../lib/Logo.svelte";
-  import { radio, RADIO_LEVELS, type RadioLevel } from "../lib/radioPolicy.svelte";
+  import { radio, RADIO_LEVELS, type RadioLevel, type RadioTopic } from "../lib/radioPolicy.svelte";
 
   let { panic, onPanic, onClose }: { panic: boolean; onPanic: (v: boolean) => void; onClose: () => void } = $props();
 
@@ -119,16 +119,13 @@
     },
   });
 
-  const spotterToggle = (key: "traffic" | "flags" | "strategy" | "carStatus" | "encouragement" | "quietInFastCorners", label: string, hint: string): Item => ({
+  // A radio topic (the same switches as Ingeniero IA → Radio → Temas, for the settings in use now).
+  const topicToggle = (topic: RadioTopic, label: string, hint: string): Item => ({
     kind: "toggle",
     label,
     hint,
-    visible: () => config.value.spotter.enabled,
-    get: () => Boolean(config.value.spotter[key] ?? (key === "encouragement" ? true : false)),
-    set: (v) => {
-      config.value.spotter[key] = v;
-      saveConfig();
-    },
+    get: () => radio.topicOn(topic),
+    set: (v) => radio.setTopic(topic, v),
   });
 
   const BUILTIN_PERSONALITIES: Opt[] = [
@@ -197,7 +194,7 @@
         {
           kind: "toggle",
           label: "HUD limpio",
-          hint: `Deja solo lo imprescindible (velocidad, radar, banderas, spotter). También con ${g().panicModeKey || "F10"}.`,
+          hint: `Deja solo lo imprescindible (velocidad, radar, banderas, radio). También con ${g().panicModeKey || "F10"}.`,
           get: () => panic,
           set: (v) => onPanic(v),
         },
@@ -307,18 +304,8 @@
       id: "radio",
       icon: "📻",
       title: "Radio",
-      subtitle: "Spotter e ingeniero",
+      subtitle: "El ingeniero y sus avisos",
       items: [
-        {
-          kind: "toggle",
-          label: "Spotter",
-          hint: "Voces de radio: coches al lado, banderas, estrategia…",
-          get: () => config.value.spotter.enabled,
-          set: (v) => {
-            config.value.spotter.enabled = v;
-            saveConfig();
-          },
-        },
         {
           kind: "choice",
           label: "Cuánto habla",
@@ -330,15 +317,14 @@
         {
           kind: "slider",
           label: "Volumen de voz",
-          hint: "Volumen de las frases del spotter.",
+          hint: "Volumen del ingeniero.",
           min: 0,
           max: 1,
           step: 0.05,
           fmt: pct,
-          visible: () => config.value.spotter.enabled,
-          get: () => config.value.spotter.volume,
+          get: () => config.value.aiEngineer?.volume ?? 0.9,
           set: (v) => {
-            config.value.spotter.volume = v;
+            if (config.value.aiEngineer) config.value.aiEngineer.volume = v;
             saveConfig();
           },
         },
@@ -350,21 +336,9 @@
           max: 1,
           step: 0.05,
           fmt: pct,
-          visible: () => config.value.spotter.enabled,
           get: () => config.value.spotter.beepsVolume ?? config.value.spotter.volume,
           set: (v) => {
             config.value.spotter.beepsVolume = v;
-            saveConfig();
-          },
-        },
-        {
-          kind: "toggle",
-          label: "Efecto de radio",
-          hint: "Suena como una radio de equipo real (filtro y chasquidos).",
-          visible: () => config.value.spotter.enabled,
-          get: () => config.value.spotter.radioEffect,
-          set: (v) => {
-            config.value.spotter.radioEffect = v;
             saveConfig();
           },
         },
@@ -382,12 +356,21 @@
             saveConfig();
           },
         },
-        spotterToggle("traffic", "Coches al lado", "Avisa de coches a tu izquierda o derecha y tráfico rápido."),
-        spotterToggle("flags", "Banderas", "Amarillas, azules, FCY y lluvia."),
-        spotterToggle("strategy", "Estrategia y boxes", "Combustible, energía, lluvia y ventana de parada."),
-        spotterToggle("carStatus", "Estado del coche", "Gomas, frenos, degradación, motor y daños."),
-        spotterToggle("encouragement", "Mensajes de ánimo", "Enhorabuenas por adelantamientos, duelos, remontadas y ánimos tras fallo."),
-        spotterToggle("quietInFastCorners", "Silencio en curvas rápidas", "Retrasa avisos no urgentes mientras frenas fuerte o vas en apoyo lateral."),
+        topicToggle("traffic", "Coches al lado", "Avisa de coches a tu izquierda o derecha."),
+        topicToggle("flags", "Banderas y lluvia", "Amarillas, azules, FCY y lluvia."),
+        topicToggle("strategy", "Avisos de box y energía", "Combustible, energía y ventana de parada."),
+        topicToggle("car", "Estado del coche", "Gomas, frenos, motor."),
+        topicToggle("encouragement", "Ánimos", "Enhorabuenas por adelantamientos, duelos, remontadas y ánimos tras fallo."),
+        {
+          kind: "toggle",
+          label: "No molestar en curva rápida",
+          hint: "Guarda los avisos no urgentes hasta la recta.",
+          get: () => Boolean(config.value.spotter.quietInFastCorners),
+          set: (v) => {
+            config.value.spotter.quietInFastCorners = v;
+            saveConfig();
+          },
+        },
         {
           kind: "toggle",
           label: "Ingeniero de carrera",
@@ -403,7 +386,7 @@
         {
           kind: "choice",
           label: "Personalidad",
-          hint: "Tono y estilo del ingeniero y del spotter (WEC Pro, Motivador, Estratega, Streamer Hype o personalizadas).",
+          hint: "Tono y estilo del ingeniero (WEC Pro, Motivador, Estratega, Streamer Hype o personalizadas).",
           options: () => [
             ...BUILTIN_PERSONALITIES,
             ...Object.entries(config.value.aiEngineer?.customPersonalities ?? {}).map(([id, p]) => ({
@@ -584,7 +567,7 @@
           set: (v) => {
             if (v === "custom") return;
             const id = v as Exclude<OnboardFxPresetId, "custom">;
-            Object.assign(fx(), CLEAN_FX_SLIDERS, ONBOARD_FX_PRESETS[id].values);
+            applyFxLook(fx(), ONBOARD_FX_PRESETS[id].values);
             fx().preset = id;
             saveConfig();
           },
@@ -613,7 +596,7 @@
           hint: "Devuelve todos los deslizadores de imagen a valores neutros.",
           visible: () => fx().enabled,
           run: () => {
-            Object.assign(fx(), CLEAN_FX_SLIDERS);
+            applyFxLook(fx(), {});
             fx().preset = "custom";
             saveConfig();
           },

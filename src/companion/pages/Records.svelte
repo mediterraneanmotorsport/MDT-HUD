@@ -3,10 +3,7 @@
   import { api } from "../../lib/api";
   import { classColor, dateTime, lapTime, sectorTime } from "../../lib/format";
   import type { PersonalBest } from "../../lib/types";
-  import { config } from "../../lib/config.svelte";
-  import { uploadable, uploads } from "../../lib/uploads.svelte";
   import TrackOutline from "../../lib/TrackOutline.svelte";
-  import UploadStatus from "../components/UploadStatus.svelte";
   import { nav } from "../nav.svelte";
 
   let bests = $state<PersonalBest[]>([]);
@@ -23,19 +20,6 @@
     return [...m.entries()];
   });
 
-  const online = $derived(config.value.online.enabled);
-  const eligible = (b: PersonalBest) => b.fromGame && uploadable({ valid: true, ...b });
-  const toUpload = $derived(bests.filter((b) => eligible(b) && !uploads.byLap[b.lapId]));
-  let uploadError = $state("");
-
-  async function uploadAll() {
-    uploadError = "";
-    try {
-      await api.uploadLaps(toUpload.map((b) => b.lapId));
-    } catch (e) {
-      uploadError = String(e);
-    }
-  }
 </script>
 
 <div class="mx-auto max-w-5xl p-6">
@@ -43,7 +27,6 @@
     <div>
       <h1 class="mb-1 page-title">Récords personales</h1>
       <p class="text-sm text-muted">Tu mejor vuelta limpia (válida, sin salida ni entrada a boxes) por circuito y coche.</p>
-      {#if uploadError}<p class="mt-1 text-xs text-bad">{uploadError}</p>{/if}
     </div>
   </div>
 

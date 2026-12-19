@@ -283,7 +283,8 @@ fn parse_wheel(w: &layout::TelemWheel, compound: String) -> Wheel {
         pressure: w.pressure,
         wear: w.wear,
         compound,
-        brake_temp: w.brake_temp,
+        // LMU gives Kelvin here (in the garage it reads ~301 = 28 °C; the game shows 431 °C when we read 704).
+        brake_temp: w.brake_temp - KELVIN,
         ride_height: w.ride_height,
         flat: w.flat != 0,
         detached: w.detached != 0,

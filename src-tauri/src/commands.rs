@@ -1395,24 +1395,6 @@ pub fn list_onnx_voices(state: State<AppState>) -> CmdResult<OnnxVoicesStatus> {
     })
 }
 
-#[tauri::command]
-pub fn open_onnx_voices_folder(state: State<AppState>) -> CmdResult<()> {
-    let voices_dir = state.data_dir.join("VocesONNX");
-    let _ = std::fs::create_dir_all(&voices_dir);
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer").arg(&voices_dir).spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(&voices_dir).spawn();
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(&voices_dir).spawn();
-    }
-    Ok(())
-}
 
 /// Downloads and installs Piper TTS (`piper.exe` + `espeak-ng-data`) and optionally
 /// a default Spanish `.onnx` starter voice (`es_ES-davefx-medium`) into `VocesONNX/`.
@@ -1535,6 +1517,84 @@ pub async fn install_piper_tts(
 
     emit_prog("done", "✓ Piper TTS instalado y listo", 100);
     list_onnx_voices(state)
+}
+
+/// The «Rendimiento» voice (perf_voice.rs): installed or not, and its voices.
+#[tauri::command]
+pub fn perf_voice_status(state: State<AppState>) -> crate::perf_voice::PerfVoiceStatus {
+    crate::perf_voice::status(&state.data_dir)
+}
+
+/// The «Rendimiento» voice: Castilian phonemes (src/lib/castilianG2p.ts) → WAV data URL, on the CPU.
+#[tauri::command]
+pub async fn synthesize_perf_tts(state: State<'_, AppState>, phonemes: String, voice: String, speed: Option<f32>) -> CmdResult<String> {
+    let data_dir = state.data_dir.clone();
+    let wav = tokio::task::spawn_blocking(move || crate::perf_voice::synthesize(&data_dir, &phonemes, &voice, speed.unwrap_or(1.0)))
+        .await
+        .map_err(|e| format!("la voz «Rendimiento» se detuvo: {e}"))??;
+    use base64::Engine;
+    Ok(format!("data:audio/wav;base64,{}", base64::engine::general_purpose::STANDARD.encode(&wav)))
+}
+
+/// «Crear personaje» for the «Rendimiento» voice: the .onnx bytes as the raw request body (for a Piper
+/// voice, with its .onnx.json in front: perf_voice::split_bundle), the name
+/// (URI-encoded) in the `x-voice-name` header, `x-voice-replace: 1` to overwrite. The model is checked
+/// (it must load and speak) before it is kept. Returns the character's name.
+#[tauri::command]
+pub async fn perf_voice_add(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let name = header("x-voice-name").ok_or("Falta el nombre del personaje.")?;
+    let name = urlencoding_decode(&name);
+    let replace = header("x-voice-replace").as_deref() == Some("1");
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.clone(),
+        _ => return Err("Falta el archivo .onnx.".into()),
+    };
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let (json, model) = crate::perf_voice::split_bundle(&bytes)?;
+        crate::perf_voice::add(&data_dir, &name, model, json.as_deref(), replace)
+    })
+        .await
+        .map_err(|e| format!("Se detuvo al añadir la voz: {e}"))?
+}
+
+/// Percent-decoding of a header value (the frontend sends the name with encodeURIComponent).
+fn urlencoding_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Deletes a «Rendimiento» character.
+#[tauri::command]
+pub fn perf_voice_delete(state: State<AppState>, name: String) -> CmdResult<()> {
+    crate::perf_voice::delete(&state.data_dir, &name)
+}
+
+/// Sets (JPEG base64) or removes (empty) a «Rendimiento» character's picture.
+#[tauri::command]
+pub fn perf_voice_set_photo(state: State<AppState>, name: String, image_base64: Option<String>) -> CmdResult<()> {
+    let jpeg = match image_base64.filter(|s| !s.trim().is_empty()) {
+        None => None,
+        Some(b64) => {
+            use base64::Engine;
+            Some(base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| format!("Imagen no válida: {e}"))?)
+        }
+    };
+    crate::perf_voice::set_photo(&state.data_dir, &name, jpeg)
 }
 
 /// Synthesizes Spanish/multilingual speech locally using Piper TTS + a user-provided `.onnx` voice model.
@@ -2007,8 +2067,25 @@ pub async fn listen_voice_command(
     timeout_secs: Option<u32>,
     wav_base64: Option<String>,
     stt_model: Option<String>,
+    stt_prompt: Option<String>,
 ) -> CmdResult<String> {
     let secs = timeout_secs.unwrap_or(6).clamp(3, 12);
+    // Words to expect now (names, rivals, the pit assistant's answers), from the app. ASCII only:
+    // Windows hands the argument to whisper-cli in the ANSI code page, the accented letters arrived
+    // as invalid UTF-8 and came back in the text ("neum\u{fffd}ticos").
+    let prompt: String = stt_prompt
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii() && !c.is_ascii_control())
+        .take(600)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let prompt = if prompt.is_empty() {
+        "Ingeniero de pista de simracing: neumaticos, gomas, gasolina, energia virtual, boxes, vuelta rapida, posicion, lider, frenos, lluvia, danos, sanciones, ritmo, limites de pista.".to_string()
+    } else {
+        prompt
+    };
     let data_dir = state.data_dir.clone();
     // "small": the larger model, if the user downloaded it; otherwise the one next to each whisper-cli.
     let small = (stt_model.as_deref() == Some("small")).then(|| whisper_small_path(&data_dir)).filter(|p| p.is_file());
@@ -2058,9 +2135,7 @@ pub async fn listen_voice_command(
                     "-t",
                     &whisper_threads,
                     "--prompt",
-                    // ASCII only: Windows hands the argument to whisper-cli in the ANSI code page, the
-                    // accented letters arrived as invalid UTF-8 and came back in the text ("neum\u{fffd}ticos").
-                    "Ingeniero de pista de simracing: neumaticos, gomas, gasolina, energia virtual, boxes, vuelta rapida, posicion, lider, frenos, lluvia, danos, sanciones, ritmo, limites de pista.",
+                    &prompt,
                 ])
                 // Below-normal priority + capped threads so Whisper never steals CPU frames from LMU.
                 .creation_flags(0x0800_0000 | 0x0000_4000);
@@ -2193,78 +2268,11 @@ $rec.Dispose()"#
 }
 
 // =========================================================================
-// QWEN3-TTS 0.6B LOCAL (CLONACIÓN ZERO-SHOT · CUDA / ROCm · FP16)
+// APEXPIT: VOZ LOCAL (Qwen3-TTS 0.6B clonada · qwentts.cpp + Vulkan · Q6_K)
 // =========================================================================
 
 const QWEN3_SERVER_SCRIPT: &str = include_str!("../qwen3_tts_server.py");
 const QWEN3_DEFAULT_ENDPOINT: &str = "http://127.0.0.1:18421";
-/// faster-qwen3-tts (MIT): CUDA/HIP graphs for the Qwen3-TTS decode loop. 0.3.2 is the last release
-/// built on qwen-tts 0.1.1 / transformers 4.57 (what the installer sets up); 0.4+ moves to
-/// transformers 5. Installed with --no-deps so it never changes torch or transformers.
-const FASTER_QWEN_PKG: &str = "faster-qwen3-tts==0.3.2";
-
-/// `uv` from VocesMDTQwen/bin, PATH or WinGet's links folder.
-fn find_uv(voices_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    #[cfg(target_os = "windows")]
-    let name = "uv.exe";
-    #[cfg(not(target_os = "windows"))]
-    let name = "uv";
-    let local = voices_dir.join("bin").join(name);
-    if local.is_file() {
-        return Some(local);
-    }
-    if let Some(found) = std::env::var_os("PATH")
-        .and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
-    {
-        return Some(found);
-    }
-    #[cfg(target_os = "windows")]
-    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        let winget = std::path::PathBuf::from(local_app).join("Microsoft").join("WinGet").join("Links").join(name);
-        if winget.is_file() {
-            return Some(winget);
-        }
-    }
-    None
-}
-
-fn install_faster_qwen(uv: &std::path::Path, python: &std::path::Path) -> Result<(), String> {
-    let mut cmd = std::process::Command::new(uv);
-    cmd.args(["pip", "install", "--python", &python.to_string_lossy(), "--no-deps", FASTER_QWEN_PKG]);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let out = cmd.output().map_err(|e| format!("Error instalando faster-qwen3-tts: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Error instalando faster-qwen3-tts: {}",
-            String::from_utf8_lossy(&out.stderr).chars().take(260).collect::<String>()
-        ));
-    }
-    Ok(())
-}
-
-/// Venvs made by an older installer lack faster-qwen3-tts: add it before starting the server.
-fn ensure_faster_qwen(voices_dir: &std::path::Path, python: &std::path::Path) {
-    let Some(venv) = python.parent().and_then(|p| p.parent()) else { return };
-    #[cfg(target_os = "windows")]
-    let site = venv.join("Lib").join("site-packages");
-    #[cfg(not(target_os = "windows"))]
-    let site = match std::fs::read_dir(venv.join("lib")).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()) {
-        Some(py_dir) => py_dir.path().join("site-packages"),
-        None => return,
-    };
-    if !site.join("qwen_tts").is_dir() || site.join("faster_qwen3_tts").is_dir() {
-        return;
-    }
-    if let Some(uv) = find_uv(voices_dir) {
-        if let Err(e) = install_faster_qwen(&uv, python) {
-            eprintln!("{e}");
-        }
-    }
-}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2275,6 +2283,8 @@ pub struct Qwen3VoiceProfile {
     pub has_audio: bool,
     pub has_transcript: bool,
     pub preloaded: bool,
+    /// The voice's picture (`foto.jpg` in its folder) as a data URL, if it has one.
+    pub photo: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -2295,6 +2305,25 @@ pub struct Qwen3VoicesStatus {
     pub cache_files: u32,
     pub cache_bytes: u64,
     pub profiles: Vec<Qwen3VoiceProfile>,
+}
+
+/// ApexPit, the voice engine (qwentts.cpp + Vulkan, see qwen3_tts_server.py): its programs ship with
+/// the app in `ApexPit/bin`, found like SttWhisper (installed copy, then the repo in development).
+pub(crate) fn find_apexpit_bin() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    let exe_name = "tts-server.exe";
+    #[cfg(not(target_os = "windows"))]
+    let exe_name = "tts-server";
+    let mut dirs = Vec::new();
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
+        dirs.push(exe_dir.join("_up_").join("ApexPit").join("bin"));
+        dirs.push(exe_dir.join("resources").join("_up_").join("ApexPit").join("bin"));
+        dirs.push(exe_dir.join("ApexPit").join("bin"));
+    }
+    if let Some(root) = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        dirs.push(root.join("ApexPit").join("bin"));
+    }
+    dirs.into_iter().find(|d| d.join(exe_name).is_file())
 }
 
 fn resolve_qwen3_voices_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -2321,19 +2350,15 @@ fn ensure_qwen3_voices_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
     let dir = resolve_qwen3_voices_dir(data_dir);
     let _ = std::fs::create_dir_all(&dir);
 
-    // Create starter profile folders so the user can drop ref.wav (+ optional ref.txt) directly inside each one
-    for starter in ["Antonio", "Sara", "Ingeniero_Custom"] {
-        let p = dir.join(starter);
-        let _ = std::fs::create_dir_all(&p);
-    }
-
+    // No empty starter folders: the base voices (Sara, Clara, Carlos) arrive with their samples and
+    // the driver's own voices are made with the wizard.
     let readme = dir.join("README.txt");
     if !readme.is_file() {
         let _ = std::fs::write(
             &readme,
             "=== MDT-HUD · VOCES DE REFERENCIA QWEN3-TTS 0.6B (CUDA / ROCm · FP16) ===\r\n\
              \r\n\
-             Cada subcarpeta dentro de VocesMDTQwen es un perfil/voz distinto (ej: Antonio, Sara, Ingeniero_Custom).\r\n\
+             Cada subcarpeta dentro de VocesMDTQwen es un perfil/voz distinto (ej: Sara, Clara, Carlos).\r\n\
              Puedes crear todas las subcarpetas que quieras.\r\n\
              \r\n\
              Dentro de cada carpeta de perfil coloca:\r\n\
@@ -2345,23 +2370,65 @@ fn ensure_qwen3_voices_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
         );
     }
 
-    // Seed Antonio/ref.wav & ref.txt from repo dev folder if available and missing
-    let antonio_wav = dir.join("Antonio").join("ref.wav");
-    if !antonio_wav.is_file() {
-        let dev_seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("qwen_voices")
-            .join("Antonio")
-            .join("ref.wav");
-        if dev_seed.is_file() {
-            let _ = std::fs::copy(&dev_seed, &antonio_wav);
-            let dev_txt = dev_seed.with_extension("txt");
-            if dev_txt.is_file() {
-                let _ = std::fs::copy(&dev_txt, dir.join("Antonio").join("ref.txt"));
+    dir
+}
+
+const VOICE_PHOTO: &str = "foto.jpg";
+/// Pictures come already cropped and scaled by the app (256 px JPEG): anything far bigger is refused.
+const VOICE_PHOTO_MAX_BYTES: usize = 1024 * 1024;
+
+/// A voice's folder, only when `name` is a plain folder name that exists in the voices folder (never
+/// a path, never the engine's or the installer's folders).
+fn plain_voice_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.starts_with("__")
+        && !name.contains(['/', '\\', ':'])
+        && name != "ApexPit"
+        && name != "bin"
+}
+
+fn voice_profile_dir(data_dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
+    let name = name.trim();
+    if !plain_voice_name(name) {
+        return Err("Nombre de voz no válido.".into());
+    }
+    let voices_dir = resolve_qwen3_voices_dir(data_dir);
+    let dir = voices_dir.join(name);
+    if !dir.is_dir() || dir.parent() != Some(voices_dir.as_path()) {
+        return Err(format!("No existe la voz «{name}»."));
+    }
+    Ok(dir)
+}
+
+/// Saves (or, with no image, removes) the picture of a voice. `image_base64`: JPEG bytes.
+#[tauri::command]
+pub fn set_qwen3_voice_photo(state: State<AppState>, profile_name: String, image_base64: Option<String>) -> CmdResult<()> {
+    let dir = voice_profile_dir(&state.data_dir, &profile_name)?;
+    let path = dir.join(VOICE_PHOTO);
+    match image_base64.filter(|s| !s.trim().is_empty()) {
+        None => {
+            let _ = std::fs::remove_file(&path);
+            Ok(())
+        }
+        Some(b64) => {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|e| format!("Imagen no válida: {e}"))?;
+            if bytes.len() > VOICE_PHOTO_MAX_BYTES || !bytes.starts_with(&[0xFF, 0xD8]) {
+                return Err("Imagen no válida.".into());
             }
+            std::fs::write(&path, bytes).map_err(|e| format!("No se pudo guardar la foto: {e}"))
         }
     }
+}
 
-    dir
+/// Deletes a voice: its folder (reference audio, text, picture and the phrases made with it).
+#[tauri::command]
+pub fn delete_qwen3_voice(state: State<AppState>, profile_name: String) -> CmdResult<()> {
+    let dir = voice_profile_dir(&state.data_dir, &profile_name)?;
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("No se pudo borrar la voz: {e}"))
 }
 
 fn scan_qwen3_profiles(
@@ -2377,7 +2444,7 @@ fn scan_qwen3_profiles(
                 continue;
             }
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            if name.is_empty() || name.starts_with('.') || name.starts_with("__") {
+            if name.is_empty() || name.starts_with('.') || name.starts_with("__") || name == "ApexPit" || name == "bin" {
                 continue;
             }
             let mut audio_file = String::new();
@@ -2410,7 +2477,12 @@ fn scan_qwen3_profiles(
                     .map(|s| !s.trim().is_empty())
                     .unwrap_or(false);
             let preloaded = preloaded_set.contains(&name);
+            let photo = std::fs::read(p.join(VOICE_PHOTO)).ok().map(|b| {
+                use base64::Engine;
+                format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))
+            });
             profiles.push(Qwen3VoiceProfile {
+                photo,
                 name,
                 dir: p.to_string_lossy().to_string(),
                 has_audio: !audio_file.is_empty(),
@@ -2497,9 +2569,10 @@ pub async fn list_qwen3_voices(
     }
 
     #[cfg(target_os = "windows")]
-    let venv_found = voices_dir.join(".venv").join("Scripts").join("python.exe").is_file();
+    // "Installed" = Python for the server plus ApexPit's models (an older install has only the venv).
+    let venv_found = voices_dir.join(".venv").join("Scripts").join("python.exe").is_file() && apexpit_models_ready(&voices_dir);
     #[cfg(not(target_os = "windows"))]
-    let venv_found = voices_dir.join(".venv").join("bin").join("python").is_file();
+    let venv_found = voices_dir.join(".venv").join("bin").join("python").is_file() && apexpit_models_ready(&voices_dir);
     let whisper_found = find_whisper_stt(&state.data_dir).is_some();
 
     Ok(Qwen3VoicesStatus {
@@ -2521,23 +2594,6 @@ pub async fn list_qwen3_voices(
     })
 }
 
-#[tauri::command]
-pub fn open_qwen3_voices_folder(state: State<AppState>) -> CmdResult<()> {
-    let voices_dir = ensure_qwen3_voices_dir(&state.data_dir);
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer").arg(&voices_dir).spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(&voices_dir).spawn();
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(&voices_dir).spawn();
-    }
-    Ok(())
-}
 
 #[tauri::command]
 pub async fn start_qwen3_tts_server(
@@ -2578,12 +2634,14 @@ pub async fn start_qwen3_tts_server(
                     .ok()
                     .and_then(|v| v.get("scriptSha").and_then(|s| s.as_str()).map(str::to_owned))
                     .unwrap_or_default();
-                if theirs == ours {
+                // Reuse it only if this app started it (it dies with the app) or it is not on this
+                // PC. A local one left by an earlier run would outlive MDT-HUD again.
+                if theirs == ours && (qwen3_child_alive() || !is_local_endpoint(&base)) {
                     let _ = client.post(format!("{base}/reload")).send().await;
                     return list_qwen3_voices(state, Some(base)).await;
                 }
-                // A server from an older MDT-HUD is still running (it outlives the app): stop it so
-                // the one started below runs this version's fixes.
+                // A server from an older MDT-HUD or an earlier run is still running: stop it so the
+                // one started below runs this version and is tied to this app.
                 let _ = client.post(format!("{base}/shutdown")).send().await;
                 for _ in 0..20 {
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -2617,10 +2675,6 @@ pub async fn start_qwen3_tts_server(
         });
 
     let dev = device.unwrap_or_else(|| "auto".to_string());
-    if dev != "cpu" {
-        let (vd, py_c) = (voices_dir.clone(), std::path::PathBuf::from(&py));
-        let _ = tokio::task::spawn_blocking(move || ensure_faster_qwen(&vd, &py_c)).await;
-    }
     let dt = dtype.unwrap_or_else(|| "fp16".to_string());
     let mdl = model_id
         .filter(|s| !s.trim().is_empty())
@@ -2644,6 +2698,9 @@ pub async fn start_qwen3_tts_server(
         .arg(port.to_string())
         .env("PYTHONUNBUFFERED", "1")
         .env("PYTHONUTF8", "1");
+    if let Some(bin) = find_apexpit_bin() {
+        cmd.arg("--apexpit-bin").arg(bin);
+    }
 
     if let Some(f) = log_file {
         cmd.stdout(std::process::Stdio::from(f));
@@ -2654,14 +2711,22 @@ pub async fn start_qwen3_tts_server(
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // CREATE_NO_WINDOW | CREATE_SUSPENDED: it joins the app's job before running (see below).
+        cmd.creation_flags(0x0800_0000 | 0x0000_0004);
     }
 
     let mut child = cmd.spawn().map_err(|e| {
         format!(
-            "No se pudo iniciar Python ('{py}'): {e}. Indica la ruta exacta al python.exe de tu entorno ROCm/CUDA."
+            "No se pudo iniciar Python ('{py}'): {e}. Pulsa «Instalar ApexPit» en Ajustes."
         )
     })?;
+    // Tie the server (and the interpreter the venv's python.exe launches) to MDT-HUD: Windows
+    // kills it whenever the app ends, closed normally, crashed or killed from the Task Manager.
+    #[cfg(target_os = "windows")]
+    {
+        crate::llm_local::kill_with_app(&child);
+        crate::llm_local::resume_suspended(child.id());
+    }
 
     // Give the HTTP server 900ms to bind; if Python exited immediately (e.g. WindowsApps stub or missing module), surface log!
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
@@ -2672,13 +2737,50 @@ pub async fn start_qwen3_tts_server(
             "El proceso Python terminó al iniciar (código {:?}): {}",
             exit_status.code(),
             if snippet.is_empty() {
-                "Revisa la ruta a python.exe (entorno ROCm/CUDA con qwen-tts instalado)."
+                "Pulsa «Instalar ApexPit» en Ajustes para preparar la voz."
             } else {
                 &snippet
             }
         ));
     }
+    *QWEN3_CHILD.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
     list_qwen3_voices(state, Some(base)).await
+}
+
+/// The Qwen3-TTS server this app started, if any.
+static QWEN3_CHILD: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+fn qwen3_child_alive() -> bool {
+    let mut g = QWEN3_CHILD.lock().unwrap_or_else(|e| e.into_inner());
+    match g.as_mut().map(|c| c.try_wait()) {
+        Some(Ok(None)) => true,
+        Some(_) => {
+            *g = None;
+            false
+        }
+        None => false,
+    }
+}
+
+fn is_local_endpoint(base: &str) -> bool {
+    let rest = base.split("://").nth(1).unwrap_or("").to_ascii_lowercase();
+    ["127.0.0.1", "localhost", "0.0.0.0", "[::1]"].iter().any(|h| {
+        rest.strip_prefix(h).is_some_and(|after| after.is_empty() || after.starts_with([':', '/']))
+    })
+}
+
+#[cfg(test)]
+mod qwen3_tests {
+    use super::is_local_endpoint;
+
+    #[test]
+    fn local_endpoints() {
+        assert!(is_local_endpoint("http://127.0.0.1:18421"));
+        assert!(is_local_endpoint("http://localhost:18421"));
+        assert!(is_local_endpoint("http://[::1]:18421"));
+        assert!(!is_local_endpoint("http://192.168.1.20:18421"));
+        assert!(!is_local_endpoint("http://localhost.example.com:18421"));
+    }
 }
 
 #[tauri::command]
@@ -2759,7 +2861,7 @@ pub async fn synthesize_qwen3_tts(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(90))
         .build()
-        .map_err(|e| format!("Error cliente HTTP Qwen3-TTS: {e}"))?;
+        .map_err(|e| format!("Error del cliente HTTP de ApexPit: {e}"))?;
 
     let payload = serde_json::json!({
         "text": clean,
@@ -2775,18 +2877,18 @@ pub async fn synthesize_qwen3_tts(
         .body(payload.to_string())
         .send()
         .await
-        .map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e}). Inícialo en Ajustes."))?;
+        .map_err(|e| format!("ApexPit no responde en {base} ({e}). Inícialo en Ajustes."))?;
 
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let err = resp.text().await.unwrap_or_default();
-        return Err(format!("Qwen3-TTS error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
+        return Err(format!("ApexPit: error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
     }
 
     let wav_bytes = resp
         .bytes()
         .await
-        .map_err(|e| format!("Error leyendo WAV de Qwen3-TTS: {e}"))?;
+        .map_err(|e| format!("Error leyendo el audio de ApexPit: {e}"))?;
 
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&wav_bytes);
@@ -2835,7 +2937,7 @@ pub async fn stream_qwen3_tts(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(90))
         .build()
-        .map_err(|e| format!("Error cliente HTTP Qwen3-TTS: {e}"))?;
+        .map_err(|e| format!("Error del cliente HTTP de ApexPit: {e}"))?;
     let payload = serde_json::json!({
         "text": clean,
         "profile": profile,
@@ -2847,13 +2949,13 @@ pub async fn stream_qwen3_tts(
         .body(payload.to_string())
         .send();
     let mut resp = tokio::select! {
-        r = send => r.map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e}). Inícialo en Ajustes."))?,
+        r = send => r.map_err(|e| format!("ApexPit no responde en {base} ({e}). Inícialo en Ajustes."))?,
         _ = cancel.notified() => return Ok(()),
     };
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let err = resp.text().await.unwrap_or_default();
-        return Err(format!("Qwen3-TTS error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
+        return Err(format!("ApexPit: error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
     }
     let sample_rate: u32 = resp
         .headers()
@@ -2869,7 +2971,7 @@ pub async fn stream_qwen3_tts(
     let mut carry: Option<u8> = None;
     loop {
         let bytes = tokio::select! {
-            r = resp.chunk() => match r.map_err(|e| format!("Error leyendo audio de Qwen3-TTS: {e}"))? {
+            r = resp.chunk() => match r.map_err(|e| format!("Error leyendo el audio de ApexPit: {e}"))? {
                 Some(b) => b,
                 None => break,
             },
@@ -2910,6 +3012,121 @@ pub fn cancel_qwen3_stream(stream_id: u64) {
 
 /// 1-Click Automatic Installer for MDT-QWEN (uv + Python 3.12 + PyTorch CUDA/ROCm + qwen-tts + soundfile)
 /// AND local offline Whisper.cpp Spanish STT if not installed yet!
+const APEXPIT_GGUF_BASE: &str = "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main";
+pub(crate) const APEXPIT_TALKER: &str = "qwen-talker-0.6b-base-Q6_K.gguf";
+pub(crate) const APEXPIT_CODEC: &str = "qwen-tokenizer-12hz-Q8_0.gguf";
+
+/// Where the installer puts ApexPit's models (the server looks there).
+pub(crate) fn apexpit_models_dir(voices_dir: &std::path::Path) -> std::path::PathBuf {
+    voices_dir.join("ApexPit").join("models")
+}
+
+pub(crate) fn apexpit_models_ready(voices_dir: &std::path::Path) -> bool {
+    let dir = apexpit_models_dir(voices_dir);
+    dir.join(APEXPIT_TALKER).is_file() && dir.join(APEXPIT_CODEC).is_file()
+}
+
+/// Streams a download to `dest` (through `dest.part`), reporting (done, total) bytes.
+async fn download_to_file(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &std::path::Path,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut resp = client.get(url).send().await.map_err(|e| format!("Descarga fallida ({url}): {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Descarga fallida ({url}): HTTP {}", resp.status()));
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let part = dest.with_extension("part");
+    let mut file = std::fs::File::create(&part).map_err(|e| format!("No se pudo crear {}: {e}", part.display()))?;
+    let mut done: u64 = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Descarga cortada ({url}): {e}"))? {
+        file.write_all(&chunk).map_err(|e| format!("No se pudo escribir {}: {e}", part.display()))?;
+        done += chunk.len() as u64;
+        on_progress(done, total);
+    }
+    file.flush().map_err(|e| e.to_string())?;
+    drop(file);
+    if total > 0 && done != total {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("Descarga incompleta ({url}): {done} de {total} bytes"));
+    }
+    std::fs::rename(&part, dest).map_err(|e| format!("No se pudo guardar {}: {e}", dest.display()))
+}
+
+async fn install_apexpit_models(
+    client: &reqwest::Client,
+    voices_dir: &std::path::Path,
+    emit_prog: &impl Fn(&str, &str, u8),
+) -> Result<(), String> {
+    let dir = apexpit_models_dir(voices_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+    let mb = |b: u64| b / 1_048_576;
+
+    let codec = dir.join(APEXPIT_CODEC);
+    if !codec.is_file() {
+        let mut last = u64::MAX;
+        download_to_file(client, &format!("{APEXPIT_GGUF_BASE}/{APEXPIT_CODEC}"), &codec, |d, t| {
+            if mb(d) / 10 != last {
+                last = mb(d) / 10;
+                let pct = if t > 0 { 35 + (d * 10 / t) as u8 } else { 35 };
+                emit_prog("models", &format!("Descargando el códec de ApexPit: {} de {} MB...", mb(d), mb(t)), pct);
+            }
+        })
+        .await?;
+    }
+
+    let talker = dir.join(APEXPIT_TALKER);
+    if !talker.is_file() {
+        let bf16_name = "qwen-talker-0.6b-base-BF16.gguf";
+        let bf16 = dir.join(bf16_name);
+        if !bf16.is_file() {
+            let mut last = u64::MAX;
+            download_to_file(client, &format!("{APEXPIT_GGUF_BASE}/{bf16_name}"), &bf16, |d, t| {
+                if mb(d) / 20 != last {
+                    last = mb(d) / 20;
+                    let pct = if t > 0 { 45 + (d * 35 / t) as u8 } else { 45 };
+                    emit_prog("models", &format!("Descargando el modelo de voz: {} de {} MB...", mb(d), mb(t)), pct);
+                }
+            })
+            .await?;
+        }
+        emit_prog("models", "Preparando el modelo de voz (compresión a 6 bits)...", 82);
+        let bin = find_apexpit_bin().ok_or("No se encuentran los programas de ApexPit: reinstala MDT-HUD.")?;
+        let (bf, out) = (bf16.clone(), talker.clone());
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            #[cfg(target_os = "windows")]
+            let exe = bin.join("quantize.exe");
+            #[cfg(not(target_os = "windows"))]
+            let exe = bin.join("quantize");
+            let tmp = out.with_extension("part");
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.arg(&bf).arg(&tmp).arg("Q6_K").current_dir(&bin);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let res = cmd.output().map_err(|e| format!("No se pudo comprimir el modelo: {e}"))?;
+            if !res.status.success() || !tmp.is_file() {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!(
+                    "No se pudo comprimir el modelo: {}",
+                    String::from_utf8_lossy(&res.stderr).chars().take(240).collect::<String>()
+                ));
+            }
+            std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&bf);
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn install_mdt_qwen(
     app: AppHandle,
@@ -2932,37 +3149,8 @@ pub async fn install_mdt_qwen(
         .build()
         .map_err(|e| format!("Error cliente HTTP: {e}"))?;
 
-    // 1. Detect GPU vendor on Windows (NVIDIA CUDA vs AMD ROCm vs CPU)
-    emit_prog("gpu", "Detectando tarjeta gráfica (NVIDIA / AMD)...", 5);
-    let pref = gpu_pref.unwrap_or_else(|| "auto".to_string()).to_lowercase();
-    #[cfg(target_os = "windows")]
-    let gpu_names: String = {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ';'",
-            ])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
-            .unwrap_or_default()
-    };
-    #[cfg(not(target_os = "windows"))]
-    let gpu_names = String::new();
-    let gpu_mode: String = if pref == "cuda" || pref == "rocm" || pref == "cpu" {
-        pref
-    } else if gpu_names.contains("nvidia") {
-        "cuda".to_string()
-    } else if gpu_names.contains("amd") || gpu_names.contains("radeon") {
-        "rocm".to_string()
-    } else {
-        "cpu".to_string()
-    };
-    // RTX 50 (Blackwell, sm_120) has no kernels in the CUDA 12.4 wheels: it needs the CUDA 12.8 build.
-    let blackwell = gpu_names.contains("rtx 50") || gpu_names.contains("rtx pro");
+    // ApexPit runs on any GPU through Vulkan: no vendor-specific install any more.
+    let _ = gpu_pref;
 
     // 2. Locate or download standalone `uv.exe` into VocesMDTQwen/bin/uv.exe (no shell restart needed!)
     let bin_dir = voices_dir.join("bin");
@@ -3073,58 +3261,23 @@ pub async fn install_mdt_qwen(
         .map_err(|e| e.to_string())??;
     }
 
-    // 4. Install PyTorch (NVIDIA CUDA 12.4 / AMD ROCm 7.2.1 / CPU)
-    let gpu_label = match gpu_mode.as_str() {
-        "cuda" if blackwell => "NVIDIA CUDA 12.8",
-        "cuda" => "NVIDIA CUDA 12.4",
-        "rocm" => "AMD ROCm 7.2.1",
-        _ => "CPU",
-    };
-    emit_prog(
-        "torch",
-        &format!("Instalando PyTorch ({gpu_label}) para MDT-QWEN (~1.8 GB)..."),
-        45,
-    );
+    // 4. The server needs only numpy + soundfile (reads the voices, writes the WAVs and packs).
+    emit_prog("python", "Instalando numpy y soundfile (unos 40 MB)...", 30);
     {
         let uv_c = uv_path.clone();
         let py_c = venv_py.clone();
-        let mode_c = gpu_mode.clone();
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             let mut cmd = std::process::Command::new(&uv_c);
-            cmd.args(["pip", "install", "--python", &py_c.to_string_lossy()]);
-            if mode_c == "cuda" {
-                cmd.args([
-                    "torch",
-                    "torchaudio",
-                    "--index-url",
-                    if blackwell {
-                        "https://download.pytorch.org/whl/cu128"
-                    } else {
-                        "https://download.pytorch.org/whl/cu124"
-                    },
-                ]);
-            } else if mode_c == "rocm" {
-                let base = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1";
-                cmd.args([
-                    "--no-cache-dir",
-                    &format!("{base}/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl"),
-                    &format!("{base}/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl"),
-                    &format!("{base}/rocm-7.2.1.tar.gz"),
-                    &format!("{base}/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl"),
-                    &format!("{base}/torchaudio-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl"),
-                ]);
-            } else {
-                cmd.args(["torch", "torchaudio"]);
-            }
+            cmd.args(["pip", "install", "--python", &py_c.to_string_lossy(), "numpy", "soundfile"]);
             #[cfg(target_os = "windows")]
             {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(0x0800_0000);
             }
-            let out = cmd.output().map_err(|e| format!("Error instalando PyTorch: {e}"))?;
+            let out = cmd.output().map_err(|e| format!("Error instalando numpy/soundfile: {e}"))?;
             if !out.status.success() {
                 return Err(format!(
-                    "Error instalando PyTorch ({mode_c}): {}",
+                    "Error instalando numpy/soundfile: {}",
                     String::from_utf8_lossy(&out.stderr).chars().take(260).collect::<String>()
                 ));
             }
@@ -3134,37 +3287,9 @@ pub async fn install_mdt_qwen(
         .map_err(|e| e.to_string())??;
     }
 
-    // 5. Install qwen-tts + soundfile
-    emit_prog("qwen", "Instalando paquete qwen-tts y soundfile...", 78);
-    {
-        let uv_c = uv_path.clone();
-        let py_c = venv_py.clone();
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
-            let mut cmd = std::process::Command::new(&uv_c);
-            cmd.args(["pip", "install", "--python", &py_c.to_string_lossy(), "qwen-tts", "soundfile"]);
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000);
-            }
-            let out = cmd.output().map_err(|e| format!("Error instalando qwen-tts: {e}"))?;
-            if !out.status.success() {
-                return Err(format!(
-                    "Error instalando qwen-tts: {}",
-                    String::from_utf8_lossy(&out.stderr).chars().take(260).collect::<String>()
-                ));
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-    }
-    if gpu_mode != "cpu" {
-        emit_prog("qwen", "Instalando aceleración CUDA Graphs (faster-qwen3-tts)...", 84);
-        let (uv_c, py_c) = (uv_path.clone(), venv_py.clone());
-        // Optional: the server runs without it, just slower.
-        let _ = tokio::task::spawn_blocking(move || install_faster_qwen(&uv_c, &py_c)).await;
-    }
+    // 5. ApexPit models (Qwen3-TTS 0.6B Base, Apache-2.0, GGUF): the talker comes in BF16 and is
+    //    quantized here to Q6_K (the smallest that still ends its phrases), the codec in Q8_0.
+    install_apexpit_models(&client, &voices_dir, &emit_prog).await?;
 
     // 6. Install local offline Whisper.cpp Spanish STT if missing
     if find_whisper_stt(&data_dir).is_none() {
@@ -3172,7 +3297,7 @@ pub async fn install_mdt_qwen(
         let _ = download_whisper(&client, &data_dir).await;
     }
 
-    emit_prog("done", "✓ MDT-QWEN + Whisper STT instalados y listos", 100);
+    emit_prog("done", "✓ ApexPit + Whisper STT instalados y listos", 100);
     list_qwen3_voices(state, endpoint).await
 }
 
@@ -3351,15 +3476,49 @@ fn migrate_voice_cache_packs(voices_dir: &std::path::Path) {
     }
 }
 
-/// The imported audio of exactly this phrase for a profile, if the pack had it.
+/// How a phrase is matched when it is not written exactly the same: no markdown, single spaces,
+/// lower case (the key of the ElevenLabs packs, `packKey` in elevenPack.ts).
+fn voice_phrase_key(text: &str) -> String {
+    let plain: String = text.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '#')).collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// The recorded audio of this phrase for a profile, if its `frases/` folder has it. An entry is
+/// one file or a list of takes (one is picked at random).
 fn imported_voice_phrase(prof_dir: &std::path::Path, text: &str) -> Option<Vec<u8>> {
     let dir = prof_dir.join(VOICE_PHRASES_DIR);
     let index: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(VOICE_PHRASES_INDEX)).ok()?).ok()?;
-    let file = index.get(text.trim())?.as_str()?;
+    let index = index.as_object()?;
+    let entry = index.get(text.trim()).or_else(|| {
+        let key = voice_phrase_key(text);
+        index.iter().find(|(t, _)| voice_phrase_key(t) == key).map(|(_, v)| v)
+    })?;
+    let file = match entry {
+        serde_json::Value::Array(takes) if !takes.is_empty() => {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+            takes[nanos as usize % takes.len()].as_str()?
+        }
+        other => other.as_str()?,
+    };
     if file.contains(['/', '\\']) || file.contains("..") {
         return None;
     }
     std::fs::read(dir.join(file)).ok()
+}
+
+/// The recorded audio (data URL) of the first of `texts` that the profile has in `frases/`, or
+/// null: lets the app play a voice's recorded phrases without the server, streaming or not.
+#[tauri::command]
+pub fn qwen3_voice_phrase(state: State<'_, AppState>, profile: String, texts: Vec<String>) -> Option<String> {
+    use base64::Engine;
+    let name = profile.trim();
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
+        return None;
+    }
+    let prof_dir = resolve_qwen3_voices_dir(&state.data_dir).join(name);
+    let audio = texts.iter().find_map(|t| imported_voice_phrase(&prof_dir, t))?;
+    let mime = if audio.starts_with(b"OggS") { "audio/ogg" } else if audio.starts_with(b"RIFF") { "audio/wav" } else { "audio/mpeg" };
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(audio)))
 }
 
 /// Asks the running Qwen server for the cached audio of `texts` with this voice (Ogg/Opus, base64),
@@ -3377,7 +3536,7 @@ pub async fn export_qwen3_cache(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
         .build()
-        .map_err(|e| format!("Error cliente HTTP Qwen3-TTS: {e}"))?;
+        .map_err(|e| format!("Error del cliente HTTP de ApexPit: {e}"))?;
     let payload = serde_json::json!({ "profile": profile_name, "language": "Spanish", "texts": texts });
     let resp = client
         .post(format!("{base}/export_cache"))
@@ -3385,15 +3544,15 @@ pub async fn export_qwen3_cache(
         .body(payload.to_string())
         .send()
         .await
-        .map_err(|e| format!("Servidor Qwen3-TTS no responde en {base} ({e})."))?;
+        .map_err(|e| format!("ApexPit no responde en {base} ({e})."))?;
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let err = resp.text().await.unwrap_or_default();
-        return Err(format!("Qwen3-TTS error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
+        return Err(format!("ApexPit: error HTTP {code}: {}", err.chars().take(240).collect::<String>()));
     }
     resp.json::<serde_json::Value>()
         .await
-        .map_err(|e| format!("Respuesta de Qwen3-TTS no válida: {e}"))
+        .map_err(|e| format!("Respuesta de ApexPit no válida: {e}"))
 }
 
 #[tauri::command]
@@ -3402,6 +3561,18 @@ pub fn update_native_fx(
     params: crate::fx_engine::NativeFxParams,
 ) {
     state.fx.update_params(params);
+}
+
+/// Opens %APPDATA%\MDT-HUD\RadioLog in the file explorer (Radio → «Abrir el registro»).
+#[tauri::command]
+pub fn open_radio_log_folder(state: State<'_, AppState>) -> CmdResult<String> {
+    let dir = state.data_dir.join("RadioLog");
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    }
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 /// One radio exchange (what the driver said, how MDT IA read it, the answer) appended to
@@ -3783,6 +3954,7 @@ pub fn update_dlssnr_config(
         config.amf_profile,
         config.amf_perf_search,
         config.amf_hud_protect,
+        config.xess_vsync,
     );
     state.fx.set_sr_options(config.sr_mode, config.sr_sharpness);
     let (_, tier) = crate::dlssnr_amd::gpu_info();
@@ -3812,11 +3984,13 @@ pub fn update_dlssnr_config(
             interval: config.nvidia_interval.clamp(1, 3),
         }));
         state.fx.set_turbo_bypass(false);
+        state.fx.set_dlss_active(on);
         let mut st = crate::dlssnr_amd::get_status();
         st.enabled = on;
         return Ok(st);
     }
     crate::nr_nvidia::configure(None);
+    state.fx.set_dlss_active(config.enabled);
     if config.enabled {
         let just_loaded = crate::dlssnr_amd::ensure_asi_loaded()?;
         crate::dlssnr_amd::write_ini_config(&config)?;
@@ -3914,8 +4088,14 @@ mod voice_pack_tests {
         assert_eq!(n, 2);
         assert_eq!(super::imported_voice_phrase(&prof, " Box, box, box. ").as_deref(), Some(&b"OggS-1"[..]));
         assert_eq!(super::imported_voice_phrase(&prof, "Otra frase."), None);
+        // Matched without case or markdown, and a list of takes plays one of them.
+        assert_eq!(super::imported_voice_phrase(&prof, "**bandera  AMARILLA.**").as_deref(), Some(&b"OggS-2"[..]));
         let oggs = std::fs::read_dir(prof.join("frases")).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "ogg")).count();
         assert_eq!(oggs, 2);
+        let fr = prof.join("frases");
+        std::fs::write(fr.join("t1.ogg"), b"OggS-T").unwrap();
+        std::fs::write(fr.join("index.json"), r#"{"coche a la izquierda.":["t1.ogg","t1.ogg"]}"#).unwrap();
+        assert_eq!(super::imported_voice_phrase(&prof, "Coche a la izquierda.").as_deref(), Some(&b"OggS-T"[..]));
 
         // An old import left cache_pack.json: listing the voices unpacks it and removes it.
         let old = root.join("Sara");
@@ -3925,5 +4105,20 @@ mod voice_pack_tests {
         assert!(!old.join("cache_pack.json").exists());
         assert_eq!(super::imported_voice_phrase(&old, "Vuelta rápida.").as_deref(), Some(&b"OggS-3"[..]));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod voice_name_tests {
+    use super::plain_voice_name;
+
+    #[test]
+    fn only_plain_voice_folder_names_can_be_changed_or_deleted() {
+        for ok in ["Sara", "Mi Ingeniera", "Cortés", "Ingeniero_random"] {
+            assert!(plain_voice_name(ok), "{ok}");
+        }
+        for bad in ["", ".", "..", ".venv", "__x", "ApexPit", "bin", "../Sara", "a/b", "a\\b", "C:", "Sara\\..\\.."] {
+            assert!(!plain_voice_name(bad), "{bad}");
+        }
     }
 }

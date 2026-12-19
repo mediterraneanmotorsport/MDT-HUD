@@ -3,73 +3,85 @@
 // do not pile up. Answers to the driver's own questions are never held back.
 
 import { config, saveConfig } from "./config.svelte";
+import {
+  activeScopeOf,
+  levelIn,
+  RADIO_ORDER as ORDER,
+  radioSessionOf,
+  topicOnIn,
+  type RadioLevel,
+  type RadioScope,
+  type RadioSession,
+  type RadioTopic,
+} from "./radioRules";
 
-export type RadioLevel = "silent" | "essential" | "normal" | "full";
-
-export type RadioTopic =
-  // spotter categories
-  | "traffic"
-  | "flags"
-  | "strategy"
-  | "car"
-  | "session"
-  | "encouragement"
-  // engineer
-  | "brief"
-  | "electronics"
-  | "pitEntry"
-  | "offers"
-  | "rivals"
-  | "energyCoach"
-  | "coach"
-  | "damage"
-  | "penalty";
+export { RADIO_TOPICS, radioSessionOf, topicOfSpotterCall } from "./radioRules";
+export type { RadioLevel, RadioScope, RadioSession, RadioTopic } from "./radioRules";
 
 export const RADIO_LEVELS: { id: RadioLevel; label: string; hint: string }[] = [
   { id: "silent", label: "Silencio", hint: "Solo coches al lado" },
-  { id: "essential", label: "Esencial", hint: "Banderas, sanciones, daños y propuestas" },
-  { id: "normal", label: "Normal", hint: "Además estrategia, rivales, ahorro y boxes" },
-  { id: "full", label: "Completo", hint: "Además informes periódicos y ánimos" },
+  { id: "essential", label: "Esencial", hint: "Banderas, tráfico, sanciones, daños y propuestas" },
+  { id: "normal", label: "Normal", hint: "Además estrategia, rivales, ahorro, boxes y ánimos" },
+  { id: "full", label: "Completo", hint: "Además informes periódicos" },
 ];
 
-export const RADIO_TOPICS: { id: RadioTopic; label: string; from: RadioLevel }[] = [
-  { id: "traffic", label: "Coches al lado", from: "silent" },
-  { id: "flags", label: "Banderas y lluvia", from: "essential" },
-  { id: "penalty", label: "Sanciones y recordatorio para cumplirlas", from: "essential" },
-  { id: "damage", label: "Daños (propone repararlos en la parada)", from: "essential" },
-  { id: "car", label: "Estado del coche (gomas frías, motor…)", from: "essential" },
-  { id: "offers", label: "Propuestas (subir el TC si llueve…)", from: "essential" },
-  { id: "strategy", label: "Avisos de box y combustible del spotter", from: "normal" },
-  { id: "pitEntry", label: "Leer la parada al entrar a boxes", from: "normal" },
-  { id: "rivals", label: "Paradas de rivales (undercut / overcut)", from: "normal" },
-  { id: "energyCoach", label: "Ahorro de energía para llegar", from: "normal" },
-  { id: "electronics", label: "Confirmar cambios de electrónica (TC 6…)", from: "normal" },
-  { id: "coach", label: "Coach de vuelta (dónde pierdes tiempo)", from: "normal" },
-  { id: "session", label: "Sesión (salida, inicio de tanda…)", from: "normal" },
-  { id: "brief", label: "Informes periódicos del ingeniero", from: "full" },
-  { id: "encouragement", label: "Ánimos", from: "full" },
+export const RADIO_SCOPES: { id: RadioScope; label: string }[] = [
+  { id: "all", label: "Todas las sesiones" },
+  { id: "practice", label: "Práctica" },
+  { id: "qualifying", label: "Clasificación" },
+  { id: "race", label: "Carrera" },
 ];
-
-const ORDER: RadioLevel[] = ["silent", "essential", "normal", "full"];
-const FROM = new Map(RADIO_TOPICS.map((t) => [t.id, t.from]));
 
 class RadioPolicy {
   /** When the last non-urgent message started (shared by spotter and engineer). */
   private lastAt = 0;
+  /** The session being driven now (set from the telemetry), null outside a session. */
+  session = $state<RadioSession | null>(null);
+
+  setSessionKind(kind: string | null | undefined) {
+    const next = radioSessionOf(kind);
+    if (next !== this.session) this.session = next;
+  }
+
+  /** The session's own settings, if it has them. */
+  private own(scope: RadioScope) {
+    return scope === "all" ? undefined : config.value.radio?.bySession?.[scope];
+  }
+
+  hasOwn(scope: RadioScope): boolean {
+    return this.own(scope) != null;
+  }
+
+  /** Settings in use now: the current session's own ones if it has them, otherwise the general ones. */
+  get activeScope(): RadioScope {
+    return activeScopeOf(config.value.radio, this.session);
+  }
+
+  levelFor(scope: RadioScope): RadioLevel {
+    return levelIn(config.value.radio, scope);
+  }
 
   get level(): RadioLevel {
-    return config.value.radio?.level ?? "normal";
+    return this.levelFor(this.activeScope);
   }
 
   get minGapMs(): number {
     return (config.value.radio?.minGapSec ?? 15) * 1000;
   }
 
-  /** The topic is on: its own switch if set, otherwise whether the level includes it. */
+  /** In `scope`: the topic's own switch if set, otherwise whether that scope's level includes it. */
+  topicOnFor(topic: RadioTopic, scope: RadioScope): boolean {
+    return topicOnIn(config.value.radio, topic, scope);
+  }
+
+  /** Topics changed by hand in `scope` (shown in colour). */
+  ownTopics(scope: RadioScope): Partial<Record<string, boolean>> {
+    return (scope === "all" ? config.value.radio?.topics : this.own(scope)?.topics) ?? {};
+  }
+
+  /** The topic is on with the settings in use now. */
   topicOn(topic: RadioTopic): boolean {
-    const own = config.value.radio?.topics?.[topic];
-    if (own != null) return own;
-    return ORDER.indexOf(this.level) >= ORDER.indexOf(FROM.get(topic) ?? "normal");
+    return this.topicOnFor(topic, this.activeScope);
   }
 
   /**
@@ -85,20 +97,75 @@ class RadioPolicy {
     this.lastAt = performance.now();
   }
 
-  setLevel(level: RadioLevel) {
+  /** Writes a session's own settings; the first change copies the general ones as its start. */
+  private writeOwn(scope: RadioSession, change: (s: { level?: RadioLevel; topics?: Partial<Record<string, boolean>> }) => void) {
     const cur = config.value.radio ?? { level: "normal" };
-    if (level === "silent" && cur.level !== "silent") cur.beforeSilence = cur.level;
-    config.value.radio = { ...cur, level };
+    const bySession = { ...(cur.bySession ?? {}) };
+    const s = bySession[scope] ? { ...bySession[scope] } : { level: cur.level, topics: { ...(cur.topics ?? {}) } };
+    change(s);
+    bySession[scope] = s;
+    config.value.radio = { ...cur, bySession };
     saveConfig();
   }
 
-  setTopic(topic: RadioTopic, on: boolean | null) {
+  /** `scope` defaults to the settings in use now (so «silencio» in a race changes the race's). */
+  setLevel(level: RadioLevel, scope: RadioScope = this.activeScope) {
+    const cur = config.value.radio ?? { level: "normal" };
+    const prev = this.levelFor(scope);
+    const beforeSilence = level === "silent" && prev !== "silent" ? prev : cur.beforeSilence;
+    if (scope === "all") {
+      config.value.radio = { ...cur, level, beforeSilence };
+      saveConfig();
+      return;
+    }
+    config.value.radio = { ...cur, beforeSilence };
+    this.writeOwn(scope, (s) => (s.level = level));
+  }
+
+  setTopic(topic: RadioTopic, on: boolean | null, scope: RadioScope = this.activeScope) {
+    if (scope !== "all") {
+      this.writeOwn(scope, (s) => {
+        const topics = { ...(s.topics ?? {}) };
+        if (on == null) delete topics[topic];
+        else topics[topic] = on;
+        s.topics = topics;
+      });
+      return;
+    }
     const cur = config.value.radio ?? { level: "normal" };
     const topics = { ...(cur.topics ?? {}) };
     if (on == null) delete topics[topic];
     else topics[topic] = on;
     config.value.radio = { ...cur, topics };
     saveConfig();
+  }
+
+  /** A session goes back to the general settings. */
+  clearSession(scope: RadioSession) {
+    const cur = config.value.radio ?? { level: "normal" };
+    const bySession = { ...(cur.bySession ?? {}) };
+    delete bySession[scope];
+    config.value.radio = { ...cur, bySession };
+    saveConfig();
+  }
+
+  /** The radio is in «Silencio» now (only cars alongside). */
+  get muted(): boolean {
+    return this.level === "silent";
+  }
+
+  /**
+   * The quick mute (shortcut, wheel button, palette, quick menu, mobile): «Silencio» on, or back to
+   * the level it had before. Returns whether it is muted now.
+   */
+  toggleSilence(): boolean {
+    if (this.muted) {
+      const back = config.value.radio?.beforeSilence ?? "normal";
+      this.setLevel(back === "silent" ? "normal" : back);
+    } else {
+      this.setLevel("silent");
+    }
+    return this.muted;
   }
 
   setMinGap(sec: number) {

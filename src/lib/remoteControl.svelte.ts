@@ -36,6 +36,7 @@ class RemoteControl {
   private started = false;
   private pitChanged = new Set<number>();
   private pitTimer: ReturnType<typeof setTimeout> | null = null;
+  private deckPttHeld = false;
 
   /** Main window only. */
   async start() {
@@ -45,12 +46,54 @@ class RemoteControl {
     this.token = await invoke<string>("remote_control_token").catch(() => "");
     await listen<Record<string, unknown>>("remote-engineer", (e) => void this.engineer(e.payload ?? {}));
     await listen<number>("remote-pit-changed", (e) => this.pitChangedBy(e.payload));
+    await listen<Record<string, unknown>>("deck-action", (e) => void this.deck(e.payload ?? {}));
+    await listen<number>("deck-pit-changed", (e) => this.pitChangedBy(e.payload, "", 4000));
   }
 
   /** Says a pit wall change on the radio unless the radio is set to silence. */
-  private tell(text: string) {
+  private tell(text: string, from = "Desde el muro: ", key?: string) {
     if (radio.level === "silent") return;
-    void aiEngineer.speakWithRadio(`Desde el muro: ${text}`);
+    const said = from ? text : text.charAt(0).toUpperCase() + text.slice(1);
+    // With a subject, a newer message replaces the one still waiting (several presses in a row),
+    // and the same failure is not said again (the radio remembers what it said).
+    void aiEngineer.speakWithRadio(`${from}${said}`, key ? { key } : undefined);
+  }
+
+  /**
+   * A Stream Deck button (streamdeck/com.mdt.hud.sdPlugin, through the mobile server's /__deck/):
+   * the driver's own press, so the radio answers without «desde el muro».
+   */
+  private async deck(req: Record<string, unknown>) {
+    const action = String(req.action ?? "");
+    const snap = () => api.getSnapshot().catch(() => null);
+    if (action === "ask") {
+      const text = String(req.text ?? "").trim();
+      if (text) void aiEngineer.ask(text, await snap());
+    } else if (action === "report") {
+      void aiEngineer.ask("", await snap());
+    } else if (action === "repeat") {
+      void aiEngineer.ask("repite", await snap());
+    } else if (action === "ptt_down") {
+      // A quick tap can let go before the snapshot arrives: then it never starts listening.
+      this.deckPttHeld = true;
+      const s = await snap();
+      if (this.deckPttHeld) void aiEngineer.beginPushToTalk(s);
+    } else if (action === "ptt_up") {
+      this.deckPttHeld = false;
+      void aiEngineer.endPushToTalk();
+    } else if (action === "stop_talking") {
+      aiEngineer.stopSpeaking();
+    } else if (action === "radio_silence") {
+      radio.toggleSilence();
+    } else if (action === "elec" && typeof req.id === "string") {
+      const order: ElecOrder = { id: req.id as ElecOrder["id"] };
+      if (typeof req.delta === "number") order.delta = req.delta;
+      const reply = await electronics.apply(order);
+      if (reply) this.tell(reply, "", `elec-${order.id}`);
+    } else if (action === "energy_finish") {
+      const reply = await fuelPage.applyEnergy(await snap());
+      if (reply) this.tell(reply, "", "pit-change");
+    }
   }
 
   private async engineer(req: Record<string, unknown>) {
@@ -70,7 +113,7 @@ class RemoteControl {
   }
 
   /** Pit menu taps from the pit wall come in bursts: say them once they stop. */
-  private pitChangedBy(pmc: number) {
+  private pitChangedBy(pmc: number, from = "Desde el muro: ", quietMs = 2500) {
     this.pitChanged.add(pmc);
     if (this.pitTimer) clearTimeout(this.pitTimer);
     this.pitTimer = setTimeout(async () => {
@@ -81,8 +124,8 @@ class RemoteControl {
       const parts = menu.filter((e) => ids.includes(e["PMC Value"])).map((e) => `${pitLabel(e).replace(/:$/, "").toLowerCase()} ${pitValue(e)}`);
       if (!parts.length) return;
       const secs = await pitMenu.estimate();
-      this.tell(`parada cambiada, ${parts.join(", ")}.${secs != null && secs > 0.5 ? ` Parada de ${Math.round(secs)} segundos.` : ""}`);
-    }, 2500);
+      this.tell(`parada cambiada, ${parts.join(", ")}.${secs != null && secs > 0.5 ? ` Parada de ${Math.round(secs)} segundos.` : ""}`, from, "pit-change");
+    }, quietMs);
   }
 }
 

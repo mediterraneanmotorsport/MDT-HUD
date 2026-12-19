@@ -130,6 +130,11 @@
     apex: "font-family: 'Barlow Condensed', 'Barlow', sans-serif; font-style: italic; font-weight: 700; letter-spacing: 0.1em;",
     quantum: "font-family: 'Bahnschrift SemiCondensed', 'Bahnschrift', sans-serif; letter-spacing: 0.16em;",
     aura: "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-weight: 600; letter-spacing: 0.2em;",
+    minimal: "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-weight: 600; letter-spacing: -0.01em;",
+    tricolor: "font-family: 'Bahnschrift', 'Segoe UI', sans-serif; font-weight: 700; letter-spacing: 0.12em;",
+    rosso: "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-weight: 500; letter-spacing: 0.1em;",
+    nimbus: "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-weight: 350; letter-spacing: 0;",
+    aurum: "font-family: 'Bahnschrift SemiCondensed', 'Bahnschrift', sans-serif; font-weight: 400; letter-spacing: 0.06em;",
   };
 
   const SPOTTER_ALERT_SOUNDS = [
@@ -303,7 +308,7 @@
             { id: "driving", label: "Pilotaje" },
             { id: "strategy", label: "Estrategia" },
             { id: "broadcast", label: "Broadcast TV" },
-            { id: "audio", label: "Spotter" },
+            { id: "audio", label: "Radio" },
           ] as cat (cat.id)}
             <button
               type="button"
@@ -635,7 +640,7 @@
                 <span>📻 Sonidos de Transmisión de Radio (Team Radio)</span>
               </h3>
               <p class="text-xs text-muted">
-                Configura los pitidos y tonos que suenan al abrir y cerrar la comunicación con el spotter o ingeniero.
+                Configura los pitidos y tonos que suenan al abrir y cerrar la comunicación con el ingeniero.
               </p>
             </div>
           </div>
@@ -644,7 +649,7 @@
             <!-- Slider: Volumen de Voz del Spotter -->
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface-2/60 p-3">
               <div class="min-w-0">
-                <div class="text-xs font-semibold text-fg">Volumen de Voz del Spotter / Ingeniero</div>
+                <div class="text-xs font-semibold text-fg">Volumen de voz del ingeniero</div>
                 <div class="text-[11px] text-muted">Intensidad de locución de los archivos de audio (.wav)</div>
               </div>
               <div class="flex items-center gap-3 shrink-0">
@@ -653,15 +658,15 @@
                   min="0"
                   max="100"
                   step="5"
-                  value={Math.round((config.value.spotter?.volume ?? 0.85) * 100)}
+                  value={Math.round((config.value.aiEngineer?.volume ?? 0.9) * 100)}
                   oninput={(e) => {
-                    config.value.spotter.volume = Number(e.currentTarget.value) / 100;
+                    if (config.value.aiEngineer) config.value.aiEngineer.volume = Number(e.currentTarget.value) / 100;
                     saveConfig();
                   }}
                   class="accent-accent w-28 sm:w-36 cursor-pointer"
                 />
                 <span class="w-10 text-right font-mono text-xs font-bold text-fg">
-                  {Math.round((config.value.spotter?.volume ?? 0.85) * 100)}%
+                  {Math.round((config.value.aiEngineer?.volume ?? 0.9) * 100)}%
                 </span>
               </div>
             </div>
@@ -697,7 +702,7 @@
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface-2/60 p-3">
               <div class="min-w-0">
                 <div class="text-xs font-semibold text-fg">Sonido al empezar a hablar (Inicio)</div>
-                <div class="text-[11px] text-muted">Pitido de radio previo a la locución del spotter</div>
+                <div class="text-[11px] text-muted">Pitido de radio previo a lo que dice el ingeniero</div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <select

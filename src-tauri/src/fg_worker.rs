@@ -787,11 +787,11 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                     let hole = CreateRectRgn(x1, y1, x2, y2);
                     let _ = CombineRgn(Some(full), Some(full), Some(hole), RGN_DIFF);
                     let _ = DeleteObject(hole.into());
-                    if SetWindowRgn(hwnd, Some(full), true) == 0 {
+                    if SetWindowRgn(hwnd, Some(full), false) == 0 {
                         let _ = DeleteObject(full.into());
                     }
                 } else {
-                    let _ = SetWindowRgn(hwnd, None, true);
+                    let _ = SetWindowRgn(hwnd, None, false);
                 }
             }
         }
@@ -1626,7 +1626,7 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                                 }
                             }
                         }
-                        if z_tick % 12 == 0 {
+                        { // every tick: a throttled hole made the dragged Companion window jump
                             sync_companion_cutout(xh, &rect, shm.companion_hwnd.load(Ordering::Relaxed), &mut xess_last_cutout);
                         }
 
@@ -1766,7 +1766,7 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                             }
                         }
                     }
-                    if z_tick % 90 == 0 {
+                    { // every tick: a throttled hole made the dragged Companion window jump
                         sync_companion_cutout(hwnd, &rect, shm.companion_hwnd.load(Ordering::Relaxed), &mut last_cutout);
                     }
 
@@ -2005,7 +2005,7 @@ float2 PSFlowToRg16(PSIn i) : SV_TARGET {
                         }
                     }
                 }
-                if z_tick % 12 == 0 {
+                { // every tick: a throttled hole made the dragged Companion window jump
                     sync_companion_cutout(hwnd, &rect, shm.companion_hwnd.load(Ordering::Relaxed), &mut last_cutout);
                 }
 

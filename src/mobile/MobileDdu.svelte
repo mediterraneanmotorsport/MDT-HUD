@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHybrid } from "../lib/hybrid";
   import { onMount } from "svelte";
   import { api } from "../lib/api";
   import {
@@ -438,7 +439,7 @@
 
   // Peripheral border state: Battery 100% green flash OR Delta green/red border
   const p = $derived(activeSnap?.player);
-  const batteryFull = $derived(!!p && p.electricMotorState > 0 && p.battery >= 0.975);
+  const batteryFull = $derived(!!p && isHybrid(p) && p.battery >= 0.975);
   const deltaVal = $derived(
     activeSnap?.timing.deltaPb ?? (activeSnap?.timing.sessionBest && p ? p.deltaBest : null),
   );

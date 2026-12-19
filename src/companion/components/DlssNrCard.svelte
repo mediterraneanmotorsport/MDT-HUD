@@ -137,7 +137,8 @@
         key === "fgMultiplier" ||
         key === "latencyBoost" ||
         key === "baseFpsCap" ||
-        key === "fgEngine",
+        key === "fgEngine" ||
+        key === "xessVsync",
     );
   }
 
@@ -690,7 +691,9 @@
                     <span class="font-semibold text-fg">🎯 Estabilizador FPS Base</span>
                     <span class="font-mono text-cyan-300">
                       {#if (nr.baseFpsCap ?? 0) === 0}
-                        {(nr.fgEngine ?? 0) === 4 ? "Auto (FreeSync ≤ Hz)" : "Auto (VBlank Lock)"}
+                        {(nr.fgEngine ?? 0) === 4
+                          ? (nr.xessVsync ?? false) ? "Auto (V-Sync = Hz)" : "Auto (FreeSync ≤ Hz)"
+                          : "Auto (VBlank Lock)"}
                       {:else if (nr.baseFpsCap ?? 0) === 999}
                         Sin límite
                       {:else}
@@ -729,6 +732,22 @@
 
                 <!-- Columna derecha: Ajustes del motor activo -->
                 <div class="space-y-2">
+                  {#if (nr.fgEngine ?? 0) === 4}
+                    <!-- SOLO visible cuando el motor es Intel XeSS-FG -->
+                    <div class="rounded-lg border border-sky-400/25 bg-sky-950/20 px-2.5 py-2 space-y-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-semibold text-fg">🖥️ V-Sync (XeSS-FG)</span>
+                        <Toggle
+                          checked={nr.xessVsync ?? false}
+                          onchange={(v) => updateField("xessVsync", v, true)}
+                        />
+                      </div>
+                      <p class="text-[10px] text-muted leading-snug">
+                        Ata cada fotograma, real o generado, al refresco del monitor: nunca más FPS que Hz y sin
+                        cortes. Añade algo de latencia. Apagado, usa FreeSync con la salida justo por debajo de los Hz.
+                      </p>
+                    </div>
+                  {/if}
                   {#if (nr.fgEngine ?? 0) >= 1}
                     <label class="flex flex-col gap-1">
                       <div class="flex justify-between text-[11px]">

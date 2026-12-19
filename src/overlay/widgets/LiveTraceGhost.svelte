@@ -20,7 +20,6 @@
   // Reference PB trace (loaded from SQLite DB or recorded in-session)
   let pbTrace = $state<LapTrace | null>(null);
   let pbLapTime = $state<number>(0);
-  let pbSource = $state<"db" | "session" | "demo" | "none">("none");
   let loadedKey = "";
 
   // Live current-lap buffer indexed by distance (m)
@@ -46,11 +45,10 @@
       if (!valid.length) return;
       valid.sort((a, b) => a.lapTime - b.lapTime);
       const best = valid[0];
-      const trace = await api.getLapTrace(best.lapId);
+      const trace = await api.getLapTrace(best.id);
       if (trace && trace.d && trace.d.length > 20) {
         pbTrace = trace;
         pbLapTime = best.lapTime;
-        pbSource = "db";
       }
     } catch {}
   }
@@ -92,7 +90,6 @@
       loadedKey = key;
       pbTrace = null;
       pbLapTime = 0;
-      pbSource = "none";
       livePts = [];
       void loadReferencePb(track, car);
     }
@@ -140,7 +137,6 @@
           tyreRr: [],
         };
         pbLapTime = completed;
-        pbSource = "session";
       }
       livePts = [];
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHybrid } from "../lib/hybrid";
   import PitWallControl from "./PitWallControl.svelte";
   import { flip } from "svelte/animate";
   import { onMount } from "svelte";
@@ -43,7 +44,6 @@
 
   let { embedded = false } = $props();
 
-  let rootEl = $state<HTMLDivElement | null>(null);
   let mainSplitEl = $state<HTMLElement | null>(null);
 
   // View mode: "lovely" | "engineer" | "tablet" (#3)
@@ -67,7 +67,7 @@
   const me = $derived(vehicles.find((v) => v.isPlayer) ?? null);
   const mainDriverOnTrack = $derived(isMainDriverOnTrack(activeSnap));
   const teammates = $derived(config.value.general.teammates);
-  const batteryFull = $derived(!!p && p.electricMotorState > 0 && p.battery >= 0.975);
+  const batteryFull = $derived(!!p && isHybrid(p) && p.battery >= 0.975);
 
   // #28 Stint Timeline tracking per car & #38 Session Lap Log per car
   interface StintEntry {
@@ -1238,7 +1238,7 @@
             >
               <span class="truncate font-bold text-white">P{pv.place} #{pv.number || pv.id} {shortName(pv.driver)}</span>
               <span class="ml-2 shrink-0 rounded bg-red-600 px-1.5 py-0.2 font-mono text-[9px] font-black text-white">
-                {pv.penalties?.[0]?.kind === "stopAndGo" ? "S&G" : pv.penalties?.[0]?.kind === "driveThrough" ? "DT" : `${pv.numPenalties} PEN`}
+                {pv.penalties?.[0]?.kind === "stopGo" ? "S&G" : pv.penalties?.[0]?.kind === "driveThrough" ? "DT" : `${pv.numPenalties} PEN`}
               </span>
             </button>
           {/each}
@@ -1628,7 +1628,6 @@
 {/snippet}
 
 <div
-  bind:this={rootEl}
   translate="no"
   style:--color-accent={effectiveAccent}
   class={[
@@ -1674,7 +1673,7 @@
       <div class="flex items-center gap-4 lg:gap-6">
         <div class="flex items-center gap-2">
           <span class="rounded bg-white/10 px-2 py-0.5 text-xs font-black tracking-wider uppercase">
-            {s?.kind === "race" ? "RACE" : s?.kind === "qualify" ? "QUALIFY" : "PRACTICE"}
+            {s?.kind === "race" ? "RACE" : s?.kind === "qualifying" ? "QUALIFY" : "PRACTICE"}
           </span>
           <span class="font-mono text-lg font-black text-white">
             L{me?.totalLaps ?? 0}{s?.maxLaps ? `/${s.maxLaps}` : ""}

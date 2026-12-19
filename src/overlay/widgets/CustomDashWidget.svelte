@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { isHybrid } from "../../lib/hybrid";
   import { onDestroy } from "svelte";
-  import { scale } from "svelte/transition";
   import { config, saveConfig, type Units } from "../../lib/config.svelte";
   import {
     evalCondition,
@@ -353,7 +353,7 @@
       } else if (st && st.lapsOfFuel > 0 && st.lapsOfFuel <= 2.0 && !prevElec.lowFuelWarned) {
         prevElec.lowFuelWarned = true;
         showPopup("LOW FUEL WARNING", `${st.lapsOfFuel.toFixed(1)} LAPS`, "#ef4444");
-      } else if (p.electricMotorState > 0 && p.battery >= 0.98 && !prevElec.batFullWarned) {
+      } else if (isHybrid(p) && p.battery >= 0.98 && !prevElec.batFullWarned) {
         prevElec.batFullWarned = true;
         showPopup("HYBRID BATTERY", "100% FULL", "#22c55e");
       }

@@ -25,6 +25,7 @@
   import LutGeneratorCard from "../components/LutGeneratorCard.svelte";
   import FxSection from "../components/FxSection.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import { pushAudio3D } from "../../lib/audio3d";
   import { nav } from "../nav.svelte";
 
   let activeTab = $state<"visual" | "audio3d" | "sound">("visual");
@@ -65,30 +66,6 @@
   }
 
   const a3d = $derived(config.value.general.audio3d ?? DEFAULT_AUDIO3D);
-
-  function pushAudio3D(a: Audio3DConfig) {
-    if (!isNativeTauri()) return;
-    void invoke("update_audio3d", {
-      params: {
-        enabled: Boolean(a.enabled),
-        mode: a.mode ?? 0,
-        wetMix: a.wetMix ?? 0.48,
-        spatialWidth: a.spatialWidth ?? 0.72,
-        cockpitReverb: a.cockpitReverb ?? 0.36,
-        subBassPunch: a.subBassPunch ?? 0.42,
-        helmetResonance: a.helmetResonance ?? 0.2,
-        gforcePanning: Boolean(a.gforcePanning),
-        aeroWind: a.aeroWind ?? 0.18,
-        eqSubDb: a.eqSubDb ?? 0,
-        eqBassDb: a.eqBassDb ?? 0,
-        eqMidDb: a.eqMidDb ?? 0,
-        eqPresenceDb: a.eqPresenceDb ?? 0,
-        eqAirDb: a.eqAirDb ?? 0,
-        autoByClass: Boolean(a.autoByClass),
-        rivalProximity: a.rivalProximity ?? 0.45,
-      },
-    }).catch(() => {});
-  }
 
   function updateAudio3DField<K extends keyof Audio3DConfig>(
     key: K,
@@ -145,6 +122,10 @@
     lastError: string;
     realismNet?: string;
     monitorHz?: number;
+    /** FX on but every effect neutral (and no DLSS/FG/SR): no window, no capture, no cost. */
+    idle?: boolean;
+    /** Capture in use: "dxgi" (default, cheap) or "wgc" (recording/streaming, other monitor). */
+    capture?: string;
   }>({ running: false, fps: 0, lutName: "", lutSize: 0, lastError: "" });
 
   let statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -166,6 +147,8 @@
       params: {
         enabled: Boolean(f.enabled),
         onlyOnTrack: Boolean(f.onlyOnTrack),
+        recordingCapture: Boolean(f.recordingCapture),
+        outsideGame: Boolean(f.outsideGame),
         contrast: f.contrast ?? 1.0,
         saturation: f.saturation ?? 1.0,
         vibrance: f.vibrance ?? 0.0,
@@ -323,7 +306,10 @@
     dynamic: Object.fromEntries(DYNAMIC_KEYS.map((k) => [k, false])),
   };
 
-  const sectionOn = (id: string) => !fx.sectionOff?.[id];
+  // A section with any effect doing something is ON whatever sectionOff says: older versions (and
+  // the overlay editor) could apply a look over an OFF section, and the page then showed OFF while
+  // the engine ran its effects.
+  const sectionOn = (id: string) => !fx.sectionOff?.[id] || sectionActive(id) > 0;
 
   /** Effects of the section that are doing something (value differs from neutral). */
   function sectionActive(id: string): number {
@@ -343,7 +329,9 @@
       Object.assign(cur, offMap[id] ?? {});
       delete offMap[id];
     } else {
-      if (offMap[id]) return;
+      // Already OFF and really neutral: nothing to do. OFF but with live values (see sectionOn):
+      // remember those live values instead of the stale ones and set the neutral ones.
+      if (offMap[id] && sectionActive(id) === 0) return;
       const neutral = SECTION_NEUTRAL[id];
       offMap[id] = Object.fromEntries(Object.keys(neutral).map((k) => [k, cur[k] ?? neutral[k]]));
       Object.assign(cur, neutral);
@@ -428,6 +416,8 @@
     const copy = { ...src } as Record<string, unknown>;
     delete copy.enabled;
     delete copy.onlyOnTrack;
+    delete copy.recordingCapture;
+    delete copy.outsideGame;
     delete copy.preset;
     delete copy.toggleKey;
     delete copy.userPresets;
@@ -551,6 +541,8 @@
     if (
       key !== "enabled" &&
       key !== "onlyOnTrack" &&
+      key !== "recordingCapture" &&
+      key !== "outsideGame" &&
       key !== "preset" &&
       key !== "toggleKey" &&
       key !== "editorDocked" &&
@@ -911,13 +903,19 @@
               <span
                 >{engineStatus.running
                   ? `GPU ACTIVO · ${engineStatus.fps.toFixed(0)} FPS`
-                  : fx.enabled
-                    ? "EN ESPERA (PISTA)"
-                    : "MOTOR APAGADO"}</span
+                  : fx.enabled && engineStatus.idle
+                    ? "EN REPOSO · SIN EFECTOS (0 % GPU)"
+                    : fx.enabled
+                      ? "EN ESPERA (PISTA)"
+                      : "MOTOR APAGADO"}</span
               >
             </div>
             <div class="text-[11px] text-muted">
-              DirectX 11 HLSL · 100% Nativo
+              DirectX 11 HLSL · {engineStatus.running && engineStatus.capture === "wgc"
+                ? "captura WGC (se ve en grabaciones)"
+                : engineStatus.running && engineStatus.capture === "dxgi"
+                  ? "captura DXGI (rendimiento)"
+                  : "100% Nativo"}
             </div>
           </div>
           <Toggle
@@ -927,6 +925,38 @@
           />
         </div>
       </div>
+    </div>
+
+    <div class="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-2.5">
+      <div class="min-w-0">
+        <div class="text-sm font-medium text-fg">🎥 Compatible con grabación / streaming</div>
+        <div class="text-xs text-muted">
+          Apagado (recomendado): captura DXGI, hasta 4 veces menos GPU y una imagen más estable, pero OBS,
+          Discord y las grabaciones no ven el FX ni el HUD. Enciéndelo si grabas o retransmites. Con
+          generación de fotogramas o escalado se usa siempre WGC, que da el ritmo exacto de LMU.
+        </div>
+      </div>
+      <Toggle
+        checked={Boolean(fx.recordingCapture)}
+        label="Compatible con grabación / streaming"
+        onchange={(v) => updateField("recordingCapture", v)}
+      />
+    </div>
+
+    <div class="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-2.5">
+      <div class="min-w-0">
+        <div class="text-sm font-medium text-fg">🖥️ Aplicar fuera de LMU (monitor entero)</div>
+        <div class="text-xs text-muted">
+          Para probar DLSS 5 y los efectos sin estar en pista: con LMU cerrado procesa el monitor entero y no se esconde
+          aunque tengas otro programa delante. Apágalo (o pulsa F6 para quitar DLSS 5) cuando termines: mientras está
+          encendido, la imagen procesada queda por encima de todas las ventanas.
+        </div>
+      </div>
+      <Toggle
+        checked={Boolean(fx.outsideGame)}
+        label="Aplicar fuera de LMU (monitor entero)"
+        onchange={(v) => updateField("outsideGame", v)}
+      />
     </div>
 
     {#if engineStatus.lastError}

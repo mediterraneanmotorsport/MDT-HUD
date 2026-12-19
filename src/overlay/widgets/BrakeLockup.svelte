@@ -28,7 +28,7 @@
     return Math.max(8, Math.min(100, Math.round((c / 950) * 100)));
   }
 
-  const state = $derived.by(() => {
+  const view = $derived.by(() => {
     const p = live.snap?.player;
     if (!p) {
       if (!edit) return null;
@@ -101,7 +101,7 @@
     }
     lastTrackedLap = p.lapNumber;
 
-    const st = state;
+    const st = view;
     if (!st) return;
     const nextCounts: [number, number, number, number] = [...lapLockups];
     const nextRisk: [number, number, number, number] = [...flatSpotRisk];
@@ -126,27 +126,27 @@
   });
 </script>
 
-{#if state}
+{#if view}
   <div class="hud w-[272px] select-none p-3 text-xs">
     <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
       <div class="flex items-center gap-1.5">
         <span class="hud-title">FRENOS & FLAT SPOT</span>
-        {#if state.totalLapLockups > 0}
+        {#if view.totalLapLockups > 0}
           <span
             class="rounded bg-red-500/25 px-1.5 py-0.5 font-mono text-[9px] font-black text-red-300"
             title="Bloqueos registrados en esta vuelta"
           >
-            🔒 {state.totalLapLockups}
+            🔒 {view.totalLapLockups}
           </span>
         {/if}
       </div>
       {#if showAlerts}
         <div class="flex items-center gap-1">
-          {#if state.absActive}
+          {#if view.absActive}
             <span class="rounded bg-red-500 px-1.5 py-0.5 font-mono text-[9px] font-black text-white animate-pulse">LOCK</span>
-          {:else if state.anyOverheat}
+          {:else if view.anyOverheat}
             <span class="rounded bg-red-600 px-1.5 py-0.5 font-mono text-[9px] font-black text-white animate-pulse">🔥 HOT</span>
-          {:else if state.tcActive}
+          {:else if view.tcActive}
             <span class="rounded bg-amber-500 px-1.5 py-0.5 font-mono text-[9px] font-black text-black animate-pulse">SPIN</span>
           {:else}
             <span class="font-mono text-[10px] text-emerald-400">OK</span>
@@ -160,13 +160,13 @@
         <div class="flex items-center justify-between font-mono text-[11px]">
           <span class="text-muted">REPARTO (BB)</span>
           <span class="font-bold text-white">
-            {state.biasFront.toFixed(1)}% <span class="text-muted">F</span> / {(100 - state.biasFront).toFixed(1)}% <span class="text-muted">R</span>
+            {view.biasFront.toFixed(1)}% <span class="text-muted">F</span> / {(100 - view.biasFront).toFixed(1)}% <span class="text-muted">R</span>
           </span>
         </div>
         <div class="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
           <div
             class="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-150"
-            style:width="{Math.max(20, Math.min(80, state.biasFront))}%"
+            style:width="{Math.max(20, Math.min(80, view.biasFront))}%"
           ></div>
         </div>
       </div>
@@ -174,7 +174,7 @@
 
     {#if showTemps}
       <div class="mt-2.5 grid grid-cols-2 gap-2">
-        {#each state.wheels as w (w.label)}
+        {#each view.wheels as w (w.label)}
           {@const c = discColor(w.brakeTemp)}
           <div
             class={[

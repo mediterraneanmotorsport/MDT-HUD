@@ -356,12 +356,15 @@ fn run() {
     let mut sent = [0u8; MOTORS];
     let mut sent_at = [Instant::now(); MOTORS];
     let mut retry_at = Instant::now();
+    let mut idle = false;
     loop {
-        std::thread::sleep(Duration::from_millis(10));
+        // 100 Hz while driving the motors; 4 Hz while off (enough to notice it being switched on).
+        std::thread::sleep(Duration::from_millis(if idle { 250 } else { 10 }));
         let cfg = CONFIG.read().ok().and_then(|c| c.clone()).unwrap_or_default();
         let events: Vec<(Event, Instant)> = EVENTS.lock().map(|q| q.clone()).unwrap_or_default();
         let testing = events.iter().any(|(e, at)| *e == Event::Test && at.elapsed().as_secs_f32() < 4.0);
         let want = (cfg.enabled || testing) && !cfg.port.is_empty();
+        idle = !want;
         // Open / close / reopen the port.
         if !want || port.as_ref().is_some_and(|(n, _)| *n != cfg.port) {
             if let Some((_, mut p)) = port.take() {

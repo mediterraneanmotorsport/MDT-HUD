@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from "../../lib/baseVoices";
   import { onDestroy, onMount } from "svelte";
   import { fly } from "svelte/transition";
   import { config, type Units } from "../../lib/config.svelte";
@@ -52,7 +53,7 @@
   const playerVehicle = $derived.by(() => {
     const snap = live.snap;
     if (!snap || !snap.vehicles) return null;
-    return snap.vehicles.find((v) => v.isPlayer) ?? snap.vehicles.find((v) => v.isFocused) ?? snap.vehicles[0] ?? null;
+    return snap.vehicles.find((v) => v.isPlayer) ?? snap.vehicles[0] ?? null;
   });
 
   const carNumber = $derived.by(() => {
@@ -62,7 +63,10 @@
 
   const driverLastName = $derived.by(() => {
     if (edit) return "VERSTAPPEN";
-    const name = playerVehicle?.driverName || config.value.broadcast?.driverName || config.value.general?.teammates?.split(",")[0]?.trim() || "VERSTAPPEN";
+    // LMU sends placeholders ("Player", "Driver", "—") when it has no name: skip those.
+    const raw = playerVehicle?.driver?.trim() ?? "";
+    const fromGame = /^(player|driver|—|-)?$/i.test(raw) ? "" : raw;
+    const name = fromGame || config.value.broadcast?.driverName || config.value.general?.teammates?.split(",")[0]?.trim() || "VERSTAPPEN";
     const parts = name.trim().split(/\s+/);
     return (parts.length > 0 ? parts[parts.length - 1] : "PILOTO").toUpperCase();
   });
@@ -73,7 +77,7 @@
     label: "Sector verde (Mejora personal)",
     priority: 4,
     text: "Sector 1 en verde, mejorando tu marca personal.",
-    profile: config.value.spotter?.profile || "Sara",
+    profile: displayName(config.value.aiEngineer?.qwen3Profile?.trim() || "Sara"),
     category: "session",
     startedAt: 0,
   };

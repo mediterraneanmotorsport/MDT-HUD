@@ -415,7 +415,7 @@
 
       {#if activeWidgetId === "spotter"}
         <div class="space-y-2.5 rounded-lg border border-white/10 bg-black/35 p-2.5">
-          <div class="text-[10px] font-bold uppercase tracking-wider text-accent">Radio y Tonos Spotter</div>
+          <div class="text-[10px] font-bold uppercase tracking-wider text-accent">Radio y tonos del ingeniero</div>
           <label class="grid grid-cols-[88px_1fr_36px] items-center gap-2">
             <span class="text-muted">Volumen voz</span>
             <input
@@ -423,14 +423,14 @@
               min="0"
               max="100"
               step="5"
-              value={Math.round((config.value.spotter?.volume ?? 0.85) * 100)}
+              value={Math.round((config.value.aiEngineer?.volume ?? 0.9) * 100)}
               oninput={(e) => {
-                config.value.spotter.volume = Number(e.currentTarget.value) / 100;
+                if (config.value.aiEngineer) config.value.aiEngineer.volume = Number(e.currentTarget.value) / 100;
                 saveConfig();
               }}
               class="accent-accent"
             />
-            <span class="text-right font-mono">{Math.round((config.value.spotter?.volume ?? 0.85) * 100)}%</span>
+            <span class="text-right font-mono">{Math.round((config.value.aiEngineer?.volume ?? 0.9) * 100)}%</span>
           </label>
           <label class="grid grid-cols-[88px_1fr_36px] items-center gap-2">
             <span class="text-muted">Vol. pitidos</span>

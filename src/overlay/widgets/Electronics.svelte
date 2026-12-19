@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHybrid } from "../../lib/hybrid";
   import type { Units } from "../../lib/config.svelte";
   import { useLive } from "../../lib/live.svelte";
 
@@ -36,7 +37,7 @@
       <span class="text-muted">Reparto frenos (BB)</span>
       <span class="font-semibold">{(p.brakeBiasFront * 100).toFixed(1)}%</span>
     </div>
-    {#if p.electricMotorState > 0}
+    {#if isHybrid(p)}
       <div class="mt-2 border-t border-hud-line pt-2">
         <div class="flex justify-between">
           <span class="text-muted">Híbrido</span>

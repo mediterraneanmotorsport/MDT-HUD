@@ -13,6 +13,7 @@
 | T-0008 | IMPLEMENTED | P3 | - | [Vibración HF8 Pro: prueba con el asiento real](T-0008-hf8-prueba-hardware.md) | 2026-12-10 |
 | T-0011 | IMPLEMENTED | P1 | - | [Spotter en qualy privada, banderas por sector e ingeniero conversacional](T-0011-spotter-en-qualy-privada-banderas-por-sector-e-i.md) | 2026-12-11 |
 | T-0012 | IMPLEMENTED | P2 | - | [Selector CPU/GPU Vulkan para MDT IA y prioridad baja en Whisper/Piper](T-0012-selector-cpu-gpu-vulkan-para-mdt-ia-y-prioridad-.md) | 2026-12-10 |
+| T-0013 | IMPLEMENTED | P2 | - | [Plugin de Stream Deck (datos en vivo, ingeniero, boxes, electrónica)](T-0013-plugin-de-stream-deck-datos-en-vivo-ingeniero-bo.md) | 2026-12-18 |
 | T-0007 | VERIFIED | P2 | - | [Entrenamiento en GPU (ROCm) aborta a los pocos pasos](T-0007-rocm-entrenamiento-aborta.md) | 2026-12-10 |
 
 Archivadas: `tasks/archive/`.

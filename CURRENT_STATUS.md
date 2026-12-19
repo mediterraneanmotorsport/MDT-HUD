@@ -5,15 +5,30 @@ Detalle en `PROJECT_CONTEXT.md`. Reglas en `AGENTS.md`.
 
 <!-- ctx:git:start -->
 _Bloque automático (`ctx.mjs handoff` / `ctx.mjs status --write`). No editar a mano._
-- Rama: `trabajo/ingeniero-boxes-electronica` · HEAD `c284ea2` (wip: 1.5.6 beta.9 recuperada + sistema de memoria entre agentes) · actualizado 2026-12-12 17:31
-- Sin confirmar: 15 modificados, 6 nuevos, 0 borrados — `CURRENT_STATUS.md`, `TASK_LOG.md`, `src-tauri/src/demo.rs`, `src-tauri/src/engine.rs`, `src-tauri/src/llm_local.rs`, `src-tauri/src/lmu/layout.rs`, `src-tauri/src/lmu/mod.rs`, `src-tauri/src/lmu/penalties.rs`, `src-tauri/src/model.rs`, `src/lib/aiEngineer.svelte.ts`, `src/lib/spotter.svelte.ts`, `src/overlay/BroadcastAlertToast.svelte` …
-- Archivos locales del usuario (no versionar): 184 en `VocesMDTQwen/`
+- Rama: `trabajo/ingeniero-boxes-electronica` · HEAD `971abb1` (feat: límites de pista y semáforo de la beta.16 sobre la beta.9; MDT I) · actualizado 2026-12-19 13:29
+- Sin confirmar: 93 modificados, 185 nuevos, 4 borrados — `.gitignore`, `CURRENT_STATUS.md`, `TASK_LOG.md`, `TECHNICAL_DECISIONS.md`, `VocesONNX/Carlos_MDT.onnx`, `VocesONNX/Carlos_MDT.onnx.json`, `VocesONNX/Elena_MDT.onnx`, `VocesONNX/Elena_MDT.onnx.json`, `package.json`, `src-tauri/Cargo.lock`, `src-tauri/Cargo.toml`, `src-tauri/capabilities/default.json` …
+- Archivos locales del usuario (no versionar): 459 en `VocesMDTQwen/`
 <!-- ctx:git:end -->
 
 ## Versión publicada
-v1.5.5 (2026-12-09). En curso: **1.5.6**, probada por el usuario hasta la beta.6 (sin commit).
+v1.5.5 (2026-12-09). En curso: **1.5.6**. El código está en **1.5.6-beta.35**: package.json y Cargo.toml; la
+animación de inicio la lee de ahí. **Cada «update» sube la versión** (petición del usuario). Última beta
+compilada: beta.34.
+
+## Novedades 2026-12-18/19 (D-019)
+- **Motor de voz «Rendimiento»** (`perf_voice.rs`, `castilianG2p.ts`, `PerfVoiceWizard.svelte`): voz en el
+  procesador con ONNX Runtime (`VozRendimiento/onnxruntime.dll`).
+  - Voces: Clara, nuestro Kokoro reentrenado en castellano (fp32, `%APPDATA%\MDT-HUD[\dev]\VozRendimiento\voces\Clara`,
+    no está en el repositorio), y Sara (Piper, `VocesONNX`).
+  - «Crear personaje» acepta un .onnx (o .onnx + .onnx.json de Piper).
+  - El motor «Ligero» (piper.exe) se ha quitado; Carlos y Elena, borrados.
+- **FX «Aplicar fuera de LMU (monitor entero)»** (`outsideGame`), para usar DLSS 5 fuera del juego.
+- **Stream Deck 1.4.0:** parada lista, lluvia y daños.
+- MDT IA: la ronda 8 no se instaló (la 7 sigue).
 
 ## Cambios recientes sin confirmar (1.5.6, betas 1–6)
+- **Voz ApexPit (D-013)**: el motor de voz deja PyTorch y pasa a qwentts.cpp + Vulkan (Q6_K): mitad de VRAM (3,98 → ~2,1 GB), unas 3 veces más rápido, instalación ~1,1 GB en vez de ~8 GB. Programas en `ApexPit/bin` (se empaquetan), modelos en `VocesMDTQwen/ApexPit/models`. Sin compilar ni probar aún dentro de la app del usuario.
+- Voz ElevenLabs (nombre visible «MDTLabs»), paquetes de frases compartibles, límites de pista con margen real, Qwen sin cortes, frenos en °C, capas y colores de neumáticos (ver TASK_LOG 2026-12-14/15).
 - Ingeniero: corrección grave (la app borraba las «s» antes de MDT IA), rivales por nombre aproximado,
   coche por posición, compuesto, registro `RadioLog`, sanciones con tipo y motivo, avisos de límites
   de pista de LMU, cuenta atrás en salidas lanzadas, nombre del piloto sin comas y con frecuencia ajustable.
@@ -46,11 +61,15 @@ Ver `node scripts/agent-context/ctx.mjs task list` (índice en `tasks/INDEX.md`)
 
 ## Bloqueos y problemas conocidos
 - GPU (ROCm, RX 9070 XT): **resuelto y verificado** (`T-0007 VERIFIED`: 2 épocas completas en `8m 19s`, 0 cortes).
-- MDT IA ronda 5: `llm_local.rs` ya apunta a `mdt-ia-2/mdt-ia-intents-2.gguf` (SHA b3bcc333…) y está copiado en el
-  PC del usuario, pero **el asset aún no está subido a GitHub**: hasta que el usuario lo suba (release `mdt-ia-2`,
+- MDT IA **ronda 7** (ronda 6 + setup: consejo, sensaciones, antes/después; examen real 32/34 sin errores): `llm_local.rs` apunta a `mdt-ia-4/mdt-ia-intents-4.gguf` (SHA 453e8e6f…, `MODEL_READS_CONTEXT = true`) y está copiado en el
+  PC del usuario, pero **el asset aún no está subido a GitHub**: hasta que el usuario lo suba (release `mdt-ia-4`,
   sin marcar latest), una instalación nueva de MDT IA fallará en la descarga.
 
 ## Último punto validado
+- 2026-12-19 (claude): cargo test perf_voice 9/9 (punta a punta con Clara y Sara) y idle_tests ok; svelte-check
+  0 errores; npm test 196 ok / 1 fallo conocido; vite build ok. La voz «Rendimiento» se ha probado en la app del
+  usuario (Clara sonaba sucia con int8; se pasó a fp32 y suena «menos sucia»).
+- 2026-12-17 (claude): npm test 190 ok / 1 fallo conocido (chart-locale), **svelte-check 0 errores** (antes 63; varios eran fallos reales, ver TASK_LOG), vite build ok, plugin de Stream Deck 33/33. Nada de esto probado aún en la app ni en pista.
 - 2026-12-12 (código = beta.9 reconstruida): `ctx.mjs verify --full` → npm test 58 OK / 1 fallo conocido, cargo check OK,
   `git diff --check` OK. svelte-check: 4 errores que ya estaban en la beta.9 y en la beta.16
   (`systemPrompt` en `CustomPersonalityDef` ×3; `triggeredBattleCall` usado fuera de su ámbito en
@@ -61,5 +80,10 @@ Ver `node scripts/agent-context/ctx.mjs task list` (índice en `tasks/INDEX.md`)
 - **Beta.14 compilada y copiada** (`C:\Users\Miguel\Downloads\MDT-HUD-beta-MDTIA\MDT-HUD_1.5.6-beta.14_x64-setup.exe`, 417.01 MiB) con todo lo de beta.13 + fix del bucle en `pitPrepWizard.ts` (respuestas naturales de negación en presiones, paso libre a preguntas normales de carrera, auto-cierre tras 2 fallos y sin muletillas raras en preguntas intermedias) + fix de combustible vs energía virtual y vueltas decimales en `pitVoice.ts`. Validación en juego: pendiente del usuario.
 
 ## Próximo paso
+- **2026-12-19:** entrenamiento completo de Clara (unas 10 h de audio, más pasadas, adversario SLM) si el usuario lo
+  aprueba; luego el permiso del familiar para publicar su voz. Limpiar el código muerto de piper.exe. Publicar las
+  voces «Rendimiento» como descarga (pesan más de 100 MB) antes de la 1.5.6.
+- **2026-12-17:** el usuario reinicia `npm run tauri dev` y prueba: interruptor del ingeniero (encender arranca voz ApexPit + MDT IA, apagar las cierra), menús BOXES/COCHE del Stream Deck, consejo de neumáticos y alertas. MDT IA sigue en la ronda 7 (la 8 no mejoró el examen real); para la siguiente ronda hacen falta frases reales nuevas de RadioLog.
+- **Stream Deck (T-0013):** plugin hecho y probado con simuladores; falta instalarlo (`streamdeck/instalar.ps1`) y probarlo con el aparato y MDT abierto (reiniciar `npm run tauri dev`, cambió Rust).
 Seguir desde la **beta.9** (instalador `MDT-HUD_1.5.6-beta.9_x64-setup.exe`): el usuario dice qué quiere recuperar o
 corregir y se añade con cambios pequeños, probando cada uno. Texto antiguo: el usuario prueba la **beta.14** en LMU (y opcionalmente ejecuta el benchmark automatizado en `D:\MDT-Bench\Iniciar_Benchmark.bat`). Con su resultado: corregir lo que falle → preparar la publicación del modelo (`mdt-ia-2`) → release 1.5.6 cuando diga «publicar».

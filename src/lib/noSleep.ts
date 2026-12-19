@@ -10,7 +10,6 @@
 class MobileNoSleep {
   private wakeLock: any = null;
   private video: HTMLVideoElement | null = null;
-  private canvas: HTMLCanvasElement | null = null;
   private drawTimer: ReturnType<typeof setInterval> | null = null;
   private active = false;
 
@@ -52,7 +51,6 @@ class MobileNoSleep {
             ctx.fillRect(0, 0, 16, 16);
           };
           draw();
-          this.canvas = canvas;
           this.drawTimer = setInterval(draw, 1000);
 
           const video = document.createElement("video");
@@ -118,7 +116,6 @@ class MobileNoSleep {
       } catch {}
       this.video = null;
     }
-    this.canvas = null;
   }
 }
 

@@ -21,6 +21,16 @@ pub struct NativeFxParams {
     pub enabled: bool,
     #[serde(default = "default_true")]
     pub only_on_track: bool,
+    /// Capture with Windows.Graphics.Capture so the FX image and the HUD show in recordings and
+    /// streams. Off (default) = DXGI Desktop Duplication: much cheaper, but those windows are
+    /// excluded from capture.
+    #[serde(default)]
+    pub recording_capture: bool,
+    /// «Aplicar fuera de LMU (monitor entero)»: the FX (DLSS 5 included) also runs with no LMU
+    /// session (the whole monitor when LMU is not open) and stays visible with any application in
+    /// front. Off (default): only LMU, hidden when another app covers the game.
+    #[serde(default)]
+    pub outside_game: bool,
     #[serde(default = "default_one")]
     pub contrast: f32,
     #[serde(default = "default_one")]
@@ -301,6 +311,8 @@ impl Default for NativeFxParams {
         Self {
             enabled: false,
             only_on_track: true,
+            recording_capture: false,
+            outside_game: false,
             contrast: 1.0,
             saturation: 1.0,
             vibrance: 0.0,
@@ -417,6 +429,87 @@ impl Default for NativeFxParams {
     }
 }
 
+/// Fields that only tune another effect (strength of a LUT, colour of a sepia, shake intensity,
+/// Realismo IA sub-controls...) and change nothing on their own. Anything not listed here counts as
+/// an effect: forgetting a field only means the FX keeps running, never that an effect is lost.
+const FX_MODIFIER_FIELDS: &[&str] = &[
+    "enabled",
+    "onlyOnTrack",
+    "recordingCapture",
+    "outsideGame",
+    "lutPreset",
+    "cameraShakeIntensity",
+    "rpmVibrationIntensity",
+    "colorSpaceStrength",
+    "performanceMode",
+    "dofFocus",
+    "autoExposureSpeed",
+    "sepiaR",
+    "sepiaG",
+    "sepiaB",
+];
+
+impl NativeFxParams {
+    /// True when the FX would show LMU's frame unchanged: every effect at its neutral value. Then
+    /// the engine opens no window and captures nothing, so LMU keeps presenting straight to the
+    /// screen (a covering FX window made Windows composite every LMU frame).
+    pub fn is_idle(&self) -> bool {
+        // Neutral = defaults, except the telemetry effects that default to on.
+        let neutral = Self { speed_vignette: false, camera_shake: false, ..Self::default() };
+        let (Ok(cur), Ok(neu)) = (serde_json::to_value(self), serde_json::to_value(&neutral)) else {
+            return false;
+        };
+        let (Some(cur), Some(neu)) = (cur.as_object(), neu.as_object()) else {
+            return false;
+        };
+        cur.iter().all(|(key, v)| {
+            if FX_MODIFIER_FIELDS.contains(&key.as_str()) {
+                return true;
+            }
+            // Realismo IA sub-controls do nothing while its strength (realismAi) is 0.
+            if key.starts_with("realism") && key != "realismAi" {
+                return true;
+            }
+            match (v.as_f64(), neu.get(key).and_then(|n| n.as_f64())) {
+                (Some(a), Some(b)) => (a - b).abs() < 1e-4,
+                _ => Some(v) == neu.get(key),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::NativeFxParams;
+
+    fn neutral() -> NativeFxParams {
+        NativeFxParams { enabled: true, speed_vignette: false, camera_shake: false, ..NativeFxParams::default() }
+    }
+
+    #[test]
+    fn neutral_look_is_idle() {
+        assert!(neutral().is_idle());
+        // Tuning-only fields change nothing on their own.
+        let p = NativeFxParams { lut_preset: 3, realism_light: 1.4, sepia_r: 0.7, camera_shake_intensity: 0.5, ..neutral() };
+        assert!(p.is_idle());
+        // «Aplicar fuera de LMU» only says where the FX may run, it is no effect.
+        assert!(NativeFxParams { outside_game: true, recording_capture: true, ..neutral() }.is_idle());
+    }
+
+    #[test]
+    fn any_effect_keeps_the_fx_running() {
+        assert!(!NativeFxParams { contrast: 1.05, ..neutral() }.is_idle());
+        assert!(!NativeFxParams { lumen_gi: 0.3, ..neutral() }.is_idle());
+        assert!(!NativeFxParams { realism_ai: 0.5, ..neutral() }.is_idle());
+        assert!(!NativeFxParams { color_space: 4, ..neutral() }.is_idle());
+        assert!(!NativeFxParams { camera_shake: true, ..neutral() }.is_idle());
+        assert!(!NativeFxParams { speed_vignette: true, ..neutral() }.is_idle());
+        assert!(!NativeFxParams { split_screen: 0.5, ..neutral() }.is_idle());
+        // Defaults have the telemetry effects on: not idle.
+        assert!(!NativeFxParams { enabled: true, ..NativeFxParams::default() }.is_idle());
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeFxStatus {
@@ -440,6 +533,12 @@ pub struct NativeFxStatus {
     /// Refresh rate of the monitor MDT-FX presents on (Hz), 0 until the pipeline exists.
     #[serde(default)]
     pub monitor_hz: f32,
+    /// FX on but with nothing to do (every effect neutral, no DLSS / FG / SR): no window, no capture.
+    #[serde(default)]
+    pub idle: bool,
+    /// Capture in use: "dxgi", "wgc" or empty while the pipeline does not exist.
+    #[serde(default)]
+    pub capture: String,
 }
 
 #[derive(Clone)]
@@ -464,6 +563,9 @@ pub struct FxEngineHandle {
     pub base_fps_cap: Arc<std::sync::atomic::AtomicU16>,
     pub amf_opts: Arc<std::sync::atomic::AtomicU32>,
     pub sr_opts: Arc<std::sync::atomic::AtomicU32>,
+    /// DLSS 5 on (AMD ASI on our swapchain or the NVIDIA host): the FX must run even with every
+    /// effect neutral, because DLSS works on the frame the FX presents.
+    pub dlss_active: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl FxEngineHandle {
@@ -487,6 +589,8 @@ impl FxEngineHandle {
             realism_net: String::new(),
             monitor_hz: 0.0,
             last_error: String::new(),
+            idle: false,
+            capture: String::new(),
         }));
         let overlay_hwnd = Arc::new(Mutex::new(0isize));
         let companion_hwnd = Arc::new(Mutex::new(0isize));
@@ -499,6 +603,7 @@ impl FxEngineHandle {
         let amf_opts = Arc::new(std::sync::atomic::AtomicU32::new((2 << 8) | (55 << 24)));
         // Packed: [sr_mode:8 | sr_sharp_x100:8]
         let sr_opts = Arc::new(std::sync::atomic::AtomicU32::new(50 << 8));
+        let dlss_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         #[cfg(target_os = "windows")]
         {
@@ -514,14 +619,15 @@ impl FxEngineHandle {
             let cap = Arc::clone(&base_fps_cap);
             let ao = Arc::clone(&amf_opts);
             let sro = Arc::clone(&sr_opts);
+            let dl = Arc::clone(&dlss_active);
             let sh = Arc::clone(&shared);
             std::thread::Builder::new()
                 .name("mdt-fx-d3d11".into())
-                .spawn(move || win_d3d11::run_fx_loop(p, l, s, h, c, rr, tb, fgm, lb, cap, ao, sro, sh))
+                .spawn(move || win_d3d11::run_fx_loop(p, l, s, h, c, rr, tb, fgm, lb, cap, ao, sro, dl, sh))
                 .ok();
         }
 
-        Self { params, lut, status, overlay_hwnd, companion_hwnd, recreate_requested, turbo_bypass, fg_multiplier, latency_boost, base_fps_cap, amf_opts, sr_opts }
+        Self { params, lut, status, overlay_hwnd, companion_hwnd, recreate_requested, turbo_bypass, fg_multiplier, latency_boost, base_fps_cap, amf_opts, sr_opts, dlss_active }
     }
 
     pub fn request_recreate(&self) {
@@ -536,6 +642,10 @@ impl FxEngineHandle {
         self.fg_multiplier.store(mult.clamp(1, 4), std::sync::atomic::Ordering::Release);
     }
 
+    pub fn set_dlss_active(&self, on: bool) {
+        self.dlss_active.store(on, std::sync::atomic::Ordering::Release);
+    }
+
     pub fn set_latency_boost(&self, enabled: bool) {
         self.latency_boost.store(enabled, std::sync::atomic::Ordering::Release);
     }
@@ -546,10 +656,11 @@ impl FxEngineHandle {
         self.base_fps_cap.store(v, std::sync::atomic::Ordering::Release);
     }
 
-    pub fn set_amf_options(&self, fg_engine: u8, profile: u8, perf_search: bool, hud_protect: f32) {
+    /// `xess_vsync` rides in bit 1 of the perf-search byte (bit 17 of the packed word).
+    pub fn set_amf_options(&self, fg_engine: u8, profile: u8, perf_search: bool, hud_protect: f32, xess_vsync: bool) {
         let e = (fg_engine.min(4)) as u32;
         let p = (profile.min(2)) as u32;
-        let ps = if perf_search { 1u32 } else { 0u32 };
+        let ps = if perf_search { 1u32 } else { 0u32 } | if xess_vsync { 2u32 } else { 0u32 };
         let hp = (hud_protect.clamp(0.0, 1.0) * 100.0).round() as u32;
         let packed = e | (p << 8) | (ps << 16) | (hp << 24);
         self.amf_opts.store(packed, std::sync::atomic::Ordering::Release);
@@ -643,6 +754,8 @@ impl FxEngineHandle {
                 realism_net: String::new(),
                 monitor_hz: 0.0,
                 last_error: String::new(),
+                idle: false,
+                capture: String::new(),
             })
     }
 }
@@ -2404,11 +2517,11 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                     let _ = CombineRgn(Some(full), Some(full), Some(hole), RGN_DIFF);
                     let _ = DeleteObject(hole.into());
                     // Windows takes ownership of `full` when SetWindowRgn succeeds
-                    if SetWindowRgn(fx_hwnd, Some(full), true) == 0 {
+                    if SetWindowRgn(fx_hwnd, Some(full), false) == 0 {
                         let _ = DeleteObject(full.into());
                     }
                 } else {
-                    let _ = SetWindowRgn(fx_hwnd, None, true);
+                    let _ = SetWindowRgn(fx_hwnd, None, false);
                 }
             }
         }
@@ -2693,19 +2806,13 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             fg_mult: u8,
             latency_boost: bool,
             target: Option<(HWND, RECT)>,
+            recording_capture: bool,
         ) -> Result<Self, String> {
             unsafe {
                 let target_rect = target.map(|(_, r)| r);
-                // Windows.Graphics.Capture follows LMU's window across 2-3 monitors; Desktop
-                // Duplication (fallback) only sees output 0.
-                let try_wgc = target.is_some() && crate::wgc_capture::win::is_supported();
-                // WGC's free-threaded frame pool touches the device from its own threads, so the
-                // device must not be SINGLETHREADED on that path.
-                let dev_flags = if try_wgc {
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT
-                } else {
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED
-                };
+                // Never SINGLETHREADED: WGC's free-threaded frame pool touches the device from its own
+                // threads, and which capture we use is only known once we see LMU's monitor below.
+                let dev_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
                 let mut device: Option<ID3D11Device> = None;
                 let mut ctx: Option<ID3D11DeviceContext> = None;
                 D3D11CreateDevice(
@@ -2724,9 +2831,10 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 let ctx = ctx.ok_or_else(|| "ID3D11DeviceContext nulo".to_string())?;
 
                 let dxgi_dev: IDXGIDevice = device.cast().map_err(|e| format!("IDXGIDevice: {e}"))?;
-                // Request maximum WDDM GPU scheduling priority (+7) so Windows NEVER starves MDT-HUD / DLSS 5
-                // when Le Mans Ultimate is in the foreground!
-                let _ = dxgi_dev.SetGPUThreadPriority(7);
+                // Maximum WDDM GPU priority (+7) only for frame generation / super resolution, which
+                // must hit every refresh. Plain FX keep the default (0): +7 lets our full-screen copy
+                // preempt LMU's own rendering and costs the game its 1 % lows.
+                let _ = dxgi_dev.SetGPUThreadPriority(if worker_mode { 7 } else { 0 });
                 if let Ok(dxgi_dev1) = dxgi_dev.cast::<IDXGIDevice1>() {
                     let _ = dxgi_dev1.SetMaximumFrameLatency(1);
                 }
@@ -2735,8 +2843,44 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 let out_desc = output.GetDesc().map_err(|e| format!("Output GetDesc: {e}"))?;
                 let desk = out_desc.DesktopCoordinates;
 
+                // Capture choice (measured 2026-12-13, RX 9070 XT, 3440x1440 @ 165 Hz):
+                // - DXGI Desktop Duplication (default): FX GPU 1.4 ms/frame against 6.1 ms with WGC,
+                //   and a much steadier output. It only sees output 0 and needs our windows excluded
+                //   from capture, so the FX image and the HUD do not show in recordings/streams.
+                // - Windows.Graphics.Capture: "compatible with recording" option, LMU on another
+                //   monitor, or duplication refused (another app duplicating, secure desktop...).
+                // MDT_FX_CAPTURE=dxgi|wgc forces one of them (measurements).
+                let wgc_possible = target.is_some() && crate::wgc_capture::win::is_supported();
+                let lmu_on_output0 = target_rect.map_or(true, |tr| {
+                    let iw = (tr.right.min(desk.right) - tr.left.max(desk.left)).max(0) as i64;
+                    let ih = (tr.bottom.min(desk.bottom) - tr.top.max(desk.top)).max(0) as i64;
+                    let area = ((tr.right - tr.left).max(1) as i64) * ((tr.bottom - tr.top).max(1) as i64);
+                    iw * ih * 10 >= area * 9
+                });
+                // Frame generation / super resolution (worker_mode) always use WGC: it delivers a
+                // frame only when LMU presents one, the exact real-frame cadence XeSS-FG / AMF /
+                // FSR interpolate from. Desktop Duplication reports a new frame on any desktop
+                // update (the worker's own generated presents included), which fed repeated
+                // frames and an uneven base rate to the interpolators.
+                let prefer_dupl = match std::env::var("MDT_FX_CAPTURE").ok().map(|v| v.to_ascii_lowercase()).as_deref() {
+                    Some("dxgi") => true,
+                    Some("wgc") => !wgc_possible,
+                    _ => !wgc_possible || (!worker_mode && !recording_capture && lmu_on_output0),
+                };
+                let try_dupl = |device: &ID3D11Device| -> Result<IDXGIOutputDuplication, String> {
+                    let output1: IDXGIOutput1 = output.cast().map_err(|e| format!("IDXGIOutput1: {e}"))?;
+                    output1.DuplicateOutput(device).map_err(|e| format!("DuplicateOutput (DXGI): {e}"))
+                };
+                let mut dupl: Option<IDXGIOutputDuplication> = None;
+                if prefer_dupl {
+                    match try_dupl(&device) {
+                        Ok(d) => dupl = Some(d),
+                        Err(e) if wgc_possible => eprintln!("[MDT-FX] {e}: uso Windows.Graphics.Capture"),
+                        Err(e) => return Err(e),
+                    }
+                }
                 let wgc = match target {
-                    Some((lmu_hwnd, lmu_rect)) if try_wgc => {
+                    Some((lmu_hwnd, lmu_rect)) if dupl.is_none() && wgc_possible => {
                         if let Ok(mt) = ctx.cast::<ID3D11Multithread>() {
                             let _ = mt.SetMultithreadProtected(true);
                         }
@@ -2750,6 +2894,9 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                     }
                     _ => None,
                 };
+                if wgc.is_none() && dupl.is_none() {
+                    dupl = Some(try_dupl(&device)?);
+                }
 
                 let rect = match (wgc.is_some(), target_rect) {
                     // WGC: the full LMU client area, even when it spans several monitors.
@@ -2775,17 +2922,6 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 let desk_w = (desk.right - desk.left).max(1) as u32;
                 let desk_h = (desk.bottom - desk.top).max(1) as u32;
                 let is_full_desktop = crop_x == 0 && crop_y == 0 && width == desk_w && height == desk_h;
-
-                let dupl = if wgc.is_some() {
-                    None
-                } else {
-                    let output1: IDXGIOutput1 = output.cast().map_err(|e| format!("IDXGIOutput1: {e}"))?;
-                    Some(
-                        output1
-                            .DuplicateOutput(&device)
-                            .map_err(|e| format!("DuplicateOutput (DXGI): {e}"))?,
-                    )
-                };
 
                 // WGC only sees LMU's window, so our window can stay visible to recorders/streams.
                 let hwnd = create_fx_window(width as i32, height as i32, rect.left, rect.top, wgc.is_none())?;
@@ -3210,6 +3346,7 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
         base_fps_cap_flag: Arc<std::sync::atomic::AtomicU16>,
         amf_opts_flag: Arc<std::sync::atomic::AtomicU32>,
         sr_opts_flag: Arc<std::sync::atomic::AtomicU32>,
+        dlss_active_flag: Arc<std::sync::atomic::AtomicBool>,
         shared: Arc<crate::engine::Shared>,
     ) {
         let mut pipe: Option<ActivePipeline> = None;
@@ -3235,6 +3372,8 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
         let mut z_sync_counter = 0u32;
         // FX window hidden because another application is in front of the game.
         let mut fx_hidden_by_focus = false;
+        // Capture option the current pipeline was built with (see NativeFxParams::recording_capture).
+        let mut pipe_recording_capture = false;
         let mut smooth_gx = 0.0f32;
         let mut smooth_gy = 0.0f32;
         let mut smooth_auto_ev = 0.0f32;
@@ -3291,7 +3430,17 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 }
             };
 
-            let should_run = p.enabled && (!p.only_on_track || in_realtime);
+            // Nothing to do (every effect neutral, no DLSS / frame generation / super resolution):
+            // no FX window and no capture, so LMU keeps presenting straight to the screen.
+            let idle = p.enabled
+                && p.is_idle()
+                && !dlss_active_flag.load(std::sync::atomic::Ordering::Relaxed)
+                && fg_multiplier_flag.load(std::sync::atomic::Ordering::Relaxed) < 2
+                && (sr_opts_flag.load(std::sync::atomic::Ordering::Relaxed) & 0xFF) == 0;
+            if let Ok(mut st) = status.lock() {
+                st.idle = idle;
+            }
+            let should_run = p.enabled && !idle && (!p.only_on_track || in_realtime || p.outside_game);
             let ov_hwnd = overlay_hwnd.lock().map(|g| *g).unwrap_or(0);
             let comp_hwnd = companion_hwnd.lock().map(|g| *g).unwrap_or(0);
 
@@ -3303,6 +3452,7 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                     if let Ok(mut st) = status.lock() {
                         st.running = false;
                         st.fps = 0.0;
+                        st.capture.clear();
                     }
                 }
                 std::thread::sleep(Duration::from_millis(80));
@@ -3317,6 +3467,8 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
 
             if recreate_requested.swap(false, std::sync::atomic::Ordering::AcqRel)
                 || pipe.as_ref().map(|p| p.worker_mode != want_worker).unwrap_or(false)
+                // "Compatible with recording" switched: the capture changes (DXGI <-> WGC).
+                || (pipe.is_some() && pipe_recording_capture != p.recording_capture)
             {
                 if let Some(active) = pipe.take() {
                     active.destroy();
@@ -3349,7 +3501,8 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 let target = query_lmu_window(comp_hwnd, ov_hwnd, &mut lmu_hwnd_cache)
                     .and_then(|(r, _)| lmu_hwnd_cache.map(|h| (h, r)));
                 lmu_rect_check = Instant::now();
-                match ActivePipeline::create(ov_hwnd, comp_hwnd, want_worker, fg_mult_now, lat_now, target) {
+                pipe_recording_capture = p.recording_capture;
+                match ActivePipeline::create(ov_hwnd, comp_hwnd, want_worker, fg_mult_now, lat_now, target, p.recording_capture) {
                     Ok(mut active) => {
                         // WGC captures only LMU's window: the HUD can be recorded/streamed again.
                         if active.wgc.is_some() {
@@ -3361,9 +3514,11 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                         let hz = active.monitor_hz;
                         pipe = Some(active);
                         fx_hidden_by_focus = false;
+                        let capture = if pipe.as_ref().map_or(false, |a| a.wgc.is_some()) { "wgc" } else { "dxgi" };
                         if let Ok(mut st) = status.lock() {
                             st.running = true;
                             st.monitor_hz = hz;
+                            st.capture = capture.to_string();
                             st.last_error.clear();
                         }
                     }
@@ -3385,7 +3540,8 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             // window and stop processing until LMU or an MDT-HUD window is focused again.
             // In worker mode (frame generation or super resolution on) the image is presented by
             // the mdt-fg-worker process in its own topmost window: pause it, which hides it.
-            if !fx_focus_ok(active.hwnd, &active.rect, lmu_hwnd_cache) {
+            // «Aplicar fuera de LMU»: the driver wants it over whatever is in front.
+            if !p.outside_game && !fx_focus_ok(active.hwnd, &active.rect, lmu_hwnd_cache) {
                 if !fx_hidden_by_focus {
                     if let Some(w) = active.fg_worker.as_ref() {
                         w.set_paused(true);
@@ -3410,8 +3566,11 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             let fg_mult = fg_multiplier_flag.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 4);
             let latency_boost = latency_boost_flag.load(std::sync::atomic::Ordering::Relaxed);
 
-            // MDT Low-Latency Boost: dynamically toggle 1ms Windows scheduler resolution + HIGH_PRIORITY_CLASS + THREAD_PRIORITY_HIGHEST
-            let want_timer = latency_boost || fg_mult >= 2;
+            // MDT Low-Latency Boost: dynamically toggle 1ms Windows scheduler resolution + HIGH_PRIORITY_CLASS + THREAD_PRIORITY_HIGHEST.
+            // Only with frame generation on: for plain FX it raised the whole MDT-HUD process above
+            // LMU (HIGH_PRIORITY_CLASS) with nothing to gain.
+            let latency_boost = latency_boost && fg_mult >= 2;
+            let want_timer = fg_mult >= 2;
             if want_timer != timer_boost_active {
                 unsafe {
                     if want_timer {
@@ -3445,9 +3604,11 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 timer_boost_active = want_timer;
             }
 
-            // Periodically keep Companion window sharp & check Z-order (throttled to avoid per-frame DWM syscalls)
+            // Keep the Companion window's hole in the FX window in step with it. Checked every loop:
+            // the region is only rebuilt when the window really moved, and every 15th loop (about
+            // 3 times a second at a 40 FPS cap) made the window jump while it was dragged.
             z_sync_counter = z_sync_counter.wrapping_add(1);
-            if !active.worker_mode && z_sync_counter % 15 == 0 {
+            if !active.worker_mode {
                 sync_companion_cutout(active.hwnd, &active.rect, comp_hwnd, &mut active.last_cutout);
             }
 
@@ -3585,18 +3746,27 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
             // - base_cap == 999 ("Libre"): uncapped fixed 2x/3x/4x with ALLOW_TEARING
             // - base_cap == 30..=240: manual fixed base FPS cap
             let base_cap = base_fps_cap_flag.load(std::sync::atomic::Ordering::Acquire);
-            let fg_engine_now = (amf_opts_flag.load(std::sync::atomic::Ordering::Relaxed) & 0xFF) as u8;
+            let amf_now = amf_opts_flag.load(std::sync::atomic::Ordering::Relaxed);
+            let fg_engine_now = (amf_now & 0xFF) as u8;
             let is_xess_fg = fg_engine_now == 4 && fg_mult >= 2;
+            // Optional V-Sync for XeSS-FG (user switch, off by default): Present(1,0) locks every
+            // real and generated frame to a VBlank instead of FreeSync + tearing.
+            let xess_vsync = is_xess_fg && ((amf_now >> 17) & 0x1) != 0;
             // Intel XeSS-FG manages its own DX12 swapchain bursts (2x/3x/4x): `Present(1,0)` (VSync)
             // blocks every generated frame on VBlank and collapses 3x/4x FPS. In "Auto" mode,
             // keep FreeSync/tearing (`adaptive_vsync = false`) and cap base FPS to `(Hz - 4) / mult`
             // so total output stays safely inside the FreeSync window (e.g. ~161 FPS on 165 Hz).
-            let adaptive_vsync = !is_xess_fg && base_cap == 0 && fg_mult >= 2;
-            let effective_base_fps: f32 = if base_cap >= 30 && base_cap <= 240 {
+            let adaptive_vsync = if is_xess_fg { xess_vsync } else { base_cap == 0 && fg_mult >= 2 };
+            // The base FPS cap belongs to frame generation: without it, it only threw away real
+            // frames (a 40 cap showed LMU at 40 FPS with every effect off).
+            let effective_base_fps: f32 = if fg_mult >= 2 && base_cap >= 30 && base_cap <= 240 {
                 base_cap as f32
             } else if is_xess_fg && base_cap == 0 {
                 let hz = if active.monitor_hz >= 60.0 { active.monitor_hz } else { 144.0 };
-                ((hz - 4.0).max(56.0) / fg_mult as f32).clamp(24.0, 240.0)
+                // With V-Sync the VBlank paces the output, so feed exactly Hz / mult real frames;
+                // without it stay 4 FPS under the refresh so FreeSync keeps the whole output.
+                let out_hz = if xess_vsync { hz } else { (hz - 4.0).max(56.0) };
+                (out_hz / fg_mult as f32).clamp(24.0, 240.0)
             } else {
                 0.0
             };
@@ -4330,7 +4500,7 @@ float4 PSFgInterp(PSIn i) : SV_TARGET {
                 let amf_packed = amf_opts_flag.load(std::sync::atomic::Ordering::Relaxed);
                 let fg_eng = (amf_packed & 0xFF) as u8;
                 let amf_prof = ((amf_packed >> 8) & 0xFF) as u8;
-                let amf_perf = ((amf_packed >> 16) & 0xFF) != 0;
+                let amf_perf = ((amf_packed >> 16) & 0x1) != 0;
                 let amf_hud = ((amf_packed >> 24) & 0xFF) as f32 / 100.0;
                 let sr_packed = sr_opts_flag.load(std::sync::atomic::Ordering::Relaxed);
                 let sr_mode = (sr_packed & 0xFF) as u8;

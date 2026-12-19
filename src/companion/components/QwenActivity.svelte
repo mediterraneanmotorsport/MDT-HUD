@@ -23,8 +23,8 @@
     class="ml-2 flex shrink-0 items-center gap-2 rounded border border-cyan-400/40 bg-cyan-950/40 px-2.5 py-0.5 text-[11px] text-cyan-200 hover:bg-cyan-900/50 cursor-pointer"
     onclick={() => (nav.page = "settings")}
     title={aiEngineer.prewarmCurrentPhrase
-      ? `Pre-generando voz MDT-QWEN: "${aiEngineer.prewarmCurrentPhrase}"`
-      : "Pre-generando voz MDT-QWEN"}
+      ? `Pre-generando voz ApexPit: "${aiEngineer.prewarmCurrentPhrase}"`
+      : "Pre-generando voz ApexPit"}
   >
     <span class="font-bold">⚡ Voz</span>
     <span class="relative h-1.5 w-16 overflow-hidden rounded-full bg-black/50">
@@ -38,9 +38,9 @@
     type="button"
     class="ml-2 flex shrink-0 items-center gap-2 rounded border border-orange-400/40 bg-orange-950/40 px-2.5 py-0.5 text-[11px] text-orange-200 hover:bg-orange-900/50 cursor-pointer"
     onclick={() => (nav.page = "settings")}
-    title="MDT-QWEN está cargando el modelo de voz en la GPU"
+    title="ApexPit está cargando el modelo de voz en la GPU"
   >
     <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-orange-300"></span>
-    <span class="font-bold">Cargando MDT-QWEN…</span>
+    <span class="font-bold">Cargando ApexPit…</span>
   </button>
 {/if}

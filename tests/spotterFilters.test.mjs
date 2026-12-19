@@ -15,14 +15,18 @@ const {
   classifyLap1Start,
   classifyPositionChange,
   detectFasterClassTrain,
+  detectSlowerClassAhead,
   evaluatePitWindowPreAlert,
   evaluateRaceFinishState,
   evaluateRainTyreStrategy,
   evaluateTyreWearBalance,
+  isLastTrackLimitsWarning,
   isPrivateQualifying,
   needsFuelOrEnergySave,
   relevantYellowFlag,
   selectAutoFxCondition,
+  trackLimitsMargin,
+  trackLimitsWarningPhrase,
 } = await import("../src/lib/spotterFilters.ts");
 const { pickSpotterPhrase } = await import("../src/lib/spotterPhrases.ts");
 const { answerAtPlace, answerDirectQuestion, answerFollowUp, answerIntent } = await import("../src/lib/intentAnswers.ts");
@@ -692,3 +696,75 @@ test("selectAutoFxCondition classifies day, night, and rain from LMU telemetry",
 
 
 
+
+test("detectSlowerClassAhead names the slower class you are catching on the road, in practice too", () => {
+  const snap = makeSnap({
+    session: { kind: "practice" },
+    me: { class: "Hypercar", lapDist: 1000 },
+    player: { speed: 70 },
+  });
+  snap.vehicles.push(
+    { id: 20, isPlayer: false, inPits: false, class: "LMGT3", lapDist: 1120, speed: 45 },
+    { id: 21, isPlayer: false, inPits: false, class: "LMGT3", lapDist: 1230, speed: 46 },
+    { id: 22, isPlayer: false, inPits: false, class: "LMP2", lapDist: 1700, speed: 60 },
+  );
+  const slow = detectSlowerClassAhead(snap, snap.vehicles[0]);
+  assert.ok(slow);
+  assert.equal(slow.classLabel, "dos GT3");
+  assert.equal(slow.id, 20);
+  assert.ok(slow.etaSec >= 1 && slow.etaSec <= 8);
+
+  // Too far away in time: nothing yet.
+  const far = makeSnap({ me: { class: "LMP2", lapDist: 1000 }, player: { speed: 60 } });
+  far.vehicles.push({ id: 30, isPlayer: false, inPits: false, class: "LMP3", lapDist: 1400, speed: 55 });
+  assert.equal(detectSlowerClassAhead(far, far.vehicles[0]), null);
+
+  // A GT3 has no slower class; private qualifying has ghosts.
+  const gt3 = makeSnap({ me: { class: "LMGT3", lapDist: 1000 }, player: { speed: 60 } });
+  gt3.vehicles.push({ id: 31, isPlayer: false, inPits: false, class: "LMGT3", lapDist: 1100, speed: 40 });
+  assert.equal(detectSlowerClassAhead(gt3, gt3.vehicles[0]), null);
+  const qualy = makeSnap({ session: { kind: "qualifying" }, me: { class: "Hypercar", lapDist: 1000 }, player: { speed: 70 } });
+  qualy.vehicles.push({ id: 32, isPlayer: false, inPits: false, class: "LMGT3", lapDist: 1150, speed: 45 });
+  assert.equal(detectSlowerClassAhead(qualy, qualy.vehicles[0]), null);
+});
+
+test("summary in practice compares best laps, not race gaps", () => {
+  const snap = makeSnap({ session: { kind: "practice" }, me: { bestLap: 100.5, classPlace: 2, timeBehindNext: 217.3 } });
+  snap.vehicles.push({
+    ...snap.vehicles[0], id: 40, isPlayer: false, driver: "Kai", classPlace: 1, bestLap: 100.2, timeBehindLeader: 0, lapsBehindLeader: 0,
+  });
+  const ans = answerIntent("summary", { snap, field: new FieldTracker(), log: new SessionLog(), standing: 0 });
+  assert.doesNotMatch(ans, /minuto|217|3:37/);
+  assert.match(ans, /Kai/);
+});
+
+test("track limits: \"one more and it is a penalty\" only when it is true", () => {
+  const tl = (steps) => trackLimitsMargin({ trackLimitsSteps: steps, trackLimitsStepsPerPenalty: 20, trackLimitsStepsPerPoint: 4 });
+  assert.deepEqual(tl(4), { have: 1, max: 5, left: 4 });
+  const first = trackLimitsWarningPhrase(tl(4), () => 0);
+  assert.match(first, /quedan cuatro/);
+  assert.doesNotMatch(first, /uno más|siguiente es sanción|último/i);
+  assert.equal(isLastTrackLimitsWarning(tl(12)), false, "2 left");
+  assert.match(trackLimitsWarningPhrase(tl(13), () => 0), /margen para uno más/, "1.75 left: one full warning still fits");
+  assert.equal(isLastTrackLimitsWarning(tl(16)), true, "1 left");
+  assert.match(trackLimitsWarningPhrase(tl(16), () => 0), /Último aviso/);
+  assert.equal(trackLimitsMargin({ trackLimitsSteps: 3, trackLimitsStepsPerPenalty: 0, trackLimitsStepsPerPoint: 4 }), null);
+  assert.doesNotMatch(trackLimitsWarningPhrase(null, () => 0), /uno más|último/i);
+});
+
+test("«¿me da tiempo a otra vuelta?»: the lap being driven still counts when the clock ends", () => {
+  const ask = (timeRemaining) =>
+    answerIntent("lap_chance", { snap: makeSnap({ session: { kind: "qualifying", timeRemaining }, me: { lapDist: 500 } }), field: new FieldTracker(), log: new SessionLog(), standing: 0 });
+  assert.match(ask(60), /última vuelta/); // the clock ends before the line
+  assert.match(ask(110), /Justo/); // crosses with a few seconds left
+  assert.match(ask(1200), /Sí, te da para \d+ vueltas más/);
+});
+
+test("qualifying: the gap to the leader is the gap to pole, by best lap", () => {
+  const snap = makeSnap({ session: { kind: "qualifying" }, me: { bestLap: 100.5, classPlace: 2 } });
+  snap.vehicles.push({ ...snap.vehicles[0], id: 40, isPlayer: false, driver: "Kai", classPlace: 1, bestLap: 100.2 });
+  const ans = answerIntent("gap_leader", { snap, field: new FieldTracker(), log: new SessionLog(), standing: 0 });
+  assert.match(ans, /pole la tiene Kai, 0 coma 3 mejor/);
+  assert.match(answerIntent("race_left", { snap, field: new FieldTracker(), log: new SessionLog(), standing: 0 }), /de clasificación/);
+  assert.match(answerIntent("pit_when", { snap, field: new FieldTracker(), log: new SessionLog(), standing: 0 }), /no hay estrategia de parada/);
+});

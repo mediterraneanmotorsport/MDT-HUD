@@ -22,7 +22,7 @@
     const variance =
       valid.length > 1 ? valid.reduce((a, b) => a + (b.lapTime - avg) ** 2, 0) / valid.length : 0;
     const consistency = Math.sqrt(variance);
-    const fuelLaps = laps.filter((l) => l.fuelUsed > 0);
+    const fuelLaps = laps.filter((l): l is typeof l & { fuelUsed: number } => (l.fuelUsed ?? 0) > 0);
     const avgFuel = fuelLaps.length ? fuelLaps.reduce((a, b) => a + b.fuelUsed, 0) / fuelLaps.length : 0;
     const topSpeed = laps.length ? Math.max(...laps.map((l) => l.maxSpeed || 0)) : 0;
     return { validCount: valid.length, cleanPct, best, avg, consistency, avgFuel, topSpeed };

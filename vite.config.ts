@@ -2,66 +2,13 @@ import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 const host = process.env.TAURI_DEV_HOST;
 
-function getLanIps(): string[] {
-  const nets = os.networkInterfaces();
-  const ips: string[] = [];
-  for (const list of Object.values(nets)) {
-    if (!list) continue;
-    for (const net of list) {
-      if (net.family === "IPv4" && !net.internal) {
-        ips.push(net.address);
-      }
-    }
-  }
-  // Prefer 192.168.x.x or 10.x.x.x first
-  ips.sort((a, b) => (a.startsWith("192.168.") ? -1 : b.startsWith("192.168.") ? 1 : 0));
-  return ips.length ? ips : ["localhost"];
-}
-
 function spotterAudioPlugin(): Plugin {
   const appDataRoot = process.env.APPDATA ? path.join(process.env.APPDATA, "MDT-HUD", "Perfil") : "";
-  const diskConfigPath = process.env.APPDATA ? path.join(process.env.APPDATA, "MDT-HUD", "config.json") : "";
   const roots = [appDataRoot, path.resolve("Perfil"), path.resolve("public", "Perfil")].filter(Boolean);
-  let lastDiskConfigMtime = 0;
-  let mobileState: {
-    page: number;
-    pageSeq: number;
-    pages: string[] | null;
-    mobileTheme: string | null;
-    autoPopups: boolean;
-    configSeq: number;
-    appConfig: unknown;
-    snap: unknown;
-  } = {
-    page: 0,
-    pageSeq: 0,
-    pages: null,
-    mobileTheme: null,
-    autoPopups: false,
-    configSeq: 0,
-    appConfig: null,
-    snap: null,
-  };
-
-  function syncDiskConfig() {
-    if (!diskConfigPath) return;
-    try {
-      const stat = fs.statSync(diskConfigPath);
-      if (stat.mtimeMs !== lastDiskConfigMtime) {
-        lastDiskConfigMtime = stat.mtimeMs;
-        mobileState.appConfig = JSON.parse(fs.readFileSync(diskConfigPath, "utf8"));
-        mobileState.configSeq += 1;
-      }
-    } catch {
-      // ignore
-    }
-  }
-
   function scanManifest() {
     const manifest: Record<string, Record<string, string[]>> = {};
     for (const root of roots) {

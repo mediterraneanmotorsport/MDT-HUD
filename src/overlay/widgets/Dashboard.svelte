@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHybrid } from "../../lib/hybrid";
   import type { Snippet } from "svelte";
   import { config, type Units } from "../../lib/config.svelte";
   import { speed, speedUnit } from "../../lib/format";
@@ -41,9 +42,10 @@
   const engineColor = $derived(!p ? null : p.overheating ? "#ff4646" : p.ignition === 0 || p.antiStall ? WARN : null);
 
   // electricMotorState: 0 = no hybrid, 1 = idle, 2 = deploying, 3 = regenerating.
-  const hybrid = $derived(!!p && p.electricMotorState > 0);
+  // Only a car seen working as a hybrid (the Valkyrie reports a motor it does not have).
+  const hybrid = $derived(isHybrid(p));
   const battery = $derived(p ? Math.max(0, Math.min(1, p.battery)) : 0);
-  const batteryFull = $derived(hybrid && battery >= 0.975);
+  const batteryFull = $derived(hybrid && battery >= 0.975 && (config.value.general.animations?.screenBatteryFlash ?? true));
   const snap = $derived(live.snap);
   const me = $derived(
     snap?.vehicles.find((v) =>
@@ -67,13 +69,12 @@
     live.snap?.timing.deltaPb ?? (live.snap?.timing.sessionBest && p ? p.deltaBest : null),
   );
   const gForceEnabled = $derived(config.value.general.animations?.dashboardGForcePulse ?? true);
-  const absTcPulseEnabled = $derived(config.value.general.animations?.absTcLockupPulse ?? true);
   const liftCoastEnabled = $derived(config.value.general.animations?.liftAndCoastAnim ?? true);
   const ersFlowEnabled = $derived(config.value.general.animations?.ersFlowAnim ?? true);
   const rotaryPopupEnabled = $derived(config.value.general.animations?.electronicsPopupAnim ?? true);
   const isLiftAndCoast = $derived(liftCoastEnabled && Boolean(p && p.liftAndCoast > 0.08 && p.speed > 25 && !p.inPits));
   const ersAnimClass = $derived(
-    !ersFlowEnabled
+    !ersFlowEnabled || !hybrid
       ? ""
       : p?.electricMotorState === 2
         ? "mdt-ers-deploy"
@@ -134,7 +135,6 @@
 
   // Highlight chips & show large popup when the driver changes TC, ABS, MAP, BB, Slip, Cut, Migration or ARB
   let changedKey = $state<string | null>(null);
-  let changedBanner = $state<string | null>(null);
   let changedPopup = $state<{ title: string; value: string; color: string } | null>(null);
   let changedTimer: ReturnType<typeof setTimeout> | null = null;
   let lastElecSig = "";
@@ -150,14 +150,12 @@
     rArb: number;
   } | null = null;
 
-  function markChanged(key: string, banner: string, title: string, value: string, color: string) {
+  function markChanged(key: string, _banner: string, title: string, value: string, color: string) {
     changedKey = key;
-    changedBanner = banner;
     changedPopup = { title, value, color };
     if (changedTimer) clearTimeout(changedTimer);
     changedTimer = setTimeout(() => {
       changedKey = null;
-      changedBanner = null;
       changedPopup = null;
     }, 2200);
   }

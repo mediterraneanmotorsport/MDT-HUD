@@ -64,7 +64,6 @@
 
     // Can we save 1 pit stop by slight fuel saving (< 10%)?
     const canSaveStop = stopsNeeded > 0 && lastStopLaps > 0 && lastStopLaps <= Math.max(2.2, fullStintLaps * 0.12);
-    const targetLapsWithoutLastStop = currentStintLapsLeft + (stopsNeeded - 1) * fullStintLaps;
     const saveFuelPerLap =
       canSaveStop && totalLapsToCover > 0 && fuelPerLap > 0
         ? Math.max(0, fuelPerLap - (p.fuel + (stopsNeeded - 1) * tankCap) / totalLapsToCover)

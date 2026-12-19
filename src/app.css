@@ -1469,13 +1469,21 @@
 }
 
 /* Official WEC / F1 TV Broadcast Companion — dynamically themed by active HUD preset! */
+/* «Luz de box»: garage spotlights in the team colours (blue left, orange right) over a dark
+   floor, with a fine carbon weave. Static and fixed to the window: no GPU cost while racing. */
 body.companion {
-  background-color: #08090c !important;
+  background-color: #07080c !important;
   background-image:
-    linear-gradient(rgb(255 255 255 / 0.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.022) 1px, transparent 1px),
-    radial-gradient(65% 42% at 50% 0%, color-mix(in srgb, var(--color-accent) 14%, transparent) 0%, transparent 70%) !important;
-  background-size: 32px 32px, 32px 32px, 100% 100% !important;
+    conic-gradient(from 160deg at 18% -12%, transparent 0deg, rgb(120 175 255 / 0.07) 10deg, transparent 22deg, rgb(120 175 255 / 0.045) 30deg, transparent 40deg),
+    conic-gradient(from 170deg at 86% -12%, transparent 0deg, rgb(255 150 70 / 0.055) 9deg, transparent 20deg),
+    radial-gradient(55% 42% at 14% -4%, rgb(47 140 255 / 0.22), transparent 72%),
+    radial-gradient(45% 36% at 92% 4%, rgb(255 122 26 / 0.15), transparent 72%),
+    radial-gradient(90% 45% at 50% 115%, rgb(47 140 255 / 0.09), transparent 70%),
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.013) 0 2px, transparent 2px 5px),
+    repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.013) 0 2px, transparent 2px 5px),
+    linear-gradient(180deg, #0b0f18 0%, #07080c 55%, #06070a 100%) !important;
+  background-size: auto !important;
+  background-attachment: fixed !important;
   font-family: "Barlow", "Segoe UI", system-ui, sans-serif !important;
 }
 body.companion .card {
@@ -2829,4 +2837,791 @@ body.companion .field {
   .mdt-hero-status i {
     animation: none;
   }
+}
+
+/* =========================================================================
+   Overlay window (in game / OBS): no backdrop-filter at all.
+   A transparent window cannot sample the game behind it, so backdrop blur there only blurs the
+   page's own transparent pixels: nothing visible, but every element with it (even blur(0px) on
+   each .hud widget) gets its own render surface the GPU recomposes on each repaint, over LMU.
+   :root raises the specificity above [data-hud-texture="glass"] .hud, which is also !important.
+   The companion's previews keep their blur (there it does show).
+   ========================================================================= */
+:root body.overlay *,
+:root body.overlay *::before,
+:root body.overlay *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* =========================================================================
+   Live HUD widgets in the overlay (not in edit mode): the overlay must only repaint when
+   telemetry changes, not 165 times a second.
+   1. No CSS transitions. Bars and markers driven by telemetry (RPM, pedals, battery, delta,
+      fuel, brakes...) changed on every packet with 75-300 ms width/height transitions, so a new
+      transition always started before the last ended: permanent layout + paint at the monitor's
+      refresh rate. Data arrives at 30-60 Hz, so the bars still move as often as the data does.
+      Svelte's `transition:` directives (fade/scale) are CSS animations and are not affected.
+   2. Looping effects tied to a state that can last a whole lap (ERS deploy/regen, lift & coast,
+      flag shimmer, close battle, quantum radar sweep, g-force brake) play 3 times when the
+      state starts, then stay still. Safety alerts (car alongside, pit limiter, lock-up, battery
+      full) keep looping.
+   ========================================================================= */
+:root body.overlay .mdt-live-widgets *,
+:root body.overlay .mdt-live-widgets *::before,
+:root body.overlay .mdt-live-widgets *::after {
+  transition: none !important;
+}
+:root body.overlay .mdt-live-widgets .mdt-ers-deploy,
+:root body.overlay .mdt-live-widgets .mdt-ers-regen,
+:root body.overlay .mdt-live-widgets .mdt-anim-lift-coast,
+:root body.overlay .mdt-live-widgets .mdt-shimmer-loop::after,
+:root body.overlay .mdt-live-widgets .mdt-anim-battle-tight,
+:root body.overlay .mdt-live-widgets .mdt-q-sweep,
+:root body.overlay .mdt-live-widgets .mdt-gforce-brake {
+  animation-iteration-count: 3 !important;
+}
+
+/* =========================================================================
+   App design «Minimal» (Settings › Diseño de la aplicación), from design-apple.md, dark variant:
+   black canvas, flat near-black cards with a hairline and 18px radius, no gradients or shadows
+   on chrome, system typography with slightly tight tracking, one blue for every action
+   (pill-shaped primary buttons, 0.95 press scale). Only the companion window: the HUD in the
+   game keeps its theme. html[data-app-design] + !important outranks the HUD themes' own
+   companion rules ([data-hud-theme="..."] .card, .btn...).
+   ========================================================================= */
+html[data-app-design="minimal"] body.companion {
+  --font-sans: "SF Pro Text", -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "SF Pro Display", -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --color-bg: #000000;
+  --color-surface: #1d1d1f;
+  --color-surface-2: #272729;
+  --color-surface-3: #2a2a2c;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-fg: #f5f5f7;
+  --color-muted: #a1a1a6;
+  --color-faint: #7a7a7a;
+  --color-accent: #2997ff;
+  --color-accent-hi: #2997ff;
+  --color-accent-lo: #0066cc;
+  background: #000000 !important;
+  background-image: none !important;
+  font-family: var(--font-sans) !important;
+  letter-spacing: -0.01em;
+}
+/* Top bars: true black title bar, slightly lifted tab strip, quiet sentence-case tabs. */
+html[data-app-design="minimal"] body.companion .app-header {
+  background: #000000 !important;
+  border-color: rgb(255 255 255 / 0.08) !important;
+}
+html[data-app-design="minimal"] body.companion .app-nav {
+  background: #161617 !important;
+  border-color: rgb(255 255 255 / 0.08) !important;
+}
+html[data-app-design="minimal"] body.companion .app-nav-tab {
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+}
+html[data-app-design="minimal"] body.companion .app-nav-tab.text-white {
+  font-weight: 600 !important;
+}
+html[data-app-design="minimal"] body.companion .wec-tab-indicator {
+  height: 2px !important;
+  background: #f5f5f7 !important;
+}
+html[data-app-design="minimal"] body.companion .wec-tab-hover {
+  border-radius: 9999px !important;
+  background: rgb(255 255 255 / 0.07) !important;
+}
+/* Cards and hero panels: flat, hairline, 18px. */
+html[data-app-design="minimal"] body.companion .card,
+html[data-app-design="minimal"] body.companion .wec-stage {
+  border-radius: 18px !important;
+  border: 1px solid rgb(255 255 255 / 0.08) !important;
+  background: #1d1d1f !important;
+  box-shadow: none !important;
+  clip-path: none !important;
+  backdrop-filter: none !important;
+}
+html[data-app-design="minimal"] body.companion .wec-stage::before {
+  display: none !important;
+}
+/* Headings: sentence case, weight 600, tight tracking, no accent bars or glows. */
+html[data-app-design="minimal"] body.companion .page-title {
+  font-family: var(--font-display) !important;
+  font-size: 28px !important;
+  line-height: 1.1 !important;
+  font-weight: 600 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: -0.02em !important;
+  text-shadow: none !important;
+  color: #f5f5f7 !important;
+  border-left: none !important;
+  padding-left: 0 !important;
+}
+html[data-app-design="minimal"] body.companion .section-title {
+  font-family: var(--font-sans) !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+  color: #f5f5f7 !important;
+}
+/* Small uppercase labels everywhere become quiet sentence-case captions. */
+html[data-app-design="minimal"] body.companion .uppercase {
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+}
+/* Buttons: compact 8px utility rects; the primary action is the blue pill. */
+html[data-app-design="minimal"] body.companion .btn {
+  border-radius: 8px !important;
+  clip-path: none !important;
+  font-family: var(--font-sans) !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+  box-shadow: none !important;
+  border-color: rgb(255 255 255 / 0.1) !important;
+}
+html[data-app-design="minimal"] body.companion .btn:active {
+  transform: scale(0.95) !important;
+}
+html[data-app-design="minimal"] body.companion .btn-primary {
+  border-radius: 9999px !important;
+  background: #0071e3 !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  filter: none !important;
+}
+html[data-app-design="minimal"] body.companion .btn-primary:hover {
+  background: #0077ed !important;
+  filter: none !important;
+}
+/* Inputs and selects: flat, hairline, blue focus ring. */
+html[data-app-design="minimal"] body.companion .field {
+  border-radius: 8px !important;
+  background: #1d1d1f !important;
+  border-color: rgb(255 255 255 / 0.12) !important;
+  font-family: var(--font-sans) !important;
+}
+html[data-app-design="minimal"] body.companion .field:focus {
+  outline: 2px solid #0071e3 !important;
+  outline-offset: 0 !important;
+  border-color: transparent !important;
+}
+
+/* =========================================================================
+   DESIGN THEMES (HUD + app): MINIMAL, TRICOLOR, ROSSO, NIMBUS, AURUM.
+   One per design file in the repo root (design-apple / DESIGN-bmw-m / DESIGN-ferrari /
+   DESIGN-gemini / DESIGN-lamborghini), renamed and without brand marks. CSS-only themes like
+   the MDT-* ones: tokens + panel, title, label, value and tile shapes; every widget follows.
+   The app side is html[data-app-design="..."] (set by applyTheme from the HUD theme or from
+   Settings › Diseño de la aplicación) and uses !important to beat the classic companion rules.
+   Typefaces are Windows 11's own (Segoe UI Variable, Bahnschrift): nothing to install.
+   ========================================================================= */
+
+/* ---------- HUD: MINIMAL (gallery black, flat, one blue) ---------- */
+[data-hud-theme="minimal"] {
+  --font-sans: "SF Pro Text", -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "SF Pro Display", -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --color-fg: #f5f5f7;
+  --color-muted: #a1a1a6;
+  --color-line: rgb(255 255 255 / 0.08);
+}
+[data-hud-theme="minimal"] .hud {
+  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  background: rgb(29 29 31 / 0.92);
+  box-shadow: none;
+}
+[data-hud-theme="minimal"] .hud-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: #f5f5f7;
+}
+[data-hud-theme="minimal"] .hud-label,
+[data-hud-theme="minimal"] .hud .uppercase {
+  text-transform: none;
+  letter-spacing: -0.01em;
+}
+[data-hud-theme="minimal"] .hud-value {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+[data-hud-theme="minimal"] .hud-tile {
+  border-radius: 11px;
+  background: #272729;
+}
+
+/* ---------- HUD: TRICOLOR (engineering black, blue-blue-red stripe, square) ---------- */
+[data-hud-theme="tricolor"] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift", "Segoe UI", sans-serif;
+  --color-fg: #ffffff;
+  --color-muted: #bbbbbb;
+  --color-line: #3c3c3c;
+}
+[data-hud-theme="tricolor"] .hud {
+  border-radius: 0;
+  border: 1px solid #262626;
+  background:
+    linear-gradient(90deg, #0066b1 0 33.33%, #1c69d4 33.33% 66.66%, #e22718 66.66% 100%) top / 100% 3px no-repeat,
+    rgb(0 0 0 / 0.92);
+  box-shadow: none;
+}
+[data-hud-theme="tricolor"] .hud-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+}
+[data-hud-theme="tricolor"] .hud-label {
+  letter-spacing: 0.1em;
+  color: #7e7e7e;
+}
+[data-hud-theme="tricolor"] .hud-value {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+[data-hud-theme="tricolor"] .hud-tile {
+  border-radius: 0;
+  background: #1a1a1a;
+}
+
+/* ---------- HUD: ROSSO (cinematic charcoal, scarce racing red, square) ---------- */
+[data-hud-theme="rosso"] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --color-fg: #ffffff;
+  --color-muted: #969696;
+  --color-line: #303030;
+}
+[data-hud-theme="rosso"] .hud {
+  border-radius: 0;
+  border: 1px solid #303030;
+  background: rgb(24 24 24 / 0.94);
+  box-shadow: none;
+}
+[data-hud-theme="rosso"] .hud-title {
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  border-left: 2px solid #da291c;
+  padding-left: 6px;
+}
+[data-hud-theme="rosso"] .hud-label {
+  letter-spacing: 0.1em;
+  color: #969696;
+}
+[data-hud-theme="rosso"] .hud-value {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+[data-hud-theme="rosso"] .hud-tile {
+  border-radius: 0;
+  background: rgb(48 48 48 / 0.75);
+}
+
+/* ---------- HUD: NIMBUS (round pills, sky blue, light type on soft graphite) ---------- */
+[data-hud-theme="nimbus"] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --color-fg: #e3e3e3;
+  --color-muted: #c4c7c5;
+  --color-line: rgb(255 255 255 / 0.06);
+}
+[data-hud-theme="nimbus"] .hud {
+  border-radius: 28px;
+  border: none;
+  background: rgb(30 31 32 / 0.92);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.35);
+}
+[data-hud-theme="nimbus"] .hud-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #e3e3e3;
+}
+[data-hud-theme="nimbus"] .hud-label,
+[data-hud-theme="nimbus"] .hud .uppercase {
+  text-transform: none;
+  letter-spacing: 0;
+}
+[data-hud-theme="nimbus"] .hud-value {
+  font-weight: 350;
+}
+[data-hud-theme="nimbus"] .hud-tile {
+  border-radius: 20px;
+  background: #282a2c;
+}
+
+/* ---------- HUD: AURUM (absolute black, gold as the only colour, big caps, square) ---------- */
+[data-hud-theme="aurum"] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift SemiCondensed", "Bahnschrift", "Segoe UI", sans-serif;
+  --color-fg: #ffffff;
+  --color-muted: #969696;
+  --color-line: #313131;
+}
+[data-hud-theme="aurum"] .hud {
+  border-radius: 0;
+  border: 1px solid #202020;
+  background: rgb(0 0 0 / 0.9);
+  box-shadow: none;
+}
+[data-hud-theme="aurum"] .hud-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+}
+[data-hud-theme="aurum"] .hud-label {
+  font-family: var(--font-display);
+  letter-spacing: 0.08em;
+  color: #7d7d7d;
+}
+[data-hud-theme="aurum"] .hud-value {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+[data-hud-theme="aurum"] .hud-tile {
+  border-radius: 0;
+  background: #202020;
+}
+
+/* ---------- APP: TRICOLOR ---------- */
+html[data-app-design="tricolor"] body.companion {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift", "Segoe UI", sans-serif;
+  --color-bg: #000000;
+  --color-surface: #1a1a1a;
+  --color-surface-2: #262626;
+  --color-surface-3: #2b2b2b;
+  --color-line: #3c3c3c;
+  --color-fg: #ffffff;
+  --color-muted: #bbbbbb;
+  --color-faint: #7e7e7e;
+  --color-accent: #1c69d4;
+  --color-accent-hi: #4a8be0;
+  --color-accent-lo: #0066b1;
+  background: #000000 !important;
+  background-image: none !important;
+  font-family: var(--font-sans) !important;
+}
+html[data-app-design="tricolor"] body.companion .app-header {
+  background: #000000 !important;
+  border-bottom: 3px solid transparent !important;
+  border-image: linear-gradient(90deg, #0066b1 0 33.33%, #1c69d4 33.33% 66.66%, #e22718 66.66% 100%) 1 !important;
+}
+html[data-app-design="tricolor"] body.companion .app-nav {
+  background: #0d0d0d !important;
+  border-color: #262626 !important;
+}
+html[data-app-design="tricolor"] body.companion .app-nav-tab {
+  font-family: var(--font-display) !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  font-style: normal !important;
+  letter-spacing: 0.1em !important;
+  text-transform: uppercase !important;
+}
+html[data-app-design="tricolor"] body.companion .wec-tab-indicator {
+  height: 3px !important;
+  background: linear-gradient(90deg, #0066b1 0 33.33%, #1c69d4 33.33% 66.66%, #e22718 66.66% 100%) !important;
+}
+html[data-app-design="tricolor"] body.companion .wec-tab-hover {
+  border-radius: 0 !important;
+  background: rgb(255 255 255 / 0.06) !important;
+}
+html[data-app-design="tricolor"] body.companion .card,
+html[data-app-design="tricolor"] body.companion .wec-stage {
+  border-radius: 0 !important;
+  border: 1px solid #262626 !important;
+  background: #1a1a1a !important;
+  box-shadow: none !important;
+  clip-path: none !important;
+  backdrop-filter: none !important;
+}
+html[data-app-design="tricolor"] body.companion .wec-stage::before {
+  height: 3px !important;
+  right: 0 !important;
+  background: linear-gradient(90deg, #0066b1 0 33.33%, #1c69d4 33.33% 66.66%, #e22718 66.66% 100%) !important;
+}
+html[data-app-design="tricolor"] body.companion .page-title {
+  font-family: var(--font-display) !important;
+  font-weight: 700 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  text-shadow: none !important;
+  color: #ffffff !important;
+  border-left: none !important;
+  padding-left: 0 !important;
+}
+html[data-app-design="tricolor"] body.companion .section-title {
+  font-family: var(--font-display) !important;
+  font-weight: 700 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.12em !important;
+  color: #ffffff !important;
+}
+html[data-app-design="tricolor"] body.companion .btn {
+  border-radius: 0 !important;
+  clip-path: none !important;
+  font-family: var(--font-display) !important;
+  font-weight: 700 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.1em !important;
+  box-shadow: none !important;
+  border-color: #3c3c3c !important;
+}
+html[data-app-design="tricolor"] body.companion .btn-primary {
+  background: transparent !important;
+  border: 1px solid #ffffff !important;
+  color: #ffffff !important;
+  filter: none !important;
+}
+html[data-app-design="tricolor"] body.companion .btn-primary:hover {
+  background: #ffffff !important;
+  color: #000000 !important;
+}
+html[data-app-design="tricolor"] body.companion .field {
+  border-radius: 0 !important;
+  background: #0d0d0d !important;
+  border-color: #3c3c3c !important;
+}
+html[data-app-design="tricolor"] body.companion .field:focus {
+  outline: none !important;
+  border-color: #1c69d4 !important;
+}
+
+/* ---------- APP: ROSSO ---------- */
+html[data-app-design="rosso"] body.companion {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --color-bg: #181818;
+  --color-surface: #303030;
+  --color-surface-2: #3a3a3a;
+  --color-surface-3: #444444;
+  --color-line: #3a3a3a;
+  --color-fg: #ffffff;
+  --color-muted: #969696;
+  --color-faint: #666666;
+  --color-accent: #da291c;
+  --color-accent-hi: #f0473a;
+  --color-accent-lo: #b01e0a;
+  background: #181818 !important;
+  background-image: none !important;
+  font-family: var(--font-sans) !important;
+}
+html[data-app-design="rosso"] body.companion .app-header,
+html[data-app-design="rosso"] body.companion .app-nav {
+  background: #181818 !important;
+  border-color: #303030 !important;
+}
+html[data-app-design="rosso"] body.companion .app-nav-tab {
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  font-style: normal !important;
+  letter-spacing: 0.05em !important;
+  text-transform: uppercase !important;
+}
+html[data-app-design="rosso"] body.companion .wec-tab-indicator {
+  height: 2px !important;
+  background: #da291c !important;
+}
+html[data-app-design="rosso"] body.companion .wec-tab-hover {
+  border-radius: 0 !important;
+  background: rgb(255 255 255 / 0.05) !important;
+}
+html[data-app-design="rosso"] body.companion .card,
+html[data-app-design="rosso"] body.companion .wec-stage {
+  border-radius: 0 !important;
+  border: none !important;
+  background: #303030 !important;
+  box-shadow: none !important;
+  clip-path: none !important;
+  backdrop-filter: none !important;
+}
+html[data-app-design="rosso"] body.companion .wec-stage::before {
+  display: none !important;
+}
+html[data-app-design="rosso"] body.companion .page-title {
+  font-family: var(--font-display) !important;
+  font-size: 28px !important;
+  font-weight: 500 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+  text-shadow: none !important;
+  color: #ffffff !important;
+  border-left: none !important;
+  padding-left: 0 !important;
+}
+html[data-app-design="rosso"] body.companion .section-title {
+  font-family: var(--font-sans) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.1em !important;
+  color: #969696 !important;
+}
+html[data-app-design="rosso"] body.companion .btn {
+  border-radius: 0 !important;
+  clip-path: none !important;
+  font-family: var(--font-sans) !important;
+  font-weight: 700 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.1em !important;
+  box-shadow: none !important;
+  border-color: #3a3a3a !important;
+}
+html[data-app-design="rosso"] body.companion .btn-primary {
+  background: #da291c !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  filter: none !important;
+}
+html[data-app-design="rosso"] body.companion .btn-primary:active {
+  background: #b01e0a !important;
+}
+html[data-app-design="rosso"] body.companion .field {
+  border-radius: 0 !important;
+  background: #181818 !important;
+  border-color: #3a3a3a !important;
+}
+html[data-app-design="rosso"] body.companion .field:focus {
+  outline: 2px solid #f6e500 !important;
+  outline-offset: 0 !important;
+}
+
+/* ---------- APP: NIMBUS (dark version of the light design: the app is built on dark colours) ---------- */
+html[data-app-design="nimbus"] body.companion {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --color-bg: #131314;
+  --color-surface: #1e1f20;
+  --color-surface-2: #282a2c;
+  --color-surface-3: #333537;
+  --color-line: rgb(255 255 255 / 0.06);
+  --color-fg: #e3e3e3;
+  --color-muted: #c4c7c5;
+  --color-faint: #8e918f;
+  --color-accent: #9dd2ff;
+  --color-accent-hi: #c2e2fd;
+  --color-accent-lo: #0b57d0;
+  background: radial-gradient(60% 45% at 50% 0%, rgb(157 210 255 / 0.1) 0%, transparent 70%), #131314 !important;
+  font-family: var(--font-sans) !important;
+}
+html[data-app-design="nimbus"] body.companion .app-header,
+html[data-app-design="nimbus"] body.companion .app-nav {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+html[data-app-design="nimbus"] body.companion .app-nav-tab {
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  font-style: normal !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+}
+/* The active tab is a soft pill instead of an underline. */
+html[data-app-design="nimbus"] body.companion .wec-tab-indicator {
+  top: 6px !important;
+  bottom: 6px !important;
+  height: auto !important;
+  border-radius: 9999px !important;
+  background: rgb(157 210 255 / 0.16) !important;
+}
+html[data-app-design="nimbus"] body.companion .wec-tab-hover {
+  border-radius: 9999px !important;
+  background: rgb(255 255 255 / 0.06) !important;
+}
+html[data-app-design="nimbus"] body.companion .card,
+html[data-app-design="nimbus"] body.companion .wec-stage {
+  border-radius: 28px !important;
+  border: none !important;
+  background: #1e1f20 !important;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3) !important;
+  clip-path: none !important;
+  backdrop-filter: none !important;
+}
+html[data-app-design="nimbus"] body.companion .wec-stage::before {
+  display: none !important;
+}
+html[data-app-design="nimbus"] body.companion .page-title {
+  font-family: var(--font-display) !important;
+  font-size: 30px !important;
+  font-weight: 350 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  text-shadow: none !important;
+  color: #e3e3e3 !important;
+  border-left: none !important;
+  padding-left: 0 !important;
+}
+html[data-app-design="nimbus"] body.companion .section-title {
+  font-family: var(--font-sans) !important;
+  font-size: 16px !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  color: #e3e3e3 !important;
+}
+html[data-app-design="nimbus"] body.companion .uppercase {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+html[data-app-design="nimbus"] body.companion .btn {
+  border-radius: 9999px !important;
+  clip-path: none !important;
+  font-family: var(--font-sans) !important;
+  font-weight: 500 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  background-color: #282a2c !important;
+}
+html[data-app-design="nimbus"] body.companion .btn-primary {
+  background: #9dd2ff !important;
+  color: #000000 !important;
+  filter: none !important;
+}
+html[data-app-design="nimbus"] body.companion .field {
+  border-radius: 9999px !important;
+  background: #1e1f20 !important;
+  border-color: #333537 !important;
+}
+html[data-app-design="nimbus"] body.companion textarea.field {
+  border-radius: 20px !important;
+}
+html[data-app-design="nimbus"] body.companion .field:focus {
+  outline: 2px solid #9dd2ff !important;
+  outline-offset: 0 !important;
+  border-color: transparent !important;
+}
+
+/* ---------- APP: AURUM ---------- */
+html[data-app-design="aurum"] body.companion {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift SemiCondensed", "Bahnschrift", "Segoe UI", sans-serif;
+  --color-bg: #000000;
+  --color-surface: #202020;
+  --color-surface-2: #181818;
+  --color-surface-3: #313131;
+  --color-line: #313131;
+  --color-fg: #ffffff;
+  --color-muted: #969696;
+  --color-faint: #7d7d7d;
+  --color-accent: #ffc000;
+  --color-accent-hi: #ffce3e;
+  --color-accent-lo: #917300;
+  background: #000000 !important;
+  background-image: none !important;
+  font-family: var(--font-sans) !important;
+}
+html[data-app-design="aurum"] body.companion .app-header,
+html[data-app-design="aurum"] body.companion .app-nav {
+  background: #000000 !important;
+  border-color: #202020 !important;
+}
+html[data-app-design="aurum"] body.companion .app-nav-tab {
+  font-family: var(--font-display) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+}
+html[data-app-design="aurum"] body.companion .wec-tab-indicator {
+  height: 2px !important;
+  background: #ffc000 !important;
+}
+html[data-app-design="aurum"] body.companion .wec-tab-hover {
+  border-radius: 0 !important;
+  background: rgb(255 255 255 / 0.05) !important;
+}
+html[data-app-design="aurum"] body.companion .card,
+html[data-app-design="aurum"] body.companion .wec-stage {
+  border-radius: 0 !important;
+  border: none !important;
+  background: #202020 !important;
+  box-shadow: none !important;
+  clip-path: none !important;
+  backdrop-filter: none !important;
+}
+html[data-app-design="aurum"] body.companion .wec-stage::before {
+  display: none !important;
+}
+html[data-app-design="aurum"] body.companion .page-title {
+  font-family: var(--font-display) !important;
+  font-size: 34px !important;
+  line-height: 0.95 !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.01em !important;
+  text-shadow: none !important;
+  color: #ffffff !important;
+  border-left: none !important;
+  padding-left: 0 !important;
+}
+html[data-app-design="aurum"] body.companion .section-title {
+  font-family: var(--font-display) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.08em !important;
+  color: #ffffff !important;
+}
+html[data-app-design="aurum"] body.companion .btn {
+  border-radius: 0 !important;
+  clip-path: none !important;
+  font-family: var(--font-display) !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+  border: 1px solid rgb(255 255 255 / 0.5) !important;
+}
+html[data-app-design="aurum"] body.companion .btn-primary {
+  background: #ffc000 !important;
+  border-color: transparent !important;
+  color: #000000 !important;
+  filter: none !important;
+}
+html[data-app-design="aurum"] body.companion .btn-primary:hover {
+  background: #917300 !important;
+  color: #ffffff !important;
+}
+html[data-app-design="aurum"] body.companion .field {
+  border-radius: 0 !important;
+  background: #181818 !important;
+  border-color: #313131 !important;
+}
+html[data-app-design="aurum"] body.companion .field:focus {
+  outline: none !important;
+  border-color: #ffc000 !important;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from "../../lib/baseVoices";
   import { remoteControl } from "../../lib/remoteControl.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -8,7 +9,6 @@
     applyCompleteOverlayTheme,
     config,
     HUD_THEMES,
-    saveConfig,
     type PresetThemeId,
   } from "../../lib/config.svelte";
   import { lapTime, sessionLabel } from "../../lib/format";
@@ -62,11 +62,6 @@
     } else {
       window.open(`/${hash}`, "_blank");
     }
-  }
-
-  function setSpotterVoice(v: "Sara" | "Antonio") {
-    config.value.spotter.profile = v;
-    saveConfig();
   }
 
   async function toggleDemo() {
@@ -371,13 +366,13 @@
                 {config.value.general.audio3d?.enabled ? "ON" : "OFF"}
               </span>
             </button>
-            <button type="button" class="wec-tile flex items-center justify-between p-3.5 text-left cursor-pointer" onclick={() => (nav.page = "settings")}>
+            <button type="button" class="wec-tile flex items-center justify-between p-3.5 text-left cursor-pointer" onclick={() => { nav.page = "settings"; nav.settingsTab = "ai"; }}>
               <div>
-                <div class="font-display text-sm font-bold tracking-wider text-white uppercase">Spotter &amp; Ingeniero IA</div>
+                <div class="font-display text-sm font-bold tracking-wider text-white uppercase">Ingeniero IA</div>
                 <div class="mt-0.5 text-xs text-muted">Radio de pista y telemetría por voz</div>
               </div>
-              <span class={["font-mono text-[10px] font-bold uppercase", config.value.spotter.enabled ? "text-emerald-400" : "text-faint"]}>
-                {config.value.spotter.enabled ? config.value.spotter.profile : "OFF"}
+              <span class={["font-mono text-[10px] font-bold uppercase", config.value.aiEngineer?.enabled ? "text-emerald-400" : "text-faint"]}>
+                {config.value.aiEngineer?.enabled ? displayName(config.value.aiEngineer.qwen3Profile?.trim() || "Sara") : "OFF"}
               </span>
             </button>
           </div>
@@ -430,7 +425,7 @@
       <!-- Radio Selector -->
       <div class="border-t border-white/[0.07] pt-3">
         <div class="mb-1.5 flex items-center justify-between">
-          <span class="font-display text-[10.5px] font-bold tracking-[0.14em] text-muted uppercase">RADIO SPOTTER</span>
+          <span class="font-display text-[10.5px] font-bold tracking-[0.14em] text-muted uppercase">RADIO DEL INGENIERO</span>
           <button
             type="button"
             class="font-mono text-[10px] font-bold text-accent-hi hover:underline uppercase cursor-pointer"
@@ -439,32 +434,13 @@
             PROBAR RADIO
           </button>
         </div>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            class={[
-              "rounded-[3px] border py-1.5 font-display text-xs font-bold tracking-wider uppercase transition cursor-pointer",
-              config.value.spotter.profile === "Sara"
-                ? "border-accent bg-accent text-white"
-                : "border-white/[0.08] bg-[#0a0c11] text-muted hover:text-fg",
-            ]}
-            onclick={() => setSpotterVoice("Sara")}
-          >
-            SARA
-          </button>
-          <button
-            type="button"
-            class={[
-              "rounded-[3px] border py-1.5 font-display text-xs font-bold tracking-wider uppercase transition cursor-pointer",
-              config.value.spotter.profile === "Antonio"
-                ? "border-accent bg-accent text-white"
-                : "border-white/[0.08] bg-[#0a0c11] text-muted hover:text-fg",
-            ]}
-            onclick={() => setSpotterVoice("Antonio")}
-          >
-            ANTONIO
-          </button>
-        </div>
+        <button
+          type="button"
+          class="w-full rounded-[3px] border border-white/[0.08] bg-[#0a0c11] py-1.5 font-display text-xs font-bold tracking-wider text-muted uppercase transition hover:text-fg cursor-pointer"
+          onclick={() => { nav.page = "settings"; nav.settingsTab = "ai"; }}
+        >
+          Voz: {displayName(config.value.aiEngineer?.qwen3Profile?.trim() || "Sara")} · cambiar
+        </button>
       </div>
 
       <div class="flex items-center justify-between border-t border-white/[0.07] pt-2.5 font-mono text-[10px] text-muted">

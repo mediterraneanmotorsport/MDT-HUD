@@ -228,6 +228,17 @@ const compoundName = (t: string) => t.replace(/\b(nuev[oa]s?|new|usad[oa]s?|used
 const pct = (t: string) => t.replace(/%/g, " por ciento").replace(/\s+/g, " ").trim();
 
 /**
+ * LMU's energy option ("5% 1 Vuelta", "100 % / 37 vueltas") as the radio says it: "energía
+ * virtual al 5 por ciento, para 1 vuelta". Null when the text is not like that.
+ */
+export function veSaid(t: string): string | null {
+  const m = t.replace(/\u00a0/g, " ").match(/^\s*(\d+(?:[.,]\d+)?)\s*%\s*[\/(,-]?\s*(\d+(?:[.,]\d+)?)\s*(?:vueltas?|laps?)?/i);
+  if (!m) return null;
+  const laps = m[2].replace(".", ",");
+  return `energía virtual al ${m[1].replace(".", ",")} por ciento, para ${laps} ${laps === "1" ? "vuelta" : "vueltas"}`;
+}
+
+/**
  * Parses an order for the pit menu. Returns null when the phrase is not one (it then goes on to
  * the other voice commands and questions). `compoundHint` is the compound fitted now, used for
  * "cambia las ruedas" without naming one.
@@ -271,10 +282,9 @@ export function parsePitCommand(raw: string, menu: PitMenuEntry[], compoundHint 
       else {
         set(id, i);
         const t = text(e, i);
-        const m = t.match(/^(\d+)%\s*(\d+)\s*vueltas?/i);
         plan.said.push(
           id === PMC.virtualEnergy
-            ? m ? `energía virtual al ${m[1]} por ciento, ${m[2]} ${m[2] === "1" ? "vuelta" : "vueltas"}` : `energía virtual ${pct(t)}`
+            ? veSaid(t) ?? `energía virtual ${pct(t)}`
             : `combustible ${t}`,
         );
       }
@@ -390,8 +400,8 @@ export function describePitMenu(menu: PitMenuEntry[]): string[] {
   };
   const out: string[] = [];
   const ve = cur(PMC.virtualEnergy);
-  const m = ve.match(/^(\d+)%\s*(\d+)/);
-  if (m) out.push(`energía virtual al ${m[1]} por ciento, ${m[2]} vueltas`);
+  const veText = ve ? veSaid(ve) : null;
+  if (veText) out.push(veText);
   else if (cur(PMC.fuel)) out.push(`combustible ${cur(PMC.fuel)}`);
 
   const wheels = [PMC.tireFL, PMC.tireFR, PMC.tireRL, PMC.tireRR].map(cur);

@@ -52,3 +52,10 @@ training/intents/data/
 training/intents/data2/
 training/intents/data3/
 training/intents/data3s/
+VocesMDTQwen/ApexPit/
+VocesMDTQwen/*/.apexpit/
+VocesMDTQwen/apexpit_server.log
+
+# Voz «Rendimiento»: el modelo y las voces se instalan en %APPDATA%\MDT-HUD\VozRendimiento (más de 100 MB)
+VozRendimiento/*.onnx
+VozRendimiento/voces/

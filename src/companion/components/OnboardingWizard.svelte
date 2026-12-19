@@ -246,7 +246,7 @@
         {:else if step === 5}
           <h3 class="font-display text-lg font-black text-white">¿Cuánto quieres que hable la radio?</h3>
           <p class="mt-1 text-xs text-white/60">
-            Vale para el spotter y el ingeniero. Lo que le preguntas siempre te lo contesta. También por voz: «silencio», «habla
+            Vale para todo lo que dice el ingeniero, avisos de pista incluidos. Lo que le preguntas siempre te lo contesta. También por voz: «silencio», «habla
             menos», «habla más».
           </p>
           <div class="mt-4 grid grid-cols-2 gap-2.5">

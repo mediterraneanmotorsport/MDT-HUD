@@ -26,7 +26,7 @@
     color: string;
   }
 
-  const state = $derived.by(() => {
+  const view = $derived.by(() => {
     const snap = live.snap;
     const p = snap?.player;
     if (!snap || !p) return { blips: [] as Blip[], leftAlert: 0, rightAlert: 0 };
@@ -92,7 +92,7 @@
     return { blips, leftAlert, rightAlert };
   });
 
-  const visible = $derived(edit || !autoHide || state.blips.length > 0);
+  const visible = $derived(edit || !autoHide || view.blips.length > 0);
   const SIZE = 168;
   const HALF = SIZE / 2;
   const pxPerMeter = $derived((HALF - 18) / range);
@@ -103,7 +103,7 @@
   let latestTargetBlips: Blip[] = [];
 
   $effect(() => {
-    latestTargetBlips = state.blips;
+    latestTargetBlips = view.blips;
     const activeIds = new Set<number>();
     for (const b of latestTargetBlips) {
       activeIds.add(b.id);
@@ -125,31 +125,40 @@
   });
 
   $effect(() => {
-    if (!visible || state.blips.length === 0 || typeof window === "undefined") return;
+    if (!visible || view.blips.length === 0 || typeof window === "undefined") return;
     let rafId = 0;
     let lastTime = performance.now();
 
     const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      // At most ~60 repaints a second: the overlay sits over the game, and every repaint of it
+      // costs GPU time LMU needs (at 165 Hz it redrew the radar 165 times a second).
+      if (now - lastTime < 15) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       // Fast critically-damped exponential smoothing (~38ms time constant): silky at 60-144fps with minimal latency
       const alpha = 1 - Math.exp(-26 * dt);
       const next: Blip[] = [];
+      let moved = latestTargetBlips.length !== smoothBlips.length;
 
       for (const target of latestTargetBlips) {
         let cur = smoothedMap.get(target.id);
         if (!cur) {
           cur = { ...target };
           smoothedMap.set(target.id, cur);
+          moved = true;
         } else {
-          cur.lat += (target.lat - cur.lat) * alpha;
-          cur.lon += (target.lon - cur.lon) * alpha;
+          const dLat = (target.lat - cur.lat) * alpha;
+          const dLon = (target.lon - cur.lon) * alpha;
+          cur.lat += dLat;
+          cur.lon += dLon;
+          if (Math.abs(dLat) > 0.005 || Math.abs(dLon) > 0.005 || cur.color !== target.color) moved = true;
           cur.color = target.color;
         }
         next.push({ id: cur.id, lat: cur.lat, lon: cur.lon, color: cur.color });
       }
-      smoothBlips = next;
-      rafId = requestAnimationFrame(tick);
+      // Dots already at their place (under 5 mm a step): no new state, no repaint.
+      if (moved) smoothBlips = next;
     };
 
     rafId = requestAnimationFrame(tick);
@@ -178,7 +187,7 @@
         {/if}
         <!-- side alert blade stacks -->
         {#each [-1, 1] as side}
-          {@const lvl = side < 0 ? state.leftAlert : state.rightAlert}
+          {@const lvl = side < 0 ? view.leftAlert : view.rightAlert}
           {#each { length: 5 } as _, k}
             <rect x={side * (HALF - 12) - 3} y={-30 + k * 13} width="6" height="10" transform="skewY({side * -20})" fill={lvl > 0 && k >= 2 - lvl && k <= 2 + lvl ? alertCol(lvl, "#ffb300", "#ff3b30") : "rgb(255 255 255 / 0.08)"} />
           {/each}
@@ -214,7 +223,7 @@
           </g>
         {/if}
         {#each [-1, 1] as side}
-          {@const lvl = side < 0 ? state.leftAlert : state.rightAlert}
+          {@const lvl = side < 0 ? view.leftAlert : view.rightAlert}
           {#if lvl > 0}
             <path d={side < 0 ? "M -54 -42 A 68 68 0 0 0 -54 42" : "M 54 -42 A 68 68 0 0 1 54 42"} fill="none" stroke={lvl === 2 ? "#e879f9" : "#a855f7"} stroke-width={lvl === 2 ? 5 : 3} stroke-dasharray="6 3" style:filter="drop-shadow(0 0 5px {lvl === 2 ? '#e879f9' : '#a855f7'})" />
           {/if}
@@ -238,7 +247,7 @@
           <circle cx="0" cy="0" r={(HALF - 8) * 0.5} fill="none" stroke="rgb(255 255 255 / 0.06)" stroke-width="1" />
         {/if}
         {#each [-1, 1] as side}
-          {@const lvl = side < 0 ? state.leftAlert : state.rightAlert}
+          {@const lvl = side < 0 ? view.leftAlert : view.rightAlert}
           {#if lvl > 0}
             <ellipse cx={side * (HALF - 14)} cy="0" rx="22" ry="50" fill="url(#aura-l)" style:color={lvl === 2 ? "#f472b6" : "#fbbf24"} />
           {/if}
@@ -261,26 +270,26 @@
       {/if}
 
       <!-- Left proximity arc -->
-      {#if state.leftAlert > 0}
+      {#if view.leftAlert > 0}
         <path
           d="M -54 -42 A 68 68 0 0 0 -54 42"
           fill="none"
-          stroke={state.leftAlert === 2 ? "#ff4646" : "#f5a524"}
-          stroke-width={state.leftAlert === 2 ? "6" : "4"}
+          stroke={view.leftAlert === 2 ? "#ff4646" : "#f5a524"}
+          stroke-width={view.leftAlert === 2 ? "6" : "4"}
           stroke-linecap="round"
-          class={[animate && state.leftAlert === 2 && "mdt-anim-radar-arc-danger"]}
+          class={[animate && view.leftAlert === 2 && "mdt-anim-radar-arc-danger"]}
         />
       {/if}
 
       <!-- Right proximity arc -->
-      {#if state.rightAlert > 0}
+      {#if view.rightAlert > 0}
         <path
           d="M 54 -42 A 68 68 0 0 1 54 42"
           fill="none"
-          stroke={state.rightAlert === 2 ? "#ff4646" : "#f5a524"}
-          stroke-width={state.rightAlert === 2 ? "6" : "4"}
+          stroke={view.rightAlert === 2 ? "#ff4646" : "#f5a524"}
+          stroke-width={view.rightAlert === 2 ? "6" : "4"}
           stroke-linecap="round"
-          class={[animate && state.rightAlert === 2 && "mdt-anim-radar-arc-danger"]}
+          class={[animate && view.rightAlert === 2 && "mdt-anim-radar-arc-danger"]}
         />
       {/if}
 

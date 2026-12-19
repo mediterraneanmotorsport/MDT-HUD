@@ -97,8 +97,8 @@
   );
 
   const modelShort = $derived(
-    nrCfg?.model === "CC_SMALL_FP8_EXPERIMENTAL"
-      ? "SMALL-EXP"
+    nrCfg?.model === "CC_SMALL_FP8_OPTIMIZED"
+      ? "SMALL-OPT"
       : nrCfg?.model === "CC_SILVER_AARDWOLD_OPTIMIZED"
         ? "AARD-OPT"
         : nrCfg?.model === "CC_SILVER_AARDWOLD"

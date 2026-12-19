@@ -41,7 +41,7 @@
   const HUD: BindDef[] = [
     { id: "toggleOverlay", title: "👁️ Mostrar / ocultar el HUD", desc: "Quita o recupera todo el overlay de golpe (p. ej. para una repetición o una foto)." },
     { id: "nextProfile", title: "🔁 Cambiar perfil de HUD", desc: "Pasa al siguiente perfil guardado (Competición, Broadcast, Lluvia…)." },
-    { id: "toggleSpotter", title: "🔇 Silenciar / activar el spotter", desc: "Corta o vuelve a activar todas las voces de radio." },
+    { id: "toggleSpotter", title: "🔇 Silenciar / activar los avisos de pista", desc: "Corta o vuelve a activar los avisos de pista del ingeniero." },
     { id: "toggleFx", title: "🎥 FX onboard ON / OFF", desc: "Enciende o apaga el filtro visual del motor FX para comparar al instante." },
     { id: "markLapNote", title: "📌 Marcar momento", desc: "Guarda la hora exacta (un incidente, una curva rara) para buscarlo luego en la telemetría." },
   ];
@@ -49,7 +49,7 @@
   const SHORTCUTS: { key: keyof typeof DEFAULT_SHORTCUTS; title: string; desc: string }[] = [
     { key: "toggleOverlay", title: "Mostrar / ocultar el HUD", desc: "Lo mismo que el botón del volante de arriba." },
     { key: "editMode", title: "Modo edición del HUD", desc: "Permite arrastrar y redimensionar los widgets sobre el juego. Vuelve a pulsar para fijarlos." },
-    { key: "toggleSpotter", title: "Silenciar / activar el spotter", desc: "Corta o recupera las voces de radio." },
+    { key: "toggleSpotter", title: "Silenciar / activar los avisos de pista", desc: "Corta o recupera los avisos de pista del ingeniero." },
     { key: "nextProfile", title: "Cambiar perfil de HUD", desc: "Pasa al siguiente perfil guardado." },
     { key: "toggleBroadcast", title: "Modo broadcast", desc: "Cambia al perfil de broadcast y mantiene el HUD para OBS / streaming." },
     { key: "resetFocus", title: "Volver a mi coche", desc: "Devuelve el HUD a tu coche si estabas mirando los datos de un rival." },
@@ -252,7 +252,7 @@
           <div class="min-w-0">
             <div class="text-xs font-bold text-fg">🛡️ Modo HUD limpio</div>
             <div class="mt-0.5 text-[11px] leading-snug text-muted">
-              Deja solo lo esencial (radar, marcha, banderas y spotter); vuelve a pulsar para recuperarlo todo. Funciona también con LMU
+              Deja solo lo esencial (radar, marcha, banderas y radio); vuelve a pulsar para recuperarlo todo. Funciona también con LMU
               delante.
             </div>
           </div>

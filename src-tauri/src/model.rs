@@ -270,8 +270,8 @@ pub struct Wheel {
     // Haptics only (haptics.rs), not sent to the UI.
     #[serde(skip)]
     pub susp_deflection: f64,
-    /// Contact patch slide along / across the tyre, m/s (lock-up, wheelspin, slides).
-    #[serde(skip)]
+    /// Contact patch slide along / across the tyre, m/s (lock-up, wheelspin, slides). Sent to the
+    /// UI too: the setup advisor counts lock-ups and wheelspin with it (src/lib/setupAdvisor.ts).
     pub long_patch_vel: f64,
     #[serde(skip)]
     pub lat_patch_vel: f64,

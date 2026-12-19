@@ -3,6 +3,7 @@
 // ~0.3-0.5 s instead of after the whole phrase.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { startLeadSeconds, updateGenRate } from "./streamBuffer";
 
 type StreamEvent = { event: "start"; sampleRate: number } | { event: "pcm"; data: string } | { event: "end" };
 
@@ -24,6 +25,19 @@ const FIRST_AUDIO_TIMEOUT_MS = 15000;
 /** A phrase is never waited for longer than this, even if pieces keep trickling in. */
 const WHOLE_PHRASE_TIMEOUT_MS = 45000;
 
+/**
+ * How fast the server makes audio while you drive (seconds of audio per second of waiting), learnt
+ * from every streamed phrase. With the game on the GPU it is often below 1: playing from the first
+ * piece would run out of audio halfway and cut the phrase.
+ */
+let genRate = 0.9;
+/** Spoken Spanish on the radio: about 12 characters per second. */
+const CHARS_PER_SECOND = 12;
+
+export function learnedGenRate(): number {
+  return genRate;
+}
+
 /** One phrase arriving piece by piece. Pieces are kept, so a late listener can replay them. */
 export class QwenAudioStream {
   readonly id = nextStreamId++;
@@ -35,8 +49,18 @@ export class QwenAudioStream {
   /** Resolves when the whole phrase has arrived; rejects on failure. */
   readonly done: Promise<void>;
   private listeners = new Set<() => void>();
+  /** Expected length of the phrase (from its text), to know how much to hold before playing. */
+  readonly estSeconds: number;
+  private firstAt = 0;
+  private lastAt = 0;
+
+  /** Seconds of audio received so far. */
+  bufferedSeconds(): number {
+    return this.pieces.reduce((a, p) => a + p.length, 0) / this.sampleRate;
+  }
 
   constructor(args: { text: string; profile: string; endpoint: string; language: string }) {
+    this.estSeconds = args.text.trim().length / CHARS_PER_SECOND + 0.3;
     let gotFirst!: () => void;
     let failFirst!: (e: unknown) => void;
     this.firstAudio = new Promise<void>((res, rej) => {
@@ -53,6 +77,9 @@ export class QwenAudioStream {
       } else if (m.event === "pcm") {
         const piece = decodePcm16(m.data);
         if (piece.length === 0) return;
+        const now = performance.now();
+        if (this.pieces.length === 0) this.firstAt = now;
+        this.lastAt = now;
         this.pieces.push(piece);
         gotFirst();
         this.notify();
@@ -64,7 +91,7 @@ export class QwenAudioStream {
     // Never wait forever: a stuck server must not leave the radio (and the talk button) hanging.
     const firstTimer = setTimeout(() => {
       if (this.pieces.length === 0) {
-        failFirst(new Error("Qwen3-TTS no respondió a tiempo."));
+        failFirst(new Error("ApexPit no respondió a tiempo."));
         this.cancel();
       }
     }, FIRST_AUDIO_TIMEOUT_MS);
@@ -84,7 +111,14 @@ export class QwenAudioStream {
       .then(
         () => {
           this.finished = true;
-          if (this.pieces.length === 0) failFirst(new Error("Qwen3-TTS no devolvió audio."));
+          if (this.pieces.length === 0) failFirst(new Error("ApexPit no devolvió audio."));
+          // Learn the speed from whole phrases: audio after the first piece / time it took to arrive.
+          if (!this.cancelled && this.pieces.length > 1) {
+            const total = this.bufferedSeconds();
+            const after = total - this.pieces[0].length / this.sampleRate;
+            const took = (this.lastAt - this.firstAt) / 1000;
+            if (total > 1.2 && took > 0.2) genRate = updateGenRate(genRate, after / took);
+          }
           this.notify();
         },
         (e) => {
@@ -182,6 +216,9 @@ export class PcmStreamPlayer {
       this.settle = resolve;
       let next = this.ctx.currentTime + 0.06;
       let scheduled = 0;
+      // Hold the start until enough audio is in (or the phrase is complete): no gaps halfway.
+      const lead = startLeadSeconds(stream.estSeconds, genRate);
+      let started = false;
       const maybeDone = () => {
         if (!this.stopped && stream.finished && scheduled === stream.pieces.length && this.sources.size === 0) {
           this.unsubscribe?.();
@@ -191,6 +228,11 @@ export class PcmStreamPlayer {
       };
       const pump = () => {
         if (this.stopped) return;
+        if (!started) {
+          if (!stream.finished && stream.bufferedSeconds() < lead) return;
+          started = true;
+          next = this.ctx.currentTime + 0.06;
+        }
         while (scheduled < stream.pieces.length) {
           const piece = stream.pieces[scheduled++];
           const buffer = this.ctx.createBuffer(1, piece.length, stream.sampleRate);

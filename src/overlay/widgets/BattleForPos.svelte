@@ -2,7 +2,7 @@
   import { scale } from "svelte/transition";
   import { api } from "../../lib/api";
   import { BATTLE_SOUNDS, type Units } from "../../lib/config.svelte";
-  import { classColor, gap, shortName, speed, speedUnit } from "../../lib/format";
+  import { classColor, shortName, speed, speedUnit } from "../../lib/format";
   import { live as globalLive, useLive } from "../../lib/live.svelte";
   import type { Vehicle } from "../../lib/types";
 
@@ -60,6 +60,11 @@
     control: 0,
     number: "38",
     tyreCompounds: ["Hard", "Hard", "Hard", "Hard"],
+    penalties: [],
+    model: "",
+    tyreWear: null,
+    tyreLaps: 0,
+    virtualEnergy: null,
   };
 
   const demoChaser: Vehicle = {
@@ -102,6 +107,11 @@
     control: 0,
     number: "51",
     tyreCompounds: ["Medium", "Medium", "Medium", "Medium"],
+    penalties: [],
+    model: "",
+    tyreWear: null,
+    tyreLaps: 0,
+    virtualEnergy: null,
   };
 
   // Find active battle in live telemetry

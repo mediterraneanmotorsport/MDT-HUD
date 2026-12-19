@@ -333,6 +333,64 @@ export function detectFasterClassTrain(snap: Snapshot | null | undefined, me?: V
   };
 }
 
+export interface SlowerClassAhead {
+  /** "un GT3", "dos LMP3"… ready to say. */
+  classLabel: string;
+  count: number;
+  etaSec: number;
+  nearestDistM: number;
+  /** The nearest car, so the same one is not announced again. */
+  id: number;
+}
+
+const SLOW_CLASS_NAME: Record<number, string> = { 1: "GT3", 1.5: "LMP3", 2: "LMP2" };
+const COUNT_WORD = ["", "un", "dos", "tres", "cuatro"];
+
+/**
+ * A slower-class car ahead on the road (the relative, not the classification) that the driver
+ * will reach within `maxEtaSec`: a Hypercar catching an LMP2 or GT3, an LMP2 catching an LMP3 or
+ * GT3… Cars of that class within 150 m of the nearest one are counted with it ("dos GT3").
+ * Any session except LMU's private qualifying (rivals are ghosts there); null in the pits.
+ */
+export function detectSlowerClassAhead(
+  snap: Snapshot | null | undefined,
+  me?: Vehicle | null,
+  maxEtaSec = 6,
+): SlowerClassAhead | null {
+  if (!snap?.player || !me || snap.player.inPits || isPrivateQualifying(snap)) return null;
+  const myRank = classRank(me.class);
+  if (myRank <= 1) return null; // a GT3 has no slower class to catch
+  const trackLen = snap.session?.trackLength ?? 0;
+  if (trackLen < 500) return null;
+  const mySpeed = snap.player.speed;
+  if (mySpeed < 20) return null;
+
+  const ahead: { v: Vehicle; dist: number; eta: number; rank: number }[] = [];
+  for (const v of snap.vehicles) {
+    if (v.isPlayer || v.inPits) continue;
+    const r = classRank(v.class);
+    if (r <= 0 || r >= myRank) continue;
+    const dist = (v.lapDist - me.lapDist + trackLen) % trackLen;
+    if (dist < 25 || dist > 450) continue;
+    const closing = mySpeed - v.speed;
+    if (closing < 2) continue; // not catching it (or it is on a straight and pulling away)
+    ahead.push({ v, dist, eta: dist / closing, rank: r });
+  }
+  if (ahead.length === 0) return null;
+  ahead.sort((a, b) => a.dist - b.dist);
+  const nearest = ahead[0];
+  if (nearest.eta > maxEtaSec) return null;
+  const group = ahead.filter((a) => a.rank === nearest.rank && a.dist - nearest.dist <= 150).length;
+  const name = SLOW_CLASS_NAME[nearest.rank] ?? (nearest.v.class || "coche lento");
+  return {
+    classLabel: `${COUNT_WORD[group] ?? String(group)} ${name}`,
+    count: group,
+    etaSec: Math.max(1, Math.round(nearest.eta)),
+    nearestDistM: Math.round(nearest.dist),
+    id: nearest.v.id,
+  };
+}
+
 export interface TyreWearBalanceAdvice {
   axle: "delantero" | "trasero";
   frontPct: number;
@@ -448,3 +506,48 @@ export function selectAutoFxCondition(snap: Snapshot | null | undefined): FxCond
 
 
 
+
+/**
+ * Track limits margin of the player, in LMU warning points: how many they have, how many give a
+ * penalty, and how many are left. Null when the session has no track limits penalty.
+ */
+export function trackLimitsMargin(p: {
+  trackLimitsSteps: number;
+  trackLimitsStepsPerPenalty: number;
+  trackLimitsStepsPerPoint: number;
+} | null | undefined): { have: number; max: number; left: number } | null {
+  if (!p || !(p.trackLimitsStepsPerPenalty > 0)) return null;
+  const per = p.trackLimitsStepsPerPoint > 0 ? p.trackLimitsStepsPerPoint : 1;
+  const have = Math.max(0, p.trackLimitsSteps) / per;
+  const max = p.trackLimitsStepsPerPenalty / per;
+  return { have, max, left: Math.max(0, max - have) };
+}
+
+/** True when one more warning point gives the penalty (the only time to say "one more and…"). */
+export function isLastTrackLimitsWarning(margin: { left: number } | null): boolean {
+  return margin != null && margin.left <= 1.001;
+}
+
+/**
+ * What the engineer says when LMU gives a track limits warning: the real margin, never "one more
+ * and they penalise us" while there are several left.
+ */
+export function trackLimitsWarningPhrase(margin: { have: number; max: number; left: number } | null, random: () => number = Math.random): string {
+  const pick = (xs: string[]) => xs[Math.min(xs.length - 1, Math.floor(random() * xs.length))];
+  if (!margin) return pick(["Aviso de límites de pista. Mete el coche dentro.", "Te han avisado por límites de pista, cuidado."]);
+  if (isLastTrackLimitsWarning(margin)) {
+    return pick([
+      "Último aviso de límites de pista. El siguiente es sanción.",
+      "Aviso de límites. Uno más y nos sancionan.",
+      "Cuidado, estás al límite de avisos. Nada de pisar fuera.",
+    ]);
+  }
+  const n = Math.floor(margin.left);
+  if (n <= 1) return pick(["Aviso de límites de pista. Te queda margen para uno más, no lo gastes.", "Otro aviso de límites. Queda poco margen, cuidado."]);
+  const nEs = ["", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez"][n] ?? String(n);
+  return pick([
+    `Aviso de límites de pista. Te quedan ${nEs} antes de la sanción.`,
+    `Límites de pista, aviso. Margen para ${nEs} más, pero no te acostumbres.`,
+    `Te avisan por límites de pista. Quedan ${nEs}, mete el coche dentro.`,
+  ]);
+}

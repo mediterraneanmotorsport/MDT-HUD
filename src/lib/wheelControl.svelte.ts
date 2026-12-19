@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { api, isNativeTauri } from "./api";
 import { aiEngineer } from "./aiEngineer.svelte";
+import { radio } from "./radioPolicy.svelte";
 import { applyCompleteOverlayTheme, config, cycleNextProfile, DEFAULT_ONBOARD_FX, saveConfig, type PresetThemeId } from "./config.svelte";
 import { electronics } from "./electronics.svelte";
 import { fuelPage } from "./fuelPage.svelte";
@@ -625,9 +626,8 @@ class WheelController {
         void api.getStatus().then((st) => api.setOverlayVisible(!st.overlayVisible)).catch(() => {});
         toasts.push("Overlay alternado desde volante", { kind: "info", durationMs: 2000 });
       } else if (action === "toggleSpotter") {
-        config.value.spotter.enabled = !config.value.spotter.enabled;
-        saveConfig();
-        toasts.push(config.value.spotter.enabled ? "🎙️ Spotter activado" : "🔇 Spotter silenciado", { kind: "info", durationMs: 2200 });
+        const muted = radio.toggleSilence();
+        toasts.push(muted ? "🔇 Radio en silencio (solo coches al lado)" : "🎙️ Radio activa de nuevo", { kind: "info", durationMs: 2200 });
       } else if (action === "nextProfile") {
         cycleNextProfile();
         const activeName = config.value.profiles[config.value.activeProfile]?.name ?? "Perfil";
@@ -858,7 +858,9 @@ class WheelController {
             }
           }
         }
-        if (!isOverlayWindow) {
+        // Assign only on change: a new array every 50 ms re-ran everything that reads the list.
+        const prev = this.connectedGamepads;
+        if (!isOverlayWindow && (names.length !== prev.length || names.some((n, i) => n !== prev[i]))) {
           this.connectedGamepads = names;
         }
       };
@@ -868,7 +870,7 @@ class WheelController {
     if (!isClientView) {
       setInterval(async () => {
         try {
-          const res = await fetch(`${MOBILE_SERVER_BASE}/__mobile_state`, { cache: "no-store" });
+          const res = await fetch(`${MOBILE_SERVER_BASE}/__mobile_state?lite=1`, { cache: "no-store" });
           if (!res.ok) return;
           const data = await res.json();
           if (typeof data.configSeq === "number" && data.configSeq > this.lastKnownConfigSeq) {

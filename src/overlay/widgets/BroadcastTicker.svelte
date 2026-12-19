@@ -8,12 +8,11 @@
 
   const live = useLive();
 
-  let { opts, units, edit }: { opts: Record<string, any>; units: Units; edit: boolean } = $props();
+  // units and edit come with every widget; the ticker does not use them.
+  let { opts }: { opts: Record<string, any>; units: Units; edit: boolean } = $props();
 
-  const showFastestLaps = $derived(opts.showFastestLaps ?? true);
   const showSessionStatus = $derived(opts.showSessionStatus ?? true);
   const showIntervals = $derived(opts.showIntervals ?? true);
-  const showTeammates = $derived(opts.showTeammates ?? true);
   const cycleSeconds = $derived(Math.max(3, Math.min(15, Number(opts.speed ?? 5))));
 
   let pageIndex = $state(0);

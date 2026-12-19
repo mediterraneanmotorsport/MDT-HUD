@@ -26,6 +26,11 @@ export interface SpotterEventContext {
   needsSave?: boolean;
   /** True when the current car uses Virtual Energy (Hypercar/LMGT3). */
   hasVe?: boolean;
+  /**
+   * Called when the call finally gets the radio (it may have waited): the data as it is now, or
+   * null if it is no longer true (the rival dropped back, the traffic went by). Then it is not said.
+   */
+  recheck?: () => SpotterEventContext | null;
 }
 
 export const EDITABLE_SPOTTER_EVENTS: { key: string; label: string; hint?: string }[] = [
@@ -66,11 +71,25 @@ export const EDITABLE_SPOTTER_EVENTS: { key: string; label: string; hint?: strin
   { key: "Salida Limpia Ganando", label: "Vuelta 1: Salida limpia ganando puestos", hint: "Variables: {gained}, {place}" },
   { key: "Salida Limpia Solida", label: "Vuelta 1: Salida limpia manteniendo puesto", hint: "Variables: {place}" },
   { key: "Salida Caotica", label: "Vuelta 1: Salida caótica o con pérdida", hint: "Variables: {lost}, {place}" },
+  { key: "Posicion Recuperada", label: "Ánimo: Posición recuperada (se la devuelves)", hint: "Variables: {place}" },
+  { key: "Animo Buen Ritmo", label: "Ánimo: Vuelta muy cerca de tu mejor tiempo" },
+  { key: "Animo Casi Mejor", label: "Ánimo: Casi mejoras (clasificación y libres)", hint: "Variables: {delta} (p. ej. «dos décimas»)" },
+  { key: "Animo Sigue Asi", label: "Ánimo: Vas bien (tras un rato sin hablar)" },
+  { key: "Ultima Vuelta", label: "Última vuelta" },
+  { key: "Practica Tiempo Restante", label: "Práctica: quedan 10 / 5 / 2 min", hint: "Variables: {mins}" },
+  { key: "Practica Fin", label: "Práctica: se acaba el tiempo" },
+  { key: "Qualy Salida", label: "Clasificación: sales de boxes" },
+  { key: "Qualy Vuelta Lanzada", label: "Clasificación: empieza la vuelta lanzada" },
+  { key: "Qualy Vuelta Buena", label: "Clasificación: vuelta rápida en marcha", hint: "Variables: {delta} (lo que mejoras, p. ej. «dos décimas»)" },
+  { key: "Qualy Tiempo Restante", label: "Clasificación: quedan 10 / 5 / 2 min", hint: "Variables: {mins}" },
+  { key: "Qualy Ultima Vuelta", label: "Clasificación: se acaba el reloj" },
+  { key: "Qualy Fin", label: "Clasificación: posición final", hint: "Variables: {place}" },
   { key: "Duelo Rueda a Rueda", label: "Batalla larga rueda a rueda", hint: "Variables: {driver}" },
   { key: "Batalla Ganada", label: "Batalla larga ganada (Adelantamiento trabajado)", hint: "Variables: {driver}, {place}" },
   { key: "Cambiar a Lluvia", label: "Estrategia lluvia: entrar a montar lluvia", hint: "Variables: {wet}" },
   { key: "Cambiar a Slicks", label: "Estrategia lluvia: entrar a montar slicks", hint: "Variables: {wet}" },
   { key: "Trafico Rapido Detras", label: "Tráfico multicategoría: prototipos doblando detrás", hint: "Variables: {count}, {classLabel}, {eta}" },
+  { key: "Trafico Lento Delante", label: "Tráfico lento delante (categoría que alcanzas)", hint: "Variable: {classLabel} (p. ej. «un GT3», «dos LMP3»)" },
   { key: "Degradacion Desequilibrada", label: "Coaching: desgaste desigual delantero vs trasero", hint: "Variables: {axle}, {advice}" },
   { key: "Ventana Parada", label: "Estrategia: pre-aviso de ventana de parada (2 vueltas)", hint: "Variables: {laps}, {reason}, {advice}" },
   { key: "Bandera a Cuadros Lider", label: "Bandera a cuadros para el líder (aún te falta cruzar meta)" },
@@ -98,6 +117,21 @@ const PHRASES: Record<string, PhraseBank> = {
       "Libre.",
       "Despejado por ambos lados.",
       "Pista libre, puedes cerrar.",
+    ],
+    "Libre Detras": [
+      "Libre, se queda detrás.",
+      "Bien, ya se ha colocado detrás. Puedes volver a tu trazada.",
+      "Libre, lo tienes detrás.",
+    ],
+    "Libre Adelantado": [
+      "Libre, ya lo has pasado.",
+      "Hecho, lo tienes detrás. Libre.",
+      "Libre, adelantamiento completado.",
+    ],
+    "Libre Te Pasa": [
+      "Libre, se ha ido delante.",
+      "Te ha pasado. Libre, ahora a por él.",
+      "Libre, sigue delante de ti.",
     ],
     "Salida a Pista": [
       "Radio check, te recibo alto y claro. Calienta gomas y frenos con progresividad.",
@@ -172,13 +206,16 @@ const PHRASES: Record<string, PhraseBank> = {
       "Récord absoluto en el sector {sector}, excelente ritmo.",
     ],
     "Mejor Vuelta": [
-      "Mejor vuelta personal, sigue constante.",
-      "Gran vuelta, nuevo mejor tiempo personal.",
+      "¡Eso es! Mejor vuelta.",
+      "¡Vueltón! Tu mejor tiempo.",
+      "Mejor vuelta personal. Así, así.",
+      "Ahí la tienes, tu mejor vuelta. Muy bien.",
     ],
     "Posicion Ganada": [
-      "Enhorabuena, gran adelantamiento, ya estás en P{place}. Consolida el hueco.",
-      "Muy bien ejecutado, posición ganada, eres P{place}. Buen trabajo.",
-      "Limpio y decidido, subes a P{place}. Ahora mantén ritmo y abre margen.",
+      "¡Eso es! Bien hecho, P{place}.",
+      "¡Dentro! Muy limpio, ya eres P{place}.",
+      "¡Muy bien! P{place}. Ahora abre hueco.",
+      "Qué bien lo has hecho. P{place}, a por el siguiente.",
     ],
     "Ganadas Incidente": [
       "Bien sorteado el lío de delante, ganas {gained} posiciones y subes a P{place}.",
@@ -278,28 +315,35 @@ const PHRASES: Record<string, PhraseBank> = {
       "{driver} te recorta {delta} por vuelta por detrás. Mantén la calma y prepara la defensa en {laps}.",
     ],
     "Animo Metronomo": [
-      "Ritmo de metrónomo, {laps} vueltas seguidas clavadas al mismo tiempo. Gran trabajo.",
-      "Consistencia impecable, {laps} vueltas en el mismo margen. Sigue exactamente así.",
+      "Qué constancia, {laps} vueltas clavadas. Me encanta.",
+      "Pareces un reloj. {laps} vueltas casi idénticas, muy bien.",
+      "Tiempos clavados vuelta tras vuelta. Así se gana una carrera.",
     ],
     "Animo Tras Error": [
-      "Cabeza fría, eso ya pasó. Queda mucha carrera, resetea y vuelve a tu ritmo.",
-      "Sin dramas, céntrate en la siguiente curva y reconstruye tu ritmo paso a paso.",
+      "Tranquilo, ya está. Respira y a lo nuestro.",
+      "No pasa nada, eso le pasa a cualquiera. Siguiente curva.",
+      "Olvídalo ya. Queda mucha carrera y tienes ritmo.",
+      "Ya pasó. Cabeza fría, que lo estás haciendo bien.",
     ],
     "Animo Defensa Exitosa": [
-      "Gran defensa frente a {driver}, ya has abierto hueco. Respira y marca tu ritmo.",
-      "Impecable aguantando a {driver}, lo has descolgado. Ahora gestiona con calma.",
+      "¡Bien defendido! {driver} ya se queda atrás.",
+      "Qué bien has aguantado a {driver}. Respira, ya tienes aire.",
+      "Defensa de libro. {driver} se descuelga.",
     ],
     "Animo Remontada": [
-      "Ya llevas {gained} posiciones ganadas hasta P{place}. Gran remontada, sigue empujando.",
-      "Muy buena progresión, {gained} puestos arriba y ya en P{place}. Mantén esta línea.",
+      "¡Vaya remontada! {gained} puestos ya, P{place}.",
+      "{gained} posiciones arriba, P{place}. Esto pinta muy bien.",
+      "Sigue así, que vas lanzado. Ya eres P{place}.",
     ],
     "Animo Tramo Final": [
-      "Recta final de carrera, máxima concentración ahora. Tienes ritmo de sobra, dalo todo.",
-      "Últimos minutos de carrera y estás en la pelea. Cabeza fría y ejecución perfecta.",
+      "Últimas vueltas. Lo estás haciendo muy bien, aguanta un poco más.",
+      "Ya casi está. Concentración y a cerrarlo.",
+      "Tramo final. Tú puedes, sin errores hasta la bandera.",
     ],
     "Animo Stint Limpio": [
-      "{laps} vueltas seguidas sin un solo fallo. Stint de libro, mantén el foco.",
-      "Conducción muy madura, {laps} vueltas limpias consecutivas. Excelente trabajo en pista.",
+      "{laps} vueltas sin un fallo. Qué tanda más buena.",
+      "Stint perfecto, {laps} vueltas limpias. Así da gusto.",
+      "Ni un error en {laps} vueltas. Sigue así.",
     ],
     "Salida Limpia Ganando": [
       "Gran primera vuelta, limpia y {gained} posiciones ganadas hasta P{place}. Enhorabuena, ahora asienta tu ritmo.",
@@ -344,6 +388,93 @@ const PHRASES: Record<string, PhraseBank> = {
     "Bandera a Cuadros Lider": [
       "Bandera a cuadros para el líder. Mantén la concentración y completa esta vuelta hasta meta.",
       "El líder ya ha terminado la carrera, aún te falta cruzar meta. Trae el coche limpio.",
+    ],
+    "Posicion Recuperada": [
+      "¡Se la has devuelto! P{place} otra vez.",
+      "¡Eso es! Recuperas el puesto, P{place}.",
+      "Muy bien, ya lo tienes otra vez detrás. P{place}.",
+      "¡Bien! Lo que era nuestro vuelve. P{place}.",
+    ],
+    "Animo Buen Ritmo": [
+      "Buena vuelta, muy cerca de tu mejor. Ese es el ritmo.",
+      "Muy buen tiempo. Sigue así.",
+      "Qué buena vuelta. Mantén eso.",
+      "Ese ritmo es muy bueno, sigue igual.",
+      "Bien, bien. Vuelta muy rápida.",
+    ],
+    "Animo Casi Mejor": [
+      "Casi, a {delta} de tu mejor. La siguiente sale.",
+      "Uf, por {delta}. Está ahí, vuelve a intentarlo.",
+      "Muy cerca, {delta}. Tienes la vuelta en las manos.",
+      "A {delta} de tu mejor. Ya casi, sigue apretando.",
+    ],
+    "Animo Sigue Asi": [
+      "Vas muy bien, sigue así.",
+      "Todo en orden por aquí. Gran trabajo.",
+      "Por aquí todo perfecto. Tú a lo tuyo.",
+      "Buen trabajo hasta ahora. Sigue con ese ritmo.",
+      "Te veo muy cómodo. Sigue así.",
+      "El coche va bien y tú mejor. Seguimos.",
+      "Muy bien todo. Aquí estamos si necesitas algo.",
+    ],
+    "Ultima Vuelta": [
+      "Última vuelta. Tráela a casa.",
+      "Última vuelta, dalo todo hasta la bandera.",
+      "Última. Limpia y sin riesgos hasta la bandera.",
+      "Última vuelta, vamos. Una más y en casa.",
+    ],
+    // Practice and qualifying
+    "Practica Tiempo Restante": [
+      "Quedan {mins} minutos de práctica. Luego viene la clasificación: tráeme el coche entero.",
+      "{mins} minutos para acabar la práctica. Nada de riesgos, que el coche llegue perfecto a la clasificación.",
+      "Quedan {mins} minutos. Ve pensando en la clasificación y cuida el coche, lo queremos entero.",
+      "Últimos {mins} minutos de práctica. Termina lo que estés probando y tráelo sano.",
+      "Quedan {mins} minutos de práctica. Estate preparado, que después toca clasificar.",
+    ],
+    "Practica Fin": [
+      "Se acabó la práctica. Tráelo con calma, que lo queremos perfecto para la clasificación.",
+      "Fin de la práctica, buen trabajo. Entra tranquilo y sin tocar nada.",
+      "Bandera en la práctica. Vuelve despacio, ahora a preparar la clasificación.",
+    ],
+    "Qualy Salida": [
+      "Vamos allá. Rápidos, pero estables. Calienta bien las gomas en la vuelta de salida.",
+      "Fuera de boxes. Tenemos que ser rápidos, pero estables. Tú puedes.",
+      "Coche en pista. Prepara bien la vuelta, sin prisas en la de salida.",
+      "Vamos, a por la vuelta. Rápido pero limpio, como tú sabes.",
+      "Sal con calma, gomas a temperatura y luego a por todas.",
+      "Venga, que esto es lo tuyo. Vuelta de salida tranquila y luego a fondo.",
+    ],
+    "Qualy Vuelta Lanzada": [
+      "Vuelta lanzada. A por ella.",
+      "Empieza la buena. Rápido, pero estable.",
+      "Vamos, esta es la vuelta. Limpia y con cabeza.",
+      "Lanzada. Confía en ti y empuja.",
+      "Allá vamos. Frena fuerte y sal limpio.",
+      "Esta cuenta. Vamos, que tienes ritmo.",
+    ],
+    "Qualy Vuelta Buena": [
+      "Lo estás haciendo fenomenal. Tráela a casa.",
+      "Vuelta buena, {delta} por debajo. Acábala, simplemente acábala.",
+      "Vas mejorando, {delta}. Sin riesgos, tráela.",
+      "Muy bien, vuelta rápida. Último sector limpio y ya está.",
+      "Fenomenal. Ahora solo tráela, nada de inventos.",
+      "Qué vuelta. Termínala tranquilo, ya la tienes.",
+    ],
+    "Qualy Tiempo Restante": [
+      "Quedan {mins} minutos de clasificación. Cabeza fría, cada vuelta cuenta.",
+      "{mins} minutos para el final de la clasificación. Rápido, pero limpio.",
+      "Quedan {mins} minutos. Busca tu hueco y prepara la vuelta.",
+      "{mins} minutos de clasificación. Confía en lo que has hecho, que hay vuelta.",
+    ],
+    "Qualy Ultima Vuelta": [
+      "Se acaba el reloj: esta es la última. Dalo todo.",
+      "Tiempo cumplido, la vuelta que llevas cuenta. ¡A por ella!",
+      "Última oportunidad. Vamos, que la tienes.",
+    ],
+    "Qualy Fin": [
+      "Fin de la clasificación: sales P{place} de tu clase. Buen trabajo.",
+      "Bandera. P{place} de tu clase en parrilla. Tráelo con calma.",
+      "Se acabó la clasificación. Sales P{place}. Ahora a por la carrera.",
     ],
   },
 
@@ -1048,12 +1179,73 @@ export function getStaticPhrasesForPersonality(
   return out;
 }
 
+/**
+ * Every fixed line (no placeholders) the spotter can say with this personality, with its event
+ * folder: the same pools pickSpotterPhrase draws from (the driver's own lines replace the built-in
+ * ones; built-in ones get the shared variety). Used to pre-generate a voice pack.
+ */
+export function getStaticSpotterLines(
+  personality: EngineerPersonality | undefined,
+  customPersonalities?: Record<string, { phrases: Record<string, string[]> }>,
+): { folder: string; text: string }[] {
+  const p = personality || "wec_pro";
+  const customBank = customPersonalities?.[p]?.phrases ?? {};
+  const builtInBank = p in PHRASES ? PHRASES[p] : undefined;
+  const folders = new Set([
+    ...Object.keys(PHRASES.wec_pro ?? {}),
+    ...Object.keys(builtInBank ?? {}),
+    ...Object.keys(customBank),
+    ...Object.keys(VARIETY),
+  ]);
+  const out: { folder: string; text: string }[] = [];
+  const seen = new Set<string>();
+  for (const folder of folders) {
+    const customPool = customBank[folder]?.filter((s) => s.trim().length > 0);
+    const custom = Boolean(customPool && customPool.length > 0);
+    const pool = (custom ? customPool : null) ?? builtInBank?.[folder] ?? PHRASES.wec_pro?.[folder] ?? [];
+    const merged = custom ? pool : [...pool, ...(VARIETY[folder] ?? [])];
+    for (const line of merged) {
+      for (const filled of expandFewValues(line.trim())) {
+        if (filled.includes("{")) continue;
+        const text = singularOne(filled);
+        if (text && !seen.has(text)) {
+          seen.add(text);
+          out.push({ folder, text });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Placeholders with only a few possible values, written out so those lines can be generated
+ * too: the sector (1-3) and the slower class ahead (as detectSlowerClassAhead says it).
+ */
+const FEW_VALUES: Record<string, string[]> = {
+  sector: ["1", "2", "3"],
+  classLabel: ["un", "dos", "tres"].flatMap((n) => ["GT3", "LMP3", "LMP2"].map((c) => `${n} ${c}`)),
+};
+
+function expandFewValues(line: string): string[] {
+  let out = [line];
+  for (const [key, values] of Object.entries(FEW_VALUES)) {
+    const token = `{${key}}`;
+    if (!line.includes(token)) continue;
+    out = out.flatMap((l) => values.map((v) => l.split(token).join(v)));
+  }
+  return out;
+}
+
 /** Events where reaction time is critical (<0.4s) — never delay them by inserting the driver's name. */
 const SKIP_NAME_INJECTION_EVENTS = new Set([
   "Coche Izquierda",
   "Coche Derecha",
   "Tres en Paralelo",
   "Libre",
+  "Libre Detras",
+  "Libre Adelantado",
+  "Libre Te Pasa",
   "Limitador Pit",
 ]);
 
@@ -1122,6 +1314,31 @@ const NAMED_EVENT_VARIANTS: Partial<Record<string, string[]>> = {
   ],
   "Animo Stint Limpio": [
     "{laps} vueltas seguidas sin un fallo, {name}. Stint de libro, mantén el foco.",
+  ],
+  "Posicion Recuperada": [
+    "¡Se la has devuelto, {name}! P{place} otra vez.",
+  ],
+  "Animo Sigue Asi": [
+    "Vas muy bien, {name}. Sigue así.",
+    "{name}, todo en orden por aquí. Gran trabajo.",
+  ],
+  "Animo Buen Ritmo": [
+    "Buena vuelta, {name}. Ese es el ritmo.",
+  ],
+  "Animo Casi Mejor": [
+    "Casi, {name}, a {delta}. La siguiente sale.",
+  ],
+  "Qualy Salida": [
+    "Vamos allá, {name}. Rápidos, pero estables.",
+  ],
+  "Qualy Vuelta Lanzada": [
+    "Vuelta lanzada, {name}. A por ella.",
+  ],
+  "Qualy Vuelta Buena": [
+    "Lo estás haciendo fenomenal, {name}. Tráela a casa.",
+  ],
+  "Qualy Fin": [
+    "Buen trabajo, {name}. Sales P{place} de tu clase.",
   ],
 };
 

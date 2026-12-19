@@ -1,6 +1,7 @@
 import { config, DEFAULT_SOUND_FX, type ShiftBeepStyle } from "./config.svelte";
 import { StartCountdown } from "./startCountdown";
 import type { Snapshot } from "./types";
+import { isHybrid } from "./hybrid";
 
 export type SoundFxTestKind =
   | "shiftBeep"
@@ -273,7 +274,7 @@ class SoundFxEngine {
       this.prevBlue = me?.flag === 6;
       this.prevPenCount = me?.numPenalties ?? 0;
       this.prevInvalid = p.lapInvalidated;
-      this.prevBatteryFull = p.electricMotorState > 0 && p.battery >= 0.98;
+      this.prevBatteryFull = isHybrid(p) && p.battery >= 0.98;
       this.lastLiftActive = false;
       return;
     }
@@ -387,11 +388,11 @@ class SoundFxEngine {
     this.prevInvalid = p.lapInvalidated;
 
     // 10. Hybrid ERS Electric Whine
-    const ersActive = cfg.ersWhine && (p.electricMotorState === 2 || p.electricMotorState === 3) && speedKmh > 20;
+    const ersActive = cfg.ersWhine && isHybrid(p) && (p.electricMotorState === 2 || p.electricMotorState === 3) && speedKmh > 20;
     this.updateErsWhine(ersActive, p.electricMotorState === 3, speedKmh);
 
     // 11. Battery 100% Full Chime
-    const batFull = p.electricMotorState > 0 && p.battery >= 0.98;
+    const batFull = isHybrid(p) && p.battery >= 0.98;
     if (cfg.batteryFullChime && batFull && !this.prevBatteryFull) {
       this.playBatteryFull();
     }

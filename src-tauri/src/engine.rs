@@ -21,6 +21,8 @@ use crate::AppState;
 pub struct Shared {
     pub latest: RwLock<Snapshot>,
     pub damage: RwLock<Option<crate::damage::Reading>>,
+    /// Flags read from LMU's REST API (rest_flags.rs), combined with the shared memory's.
+    pub rest_flags: RwLock<Option<crate::rest_flags::Reading>>,
     pub demo: AtomicBool,
     /// Max snapshot events per second sent to the windows.
     pub emit_hz: AtomicU32,
@@ -42,6 +44,7 @@ impl Shared {
         Self {
             latest: RwLock::new(Snapshot::default()),
             damage: RwLock::new(None),
+            rest_flags: RwLock::new(None),
             demo: AtomicBool::new(false),
             emit_hz: AtomicU32::new(30),
             reload_reference: AtomicBool::new(false),
@@ -68,6 +71,7 @@ struct LapRecorded {
 
 pub fn spawn(app: AppHandle, shared: Arc<Shared>, db: Arc<Db>) {
     crate::damage::spawn(shared.clone());
+    crate::rest_flags::spawn(shared.clone());
     let (tx, rx) = mpsc::channel::<NewLap>();
     {
         let app = app.clone();
@@ -248,6 +252,11 @@ fn run_loop(app: AppHandle, shared: Arc<Shared>, mut recorder: Recorder) {
 
         frame += 1;
         if let Ok(reading) = shared.damage.read() {
+            if let Some(reading) = reading.as_ref() {
+                reading.apply(&mut snap);
+            }
+        }
+        if let Ok(reading) = shared.rest_flags.read() {
             if let Some(reading) = reading.as_ref() {
                 reading.apply(&mut snap);
             }

@@ -1,0 +1,184 @@
+{
+  "UUID": "com.mdt.hud",
+  "Name": "MDT HUD",
+  "Version": "1.4.0.0",
+  "Author": "Mediterranean Motorsport",
+  "Description": "Datos en vivo de MDT HUD, panel automático con pestañas (carrera, boxes, gomas, coche), luces de RPM, banderas, semáforo, el ingeniero por radio, el menú de boxes y la electrónica del coche.",
+  "Icon": "imgs/logo/key",
+  "Category": "MDT HUD",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "plugin.mjs",
+  "Nodejs": {
+    "Version": "24",
+    "Debug": "disabled"
+  },
+  "PropertyInspectorPath": "pi.html",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "6.9"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.mdt.hud.abrir",
+      "Name": "Abrir MDT",
+      "Tooltip": "Ponla en tu perfil de siempre: al pulsarla entras en el panel MDT; dentro, VOLVER te devuelve aquí. Se ilumina con las banderas.",
+      "Icon": "imgs/act-abrir",
+      "States": [
+        {
+          "Image": "imgs/logo/key",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.auto",
+      "Name": "Panel automático",
+      "Tooltip": "Va en el perfil «MDT HUD» (en las 15 teclas): abajo VOLVER y las pestañas Carrera, Boxes, Gomas y Coche; arriba la página, que cambia sola según el momento.",
+      "Icon": "imgs/act-auto",
+      "States": [
+        {
+          "Image": "imgs/logo/key",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.dato",
+      "Name": "Dato en vivo",
+      "Tooltip": "Combustible, distancias, delta, temperaturas… en directo desde MDT.",
+      "Icon": "imgs/act-dato",
+      "States": [
+        {
+          "Image": "imgs/key-dato",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.hablar",
+      "Name": "Hablar con el ingeniero",
+      "Tooltip": "Mantén pulsado para hablar por radio con el ingeniero.",
+      "Icon": "imgs/act-hablar",
+      "States": [
+        {
+          "Image": "imgs/key-hablar",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.pregunta",
+      "Name": "Pregunta al ingeniero",
+      "Tooltip": "Una pregunta de un toque: el ingeniero contesta por radio con los datos reales.",
+      "Icon": "imgs/act-pregunta",
+      "States": [
+        {
+          "Image": "imgs/key-pregunta",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.sensacion",
+      "Name": "Cómo noto el coche",
+      "Tooltip": "Dile al ingeniero lo que notas (subviraje, sobreviraje…) y te dice qué cambiar del setup.",
+      "Icon": "imgs/act-sensacion",
+      "States": [
+        {
+          "Image": "imgs/key-sensacion",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.parada",
+      "Name": "Ajuste de parada",
+      "Tooltip": "Cambia una fila del menú de boxes de LMU (combustible, energía, neumáticos…) y muestra su valor.",
+      "Icon": "imgs/act-parada",
+      "States": [
+        {
+          "Image": "imgs/key-parada",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.electronica",
+      "Name": "Electrónica",
+      "Tooltip": "Sube o baja TC, ABS, mapa motor o reparto de frenada, con el valor actual en la tecla.",
+      "Icon": "imgs/act-electronica",
+      "States": [
+        {
+          "Image": "imgs/key-electronica",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false
+    },
+    {
+      "UUID": "com.mdt.hud.app",
+      "Name": "Control de MDT",
+      "Tooltip": "Informe, repetir, callar al ingeniero, radio en silencio, HUD, perfiles, retransmisión, FX.",
+      "Icon": "imgs/act-app",
+      "States": [
+        {
+          "Image": "imgs/key-app",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false
+    }
+  ],
+  "Profiles": [
+    {
+      "Name": "profiles/MDT HUD",
+      "DeviceType": 0,
+      "ReadOnly": false,
+      "DontAutoSwitchWhenInstalled": true
+    }
+  ]
+}

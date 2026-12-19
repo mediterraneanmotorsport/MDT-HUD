@@ -124,6 +124,8 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
         "cuanto queda", "cuanto falta para el final", "cuantas vueltas quedan", "cuanto tiempo queda",
         "cuanto queda de carrera", "queda mucho", "cuantos minutos quedan",
         "cuanto le falta a esto", "cuanto nos queda para terminar", "cuanto queda para acabar", "falta mucho para terminar",
+        # round 6: alone, with nothing talked about before
+        "cuantas vueltas faltan", "cuantas vueltas nos quedan", "y cuantas vueltas quedan", "cuantas vueltas quedan de carrera",
     ]),
     # --- Pit stop ------------------------------------------------------------------------------
     "pit_rejoin": ("Dónde salgo si paro ahora", [
@@ -240,6 +242,36 @@ INTENTS: dict[str, tuple[str, list[str]]] = {
         "estoy perdiendo ritmo", "como caen las gomas", "voy cada vez mas lento", "se nota la degradacion", "mis tiempos van bajando o subiendo",
         "estoy mejorando", "pierdo tiempo por vuelta", "como evolucionan mis tiempos", "estoy rodando igual que antes",
         "se estan cayendo mis tiempos", "mis vueltas estan empeorando", "estoy cayendo en ritmo", "se me va cayendo el ritmo",
+    ]),
+    # --- Round 6 --------------------------------------------------------------------------------
+    "lap_chance": ("¿Me da tiempo a otra vuelta? (vueltas que caben en lo que queda de sesión)", [
+        "me da tiempo a otra vuelta", "me da tiempo a abrir otra vuelta", "llego a hacer otra vuelta",
+        "cuantas vueltas me da tiempo a dar", "puedo hacer otra vuelta lanzada", "es esta la ultima vuelta",
+        "esta es mi ultima vuelta", "me da para otro intento", "tengo tiempo para otro intento",
+        "cuantos intentos me quedan", "llego a cruzar antes de que acabe el tiempo", "abro otra vuelta o no",
+        "me da tiempo a una mas", "cuantas vueltas puedo hacer todavia", "me queda tiempo para otra lanzada",
+        "si cruzo ahora tengo otra vuelta", "da tiempo a otra",
+    ]),
+    # --- Round 7: setup (src/lib/setupAdvisor.ts) ---------------------------------------------------
+    "setup_advice": ("Qué cambiarías del setup (con lo que mide la telemetría)", [
+        "que cambiarias del setup", "como mejoro el coche", "que le toco al coche", "que ajusto del reglaje",
+        "algun consejo de setup", "que harias con el setup", "como ves el setup", "que mejorarias del coche",
+        "el setup esta bien", "hay algo que cambiar en el coche", "dame consejos de puesta a punto", "que tal el setup",
+        "como afino el coche", "que le cambiamos al coche", "como lo pongo mas rapido", "que tocarias del reglaje",
+        "tengo bien el coche", "hay algo raro en el coche que se pueda ajustar",
+    ]),
+    "setup_feel": ("El piloto cuenta cómo va el coche (subviraje, sobreviraje, rebotes, frenada, punta)", [
+        "el coche subvira en las lentas", "subviro mucho al salir", "no gira en la entrada", "se me va de atras en las rapidas",
+        "sobrevira al acelerar", "la trasera esta muy suelta", "el coche rebota en los pianos", "salta mucho en los baches",
+        "esta inestable en frenada", "me falta velocidad punta", "el morro no entra", "se me abre en las curvas rapidas",
+        "el coche empuja de morro", "la trasera se mueve al frenar", "se me cruza a la salida de las lentas",
+        "va muy nervioso de atras", "el coche no tracciona", "patino mucho al salir", "no quiere girar en las horquillas",
+        "se me va el culo en la frenada", "me pasan en las rectas", "el coche esta duro en los pianos",
+    ]),
+    "setup_compare": ("¿Ha mejorado el coche con el último cambio de setup?", [
+        "ha mejorado con el cambio", "que tal el cambio de setup", "funciona el nuevo setup", "voy mas rapido con el cambio",
+        "el cambio ha servido", "compara con antes del cambio", "estoy mejor que antes del cambio", "ha empeorado con el cambio",
+        "se nota el cambio", "ha funcionado lo que hemos tocado", "como va el coche despues del cambio", "merece la pena el cambio",
     ]),
     # --- General -------------------------------------------------------------------------------
     "summary": ("Resumen general: cómo voy", [

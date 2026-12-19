@@ -50,6 +50,7 @@ def main() -> None:
     ap.add_argument("--per", type=int, default=10)
     ap.add_argument("--temperature", type=float, default=0.9)
     ap.add_argument("--skip-from", type=Path, help="earlier paraphrases: their seeds are not done again")
+    ap.add_argument("--intents", default="", help="comma list: only these intents (another pass on thin ones)")
     args = ap.parse_args()
     done: set[tuple[str, str]] = set()
     if args.skip_from and args.skip_from.exists():
@@ -60,7 +61,10 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     total = 0
     with args.out.open("w", encoding="utf-8") as f:
+        only = {i for i in args.intents.split(",") if i}
         for intent, (meaning, seeds) in INTENTS.items():
+            if only and intent not in only:
+                continue
             extra = "Mantén exactamente el texto {rival} donde se nombra al rival. " if intent == "rival" else ""
             if intent == "unknown":
                 extra = "Son preguntas que no tienen nada que ver con datos de la carrera en curso. "
