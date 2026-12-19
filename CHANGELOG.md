@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.5.6](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.5...v1.5.6) (2026-12-19) - Voz «Rendimiento», nuevo ApexPit, Stream Deck e ingeniero que conversa
+
+### Novedades
+* **Voz «Rendimiento»**: el ingeniero habla en castellano usando solo el procesador (0 % de tarjeta gráfica), pensada para equipos donde la voz en la gráfica provoca tirones. Usa nuestro propio conversor de castellano (la «z» y la «c» como en España) y una frase tarda una fracción de segundo. Sustituye a la antigua voz ligera; si la usabas, pasas a esta con la misma voz.
+* **Crear personaje en «Rendimiento»**: añade voces desde su archivo .onnx; la app comprueba que hablan antes de guardarlas.
+* **ApexPit, nuevo motor de voces clonadas**: la mitad de memoria de vídeo, unas 3 veces más rápido y una instalación de ~1 GB en vez de ~8 GB. Incluye el asistente **«Crear personaje con tu voz»** (grabas unos segundos o eliges un audio) y una galería de voces con foto.
+* **MDTLabs**: voces en la nube con tu propia cuenta, con expresiones, y paquetes de frases para compartir.
+* **Ingeniero que conversa**: respuestas variadas, recuerda de qué estabais hablando, prepara la parada paso a paso por voz (neumáticos, presiones, daños, combustible) y te aconseja el setup según lo que notas en el coche.
+* **MDT IA mejorado**: entiende más preguntas (también de setup) y puede ir en el procesador o en la gráfica.
+* **Límites de pista**: widget con la evaluación del propio juego (avisos, margen real antes de la sanción) y el tipo exacto de sanción.
+* **Spotter**: más variedad, clasificación privada sin avisos de tráfico, banderas amarillas solo de tu sector, duelos, lluvia, tráfico de otras clases y ventana de parada.
+* **Stream Deck**: plugin propio, se instala desde Ajustes › Dispositivos. Teclas con datos en vivo, hablar con el ingeniero, menú de boxes y electrónica, banderas, semáforo, «parada lista», lluvia y daños.
+* **FX fuera del juego**: la opción «Aplicar fuera de LMU (monitor entero)» permite probar DLSS 5 y los efectos sin estar en pista.
+* **Aspecto**: temas de diseño nuevos y tamaño de la interfaz ajustable.
+
+### Correcciones
+* **Apagar el ingeniero** cierra también su voz y MDT IA, sin dejar programas en marcha.
+* **Temperaturas de frenos** correctas en °C (antes salían muy altas).
+* **Voz entrecortada** en carrera corregida.
+* **Personalidades personalizadas**: su texto ya se aplica en todas las respuestas.
+* **Fantasma de tu mejor vuelta**: vuelve a cargarse.
+* **Abandono por motor calado**: el spotter ya lo detecta.
+* **Importar perfil (.mdtprofile)**: ya no falla.
+
 ## [1.5.5](https://github.com/mediterraneanmotorsport/MDT-HUD/compare/v1.5.4...v1.5.5) (2026-12-09) - MDT IA, tarjetas de piloto TV, menú rápido y vibración en el asiento
 
 ### Novedades

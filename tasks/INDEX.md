@@ -3,7 +3,7 @@
 | Id | Estado | Prio | Agente | Título | Actualizada |
 |---|---|---|---|---|---|
 | T-0003 | PLANNED | P1 | - | [Publicar MDT IA ronda 3 y apuntar la app al modelo nuevo](T-0003-publicar-mdt-ia-ronda-3.md) | 2026-12-12 |
-| T-0004 | PLANNED | P1 | - | [Release v1.5.6](T-0004-release-1-5-6.md) | 2026-12-10 |
+| T-0004 | PLANNED | P1 | - | [Release v1.5.6](T-0004-release-1-5-6.md) | 2026-12-19 |
 | T-0009 | BLOCKED | P3 | - | [Luces GRID LED Brows controladas por telemetría](T-0009-grid-led-brows.md) | 2026-12-10 |
 | T-0010 | BLOCKED | P3 | - | [Upscaler temporal propio (plan de CLAUDE.md)](T-0010-upscaler-temporal-propio.md) | 2026-12-10 |
 | T-0001 | IMPLEMENTED | P1 | - | [Widget de límites de pista con la evaluación de LMU](T-0001-limites-de-pista-estilo-lmu.md) | 2026-12-10 |

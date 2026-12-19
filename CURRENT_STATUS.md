@@ -11,9 +11,10 @@ _Bloque automático (`ctx.mjs handoff` / `ctx.mjs status --write`). No editar a 
 <!-- ctx:git:end -->
 
 ## Versión publicada
-v1.5.5 (2026-12-09). En curso: **1.5.6**. El código está en **1.5.6-beta.35**: package.json y Cargo.toml; la
-animación de inicio la lee de ahí. **Cada «update» sube la versión** (petición del usuario). Última beta
-compilada: beta.34.
+v1.5.5 (2026-12-09). Preparando **v1.5.6** para GitHub: versión limpia en package.json, Cargo.toml y Cargo.lock;
+la animación de inicio la lee de ahí. **En GitHub solo van versiones limpias; cada «update» sube la versión**
+(petición del usuario). Las betas, solo en local.
+Release de modelo `mdt-ia-4` (ronda 7) publicada el 2026-12-19, sin marcar como latest; descarga comprobada (SHA 453e8e6f…).
 
 ## Novedades 2026-12-18/19 (D-019)
 - **Motor de voz «Rendimiento»** (`perf_voice.rs`, `castilianG2p.ts`, `PerfVoiceWizard.svelte`): voz en el
@@ -61,9 +62,7 @@ Ver `node scripts/agent-context/ctx.mjs task list` (índice en `tasks/INDEX.md`)
 
 ## Bloqueos y problemas conocidos
 - GPU (ROCm, RX 9070 XT): **resuelto y verificado** (`T-0007 VERIFIED`: 2 épocas completas en `8m 19s`, 0 cortes).
-- MDT IA **ronda 7** (ronda 6 + setup: consejo, sensaciones, antes/después; examen real 32/34 sin errores): `llm_local.rs` apunta a `mdt-ia-4/mdt-ia-intents-4.gguf` (SHA 453e8e6f…, `MODEL_READS_CONTEXT = true`) y está copiado en el
-  PC del usuario, pero **el asset aún no está subido a GitHub**: hasta que el usuario lo suba (release `mdt-ia-4`,
-  sin marcar latest), una instalación nueva de MDT IA fallará en la descarga.
+- MDT IA **ronda 7**: `llm_local.rs` apunta a `mdt-ia-4/mdt-ia-intents-4.gguf`, publicado en GitHub el 2026-12-19 (resuelto).
 
 ## Último punto validado
 - 2026-12-19 (claude): cargo test perf_voice 9/9 (punta a punta con Clara y Sara) y idle_tests ok; svelte-check

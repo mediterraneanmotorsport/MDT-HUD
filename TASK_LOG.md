@@ -106,3 +106,9 @@ Formato: `AAAA-MM-DD HH:MM · agente · tarea · texto`.
 - Comprobado: cargo test perf_voice 9/9 (con la prueba de punta a punta: Clara 0,96 s, Carlos, Elena y Sara 0,12 s
   por frase una vez cargadas); svelte-check 0 errores; npm test 196/1 conocida; vite build ok. Sin probar en la app.
 2026-12-19 13:29 · claude · - · compactación: 1 acciones
+
+## 2026-12-19 · claude · Preparación de la v1.5.6 para GitHub
+- El usuario: las versiones de GitHub son limpias (no betas). La versión pasa a 1.5.6 en package.json, Cargo.toml y
+  Cargo.lock, y el CHANGELOG tiene su apartado de la 1.5.6.
+- Release de modelo `mdt-ia-4` creada por la API de GitHub (sesión de git del PC; no hay `gh`), sin marcar como latest,
+  con `mdt-ia-intents-4.gguf` (444.414.816 bytes). Descarga comprobada: SHA 453e8e6f…, el que espera llm_local.rs.

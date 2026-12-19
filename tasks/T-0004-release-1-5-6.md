@@ -5,7 +5,7 @@
 - Agente: -
 - Reclamada: -
 - Creada: 2026-12-10
-- Actualizada: 2026-12-10
+- Actualizada: 2026-12-19
 - Archivos: package.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock, CHANGELOG.md
 - Dependencias: T-0001, T-0002, T-0003
 
@@ -19,7 +19,7 @@
 - Release en GitHub con instalador, `.sig` y `latest.json`; marcada latest.
 
 ## Cambios realizados
-- (vacío)
+- 2026-12-19 claude: 2026-12-19 claude: versión 1.5.6 + CHANGELOG; mdt-ia-4 publicada (SHA comprobado); publicación de v1.5.6 por orden del usuario («sacar update en GitHub»).
 
 ## Validaciones
 - (vacío)
